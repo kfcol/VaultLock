@@ -6,9 +6,11 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,17 +27,23 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +52,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,12 +66,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.VaultLockApp
 import com.example.data.InstalledAppInfo
+import com.example.data.VaultLockPreferences
 import com.example.domain.ActiveLockState
+import com.example.domain.DrawerFolderSection
+import com.example.domain.DrawerOrganizer
 import com.example.domain.LockEvaluator
 import com.example.domain.formatRemainingMillis
 import com.example.service.LockSessionForegroundService
@@ -70,6 +84,9 @@ import com.example.service.ScreenLockController
 import com.example.ui.components.AppIconThumbnail
 import com.example.ui.components.VerifyPasswordDialog
 import com.example.ui.theme.VaultLockTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -96,7 +113,7 @@ class AllowedLauncherActivity : ComponentActivity() {
           app = app,
           autoOpenDeactivateDialog = openDeactivatePrompt,
           onConsumedAutoDeactivate = { openDeactivatePrompt = false },
-          onLaunchPackage = { pkg -> launchPackageCleanly(pkg) },
+          onLaunchPackage = { pkg -> launchPackageCleanly(app, pkg) },
           onLaunchDialer = { launchDialerCleanly() },
           onDeactivatedAll = { finishAfterDeactivation() },
           onClose = { finish() },
@@ -123,10 +140,17 @@ class AllowedLauncherActivity : ComponentActivity() {
     super.onPause()
   }
 
-  private fun launchPackageCleanly(packageName: String) {
+  private fun launchPackageCleanly(app: VaultLockApp, packageName: String) {
     val launchIntent = packageManager.getLaunchIntentForPackage(packageName) ?: return
     launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-    launchWithOptionalKeyguardDismiss(launchIntent)
+    launchWithOptionalKeyguardDismiss(
+      intent = launchIntent,
+      onLaunched = {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+          app.repository.recordDrawerAppLaunch(packageName)
+        }
+      },
+    )
   }
 
   private fun launchDialerCleanly() {
@@ -159,13 +183,17 @@ class AllowedLauncherActivity : ComponentActivity() {
     }
   }
 
-  private fun launchWithOptionalKeyguardDismiss(intent: Intent) {
+  private fun launchWithOptionalKeyguardDismiss(
+    intent: Intent,
+    onLaunched: () -> Unit = {},
+  ) {
     val km = getSystemService(KeyguardManager::class.java)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && km?.isKeyguardLocked == true) {
       km.requestDismissKeyguard(
         this,
         object : KeyguardManager.KeyguardDismissCallback() {
           override fun onDismissSucceeded() {
+            onLaunched()
             runCatching { startActivity(intent) }
             finish()
           }
@@ -175,12 +203,14 @@ class AllowedLauncherActivity : ComponentActivity() {
           }
 
           override fun onDismissError() {
+            onLaunched()
             runCatching { startActivity(intent) }
             finish()
           }
         },
       )
     } else {
+      onLaunched()
       runCatching { startActivity(intent) }
       finish()
     }
@@ -208,14 +238,27 @@ private fun AllowedDrawerContent(
   val scope = rememberCoroutineScope()
   var allowedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
   var activeState by remember { mutableStateOf(ActiveLockState()) }
-  var hasPassword by remember { mutableStateOf(false) }
-  var allowEmergencyAndKeyboards by remember { mutableStateOf(false) }
   var searchQuery by remember { mutableStateOf("") }
   var refreshTrigger by remember { mutableIntStateOf(0) }
+  var openedFolderId by remember { mutableStateOf<Long?>(null) }
+  var showHiddenApps by remember { mutableStateOf(false) }
 
   var showDeactivateDialog by remember { mutableStateOf(false) }
   var deactivateError by remember { mutableStateOf<String?>(null) }
   var isVerifying by remember { mutableStateOf(false) }
+
+  val preferences by
+    app.repository.preferencesFlow.collectAsStateWithLifecycle(initialValue = VaultLockPreferences())
+  val drawerFolders by
+    app.repository.observeDrawerFolders().collectAsStateWithLifecycle(initialValue = emptyList())
+  val drawerConfigsList by
+    app.repository.observeDrawerAppConfigs().collectAsStateWithLifecycle(initialValue = emptyList())
+  val drawerConfigsMap =
+    remember(drawerConfigsList) { drawerConfigsList.associateBy { it.packageName } }
+
+  val hasPassword = preferences.hasDeactivationPassword
+  val allowEmergencyAndKeyboards = preferences.allowEmergencyAndKeyboards
+  val sortMode = preferences.drawerSortMode
 
   LaunchedEffect(refreshTrigger) {
     val allApps = app.installedAppsRepository.loadLaunchableApps()
@@ -232,8 +275,6 @@ private fun AllowedDrawerContent(
           separateAllowlists = prefs.separateAllowlists,
         )
       activeState = evaluated
-      hasPassword = prefs.hasDeactivationPassword
-      allowEmergencyAndKeyboards = prefs.allowEmergencyAndKeyboards
 
       val allowedSet = app.repository.getAllowedPackages(evaluated.effectiveAllowlistScope)
       allowedApps = allApps.filter { allowedSet.contains(it.packageName) }
@@ -258,7 +299,7 @@ private fun AllowedDrawerContent(
       } else if (!hasPassword && activeState.isAnyLockActive) {
         Toast.makeText(
           app,
-          "Set a Deactivation Password in Allagí Setup to unlock from the drawer",
+          "Set a Deactivation Password in Allagí Settings to unlock from the drawer",
           Toast.LENGTH_LONG,
         ).show()
         onConsumedAutoDeactivate()
@@ -266,13 +307,64 @@ private fun AllowedDrawerContent(
     }
   }
 
-  val filteredApps =
-    remember(allowedApps, searchQuery) {
-      val q = searchQuery.trim().lowercase()
-      if (q.isEmpty()) allowedApps
+  val organized =
+    remember(allowedApps, drawerConfigsMap, drawerFolders, sortMode) {
+      DrawerOrganizer.organize(
+        apps = allowedApps,
+        configs = drawerConfigsMap,
+        folders = drawerFolders,
+        sortMode = sortMode,
+        includeEmptyFolders = false,
+      )
+    }
+
+  val activeFolder =
+    remember(organized, openedFolderId) {
+      openedFolderId?.let { id -> organized.folders.find { it.folder.id == id } }
+    }
+
+  BackHandler(enabled = activeFolder != null) {
+    openedFolderId = null
+  }
+
+  val trimmedQuery = searchQuery.trim().lowercase()
+  val filteredFolders =
+    remember(organized.folders, trimmedQuery) {
+      if (trimmedQuery.isEmpty()) {
+        organized.folders
+      } else {
+        organized.folders.mapNotNull { section ->
+          if (section.folder.name.lowercase().contains(trimmedQuery)) {
+            section
+          } else {
+            val matching =
+              section.apps.filter {
+                it.label.lowercase().contains(trimmedQuery) ||
+                  it.packageName.lowercase().contains(trimmedQuery)
+              }
+            if (matching.isNotEmpty()) section.copy(apps = matching) else null
+          }
+        }
+      }
+    }
+
+  val filteredRootApps =
+    remember(organized.rootApps, trimmedQuery) {
+      if (trimmedQuery.isEmpty()) organized.rootApps
       else
-        allowedApps.filter {
-          it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+        organized.rootApps.filter {
+          it.label.lowercase().contains(trimmedQuery) ||
+            it.packageName.lowercase().contains(trimmedQuery)
+        }
+    }
+
+  val filteredHiddenApps =
+    remember(organized.hiddenApps, trimmedQuery) {
+      if (trimmedQuery.isEmpty()) organized.hiddenApps
+      else
+        organized.hiddenApps.filter {
+          it.label.lowercase().contains(trimmedQuery) ||
+            it.packageName.lowercase().contains(trimmedQuery)
         }
     }
 
@@ -347,7 +439,7 @@ private fun AllowedDrawerContent(
           }
         }
 
-        if (allowedApps.size > 6) {
+        if (allowedApps.size > 6 && activeFolder == null) {
           OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
@@ -359,7 +451,68 @@ private fun AllowedDrawerContent(
           )
         }
 
-        if (filteredApps.isEmpty()) {
+        if (activeFolder != null) {
+          // Folder Drill-In View
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              IconButton(
+                onClick = { openedFolderId = null },
+                modifier = Modifier.testTag("drawer_folder_back_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                  contentDescription = "Back to all apps",
+                )
+              }
+              Icon(
+                imageVector = Icons.Filled.FolderOpen,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+              )
+              Text(
+                text = activeFolder.folder.name,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = "${activeFolder.apps.size}",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 10.dp),
+              )
+            }
+          }
+
+          LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(bottom = 16.dp),
+            modifier = Modifier.fillMaxSize(),
+          ) {
+            items(
+              items = activeFolder.apps,
+              key = { "opened_${it.packageName}" },
+              contentType = { "drawer_app_tile" },
+            ) { appInfo ->
+              DrawerAppTile(
+                appInfo = appInfo,
+                onClick = { onLaunchPackage(appInfo.packageName) },
+              )
+            }
+          }
+        } else if (allowedApps.isEmpty()) {
           Surface(
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainer,
@@ -390,40 +543,111 @@ private fun AllowedDrawerContent(
             columns = GridCells.Adaptive(minSize = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(bottom = 16.dp),
+            contentPadding = PaddingValues(bottom = 20.dp),
             modifier = Modifier.fillMaxSize(),
           ) {
             items(
-              items = filteredApps,
-              key = { it.packageName },
+              items = filteredFolders,
+              key = { "folder_${it.folder.id}" },
+              contentType = { "drawer_folder_tile" },
+            ) { section ->
+              DrawerFolderTile(
+                section = section,
+                onClick = { openedFolderId = section.folder.id },
+              )
+            }
+
+            items(
+              items = filteredRootApps,
+              key = { "root_${it.packageName}" },
               contentType = { "drawer_app_tile" },
             ) { appInfo ->
-              Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier =
-                  Modifier.clip(MaterialTheme.shapes.medium)
-                    .clickable { onLaunchPackage(appInfo.packageName) }
-                    .testTag("drawer_app_${appInfo.packageName}"),
-              ) {
-                Column(
-                  modifier = Modifier.fillMaxWidth().padding(12.dp),
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                  verticalArrangement = Arrangement.spacedBy(8.dp),
+              DrawerAppTile(
+                appInfo = appInfo,
+                onClick = { onLaunchPackage(appInfo.packageName) },
+              )
+            }
+
+            if (filteredFolders.isEmpty() && filteredRootApps.isEmpty() && !showHiddenApps) {
+              item(span = { GridItemSpan(maxLineSpan) }, contentType = "all_hidden_or_filtered") {
+                Surface(
+                  shape = MaterialTheme.shapes.large,
+                  color = MaterialTheme.colorScheme.surfaceContainer,
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                  modifier = Modifier.fillMaxWidth(),
                 ) {
-                  AppIconThumbnail(
-                    packageName = appInfo.packageName,
-                    contentDescription = appInfo.label,
-                    size = 48.dp,
+                  Text(
+                    text =
+                      if (trimmedQuery.isNotEmpty()) {
+                        "No visible apps match \"$searchQuery\"."
+                      } else {
+                        "All allowed apps are currently tucked into Hidden Apps below."
+                      },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(20.dp),
+                  )
+                }
+              }
+            }
+
+            if (showHiddenApps && filteredHiddenApps.isNotEmpty()) {
+              item(span = { GridItemSpan(maxLineSpan) }, contentType = "hidden_section_header") {
+                Column(
+                  modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                  verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  HorizontalDivider(modifier = Modifier.padding(bottom = 6.dp))
+                  Text(
+                    text = "Hidden Apps",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
                   Text(
-                    text = appInfo.label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
+                    text = "Tap an app to open it, or tap the eye icon to move it back.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
+                }
+              }
+
+              items(
+                items = filteredHiddenApps,
+                key = { "hidden_${it.packageName}" },
+                contentType = { "drawer_hidden_app_tile" },
+              ) { appInfo ->
+                HiddenDrawerAppTile(
+                  appInfo = appInfo,
+                  onLaunch = { onLaunchPackage(appInfo.packageName) },
+                  onUnhide = {
+                    scope.launch { app.repository.setDrawerAppHidden(appInfo.packageName, false) }
+                  },
+                )
+              }
+            }
+
+            if (organized.hiddenApps.isNotEmpty()) {
+              item(span = { GridItemSpan(maxLineSpan) }, contentType = "unhide_apps_footer") {
+                Box(
+                  modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  TextButton(
+                    onClick = { showHiddenApps = !showHiddenApps },
+                    colors =
+                      ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                      ),
+                    modifier = Modifier.testTag("drawer_unhide_apps_button"),
+                  ) {
+                    Text(
+                      text =
+                        if (showHiddenApps) "Hide hidden apps"
+                        else "Unhide apps (${organized.hiddenApps.size})",
+                      style = MaterialTheme.typography.labelMedium,
+                    )
+                  }
                 }
               }
             }
@@ -466,6 +690,146 @@ private fun AllowedDrawerContent(
         }
       },
     )
+  }
+}
+
+@Composable
+private fun DrawerFolderTile(
+  section: DrawerFolderSection,
+  onClick: () -> Unit,
+) {
+  Surface(
+    shape = MaterialTheme.shapes.medium,
+    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+    modifier =
+      Modifier.clip(MaterialTheme.shapes.medium)
+        .clickable(onClick = onClick)
+        .testTag("drawer_folder_${section.folder.id}"),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(12.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier =
+          Modifier.size(48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Folder,
+          contentDescription = section.folder.name,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(28.dp),
+        )
+      }
+      Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+          text = section.folder.name,
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.Medium,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          textAlign = TextAlign.Center,
+        )
+        Text(
+          text = "${section.apps.size} ${if (section.apps.size == 1) "app" else "apps"}",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          textAlign = TextAlign.Center,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun DrawerAppTile(
+  appInfo: InstalledAppInfo,
+  onClick: () -> Unit,
+) {
+  Surface(
+    shape = MaterialTheme.shapes.medium,
+    color = MaterialTheme.colorScheme.surfaceContainer,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    modifier =
+      Modifier.clip(MaterialTheme.shapes.medium)
+        .clickable(onClick = onClick)
+        .testTag("drawer_app_${appInfo.packageName}"),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(12.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      AppIconThumbnail(
+        packageName = appInfo.packageName,
+        contentDescription = appInfo.label,
+        size = 48.dp,
+      )
+      Text(
+        text = appInfo.label,
+        style = MaterialTheme.typography.bodyMedium,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
+      )
+    }
+  }
+}
+
+@Composable
+private fun HiddenDrawerAppTile(
+  appInfo: InstalledAppInfo,
+  onLaunch: () -> Unit,
+  onUnhide: () -> Unit,
+) {
+  Surface(
+    shape = MaterialTheme.shapes.medium,
+    color = MaterialTheme.colorScheme.surfaceContainerLow,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+    modifier =
+      Modifier.clip(MaterialTheme.shapes.medium)
+        .clickable(onClick = onLaunch)
+        .testTag("drawer_hidden_app_${appInfo.packageName}"),
+  ) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        AppIconThumbnail(
+          packageName = appInfo.packageName,
+          contentDescription = appInfo.label,
+          size = 44.dp,
+        )
+        Text(
+          text = appInfo.label,
+          style = MaterialTheme.typography.bodySmall,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+          textAlign = TextAlign.Center,
+        )
+      }
+      IconButton(
+        onClick = onUnhide,
+        modifier =
+          Modifier.align(Alignment.TopEnd)
+            .size(34.dp)
+            .testTag("drawer_restore_hidden_${appInfo.packageName}"),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Visibility,
+          contentDescription = "Unhide ${appInfo.label}",
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(16.dp),
+        )
+      }
+    }
   }
 }
 

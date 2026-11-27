@@ -1,0 +1,130 @@
+package com.example
+
+import com.example.data.DrawerAppConfigEntity
+import com.example.data.DrawerFolderEntity
+import com.example.data.DrawerSortMode
+import com.example.data.InstalledAppInfo
+import com.example.domain.DrawerOrganizer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DrawerOrganizerTest {
+
+  private val sampleApps =
+    listOf(
+      InstalledAppInfo(packageName = "com.alpha", label = "Alpha", isSystemApp = false),
+      InstalledAppInfo(packageName = "com.bravo", label = "Bravo", isSystemApp = false),
+      InstalledAppInfo(packageName = "com.charlie", label = "Charlie", isSystemApp = false),
+      InstalledAppInfo(packageName = "com.delta", label = "Delta", isSystemApp = false),
+    )
+
+  @Test
+  fun `custom sort orders configured packages first then alphabetical`() {
+    val configs =
+      mapOf(
+        "com.delta" to DrawerAppConfigEntity(packageName = "com.delta", sortOrder = 0),
+        "com.bravo" to DrawerAppConfigEntity(packageName = "com.bravo", sortOrder = 1),
+      )
+
+    val layout =
+      DrawerOrganizer.organize(
+        apps = sampleApps,
+        configs = configs,
+        folders = emptyList(),
+        sortMode = DrawerSortMode.CUSTOM,
+      )
+
+    assertEquals(
+      listOf("com.delta", "com.bravo", "com.alpha", "com.charlie"),
+      layout.rootApps.map { it.packageName },
+    )
+  }
+
+  @Test
+  fun `most used sort orders by launchCount descending then recency then label`() {
+    val configs =
+      mapOf(
+        "com.alpha" to
+          DrawerAppConfigEntity(packageName = "com.alpha", launchCount = 2, lastLaunchedAtMillis = 100L),
+        "com.charlie" to
+          DrawerAppConfigEntity(packageName = "com.charlie", launchCount = 5, lastLaunchedAtMillis = 200L),
+        "com.delta" to
+          DrawerAppConfigEntity(packageName = "com.delta", launchCount = 2, lastLaunchedAtMillis = 300L),
+      )
+
+    val layout =
+      DrawerOrganizer.organize(
+        apps = sampleApps,
+        configs = configs,
+        folders = emptyList(),
+        sortMode = DrawerSortMode.MOST_USED,
+      )
+
+    assertEquals(
+      listOf("com.charlie", "com.delta", "com.alpha", "com.bravo"),
+      layout.rootApps.map { it.packageName },
+    )
+  }
+
+  @Test
+  fun `alphabetical sort ignores custom sortOrder and launch counts`() {
+    val configs =
+      mapOf(
+        "com.delta" to DrawerAppConfigEntity(packageName = "com.delta", sortOrder = 0, launchCount = 99),
+      )
+
+    val layout =
+      DrawerOrganizer.organize(
+        apps = sampleApps,
+        configs = configs,
+        folders = emptyList(),
+        sortMode = DrawerSortMode.ALPHABETICAL,
+      )
+
+    assertEquals(
+      listOf("com.alpha", "com.bravo", "com.charlie", "com.delta"),
+      layout.rootApps.map { it.packageName },
+    )
+  }
+
+  @Test
+  fun `folders group assigned apps and hidden apps are separated even if inside a folder`() {
+    val folders =
+      listOf(
+        DrawerFolderEntity(id = 1L, name = "Work", sortOrder = 1),
+        DrawerFolderEntity(id = 2L, name = "Empty", sortOrder = 0),
+      )
+    val configs =
+      mapOf(
+        "com.alpha" to DrawerAppConfigEntity(packageName = "com.alpha", folderId = 1L),
+        "com.bravo" to DrawerAppConfigEntity(packageName = "com.bravo", folderId = 1L, isHidden = true),
+        "com.charlie" to DrawerAppConfigEntity(packageName = "com.charlie", folderId = 999L),
+      )
+
+    val drawerLayout =
+      DrawerOrganizer.organize(
+        apps = sampleApps,
+        configs = configs,
+        folders = folders,
+        sortMode = DrawerSortMode.ALPHABETICAL,
+        includeEmptyFolders = false,
+      )
+
+    assertEquals(listOf(1L), drawerLayout.folders.map { it.folder.id })
+    assertEquals(listOf("com.alpha"), drawerLayout.folders.first().apps.map { it.packageName })
+    assertEquals(listOf("com.charlie", "com.delta"), drawerLayout.rootApps.map { it.packageName })
+    assertEquals(listOf("com.bravo"), drawerLayout.hiddenApps.map { it.packageName })
+
+    val organizerLayout =
+      DrawerOrganizer.organize(
+        apps = sampleApps,
+        configs = configs,
+        folders = folders,
+        sortMode = DrawerSortMode.ALPHABETICAL,
+        includeEmptyFolders = true,
+      )
+    assertEquals(listOf(2L, 1L), organizerLayout.folders.map { it.folder.id })
+    assertTrue(organizerLayout.folders.first().apps.isEmpty())
+  }
+}

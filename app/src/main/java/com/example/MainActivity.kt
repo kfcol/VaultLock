@@ -60,6 +60,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.ui.VaultLockViewModel
 import com.example.ui.screens.AllowlistScreen
+import com.example.ui.screens.DrawerOrganizerScreen
 import com.example.ui.screens.LockNowScreen
 import com.example.ui.screens.SchedulesScreen
 import com.example.ui.screens.SettingsScreen
@@ -71,6 +72,7 @@ const val ROUTE_SCHEDULES = "schedules"
 const val ROUTE_ALLOWLIST = "allowlist"
 const val ROUTE_SETUP = "setup"
 const val ROUTE_SETTINGS = "settings"
+const val ROUTE_DRAWER_ORGANIZER = "drawer_organizer"
 
 private data class NavDestinationItem(
   val route: String,
@@ -170,13 +172,14 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val useNavRail = maxWidth >= 600.dp
+    val showTopLevelNav = currentDestination?.route != ROUTE_DRAWER_ORGANIZER
 
     Scaffold(
       containerColor = MaterialTheme.colorScheme.background,
       contentWindowInsets = WindowInsets.safeDrawing,
       snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
       bottomBar = {
-        if (!useNavRail) {
+        if (!useNavRail && showTopLevelNav) {
           NavigationBar {
             NAV_ITEMS.forEach { item ->
               val selected =
@@ -215,7 +218,7 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
       },
     ) { innerPadding ->
       Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-        if (useNavRail) {
+        if (useNavRail && showTopLevelNav) {
           NavigationRail {
             NAV_ITEMS.forEach { item ->
               val selected =
@@ -314,6 +317,25 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               },
               onSetOrChangeDeactivationPassword = viewModel::setOrChangeDeactivationPassword,
               onDisableDeactivationPassword = viewModel::disableDeactivationPassword,
+              onSetDrawerSortMode = viewModel::setDrawerSortMode,
+              onOpenDrawerOrganizer = {
+                navController.navigate(ROUTE_DRAWER_ORGANIZER) { launchSingleTop = true }
+              },
+            )
+          }
+          composable(ROUTE_DRAWER_ORGANIZER) {
+            DrawerOrganizerScreen(
+              uiState = uiState,
+              onBack = { navController.popBackStack() },
+              onOpenAllowlist = { navigateToTab(ROUTE_ALLOWLIST) },
+              onSetSortMode = viewModel::setDrawerSortMode,
+              onCreateFolder = viewModel::createDrawerFolder,
+              onRenameFolder = viewModel::renameDrawerFolder,
+              onDeleteFolder = viewModel::deleteDrawerFolder,
+              onMoveFolder = viewModel::moveDrawerFolder,
+              onSetAppHidden = viewModel::setDrawerAppHidden,
+              onSetAppFolder = viewModel::setDrawerAppFolder,
+              onMoveApp = viewModel::moveDrawerApp,
             )
           }
         }

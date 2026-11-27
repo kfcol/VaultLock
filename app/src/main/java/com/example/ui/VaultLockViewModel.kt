@@ -7,6 +7,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.VaultLockApp
 import com.example.data.AllowlistScope
+import com.example.data.DrawerAppConfigEntity
+import com.example.data.DrawerFolderEntity
+import com.example.data.DrawerSortMode
 import com.example.data.InstalledAppInfo
 import com.example.data.LockSessionEntity
 import com.example.data.ScheduleEntity
@@ -50,6 +53,8 @@ data class VaultLockUiState(
   val selectedDurationMinutes: Int = 30,
   val preferences: VaultLockPreferences = VaultLockPreferences(),
   val systemStatus: SystemStatusSnapshot = SystemStatusSnapshot(),
+  val drawerFolders: List<DrawerFolderEntity> = emptyList(),
+  val drawerAppConfigs: Map<String, DrawerAppConfigEntity> = emptyMap(),
 )
 
 private data class FilterState(
@@ -117,24 +122,38 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       )
     }
 
-  val uiState: StateFlow<VaultLockUiState> =
+  private val drawerDataFlow =
     combine(
-      coreDataFlow,
+      repo.observeDrawerFolders(),
+      repo.observeDrawerAppConfigs(),
+    ) { folders, configs ->
+      folders to configs.associateBy { it.packageName }
+    }
+
+  private val auxUiFlow =
+    combine(
       installedAppsFlow,
       isLoadingAppsFlow,
       alwaysAllowedFlow,
       systemStatusFlow,
       filterStateFlow,
     ) { values ->
-      val core = values[0] as CoreDataSnapshot
       @Suppress("UNCHECKED_CAST")
-      val apps = values[1] as List<InstalledAppInfo>
-      val loadingApps = values[2] as Boolean
+      val apps = values[0] as List<InstalledAppInfo>
+      val loadingApps = values[1] as Boolean
       @Suppress("UNCHECKED_CAST")
-      val alwaysAllowed = values[3] as Set<String>
-      val sysStatus = values[4] as SystemStatusSnapshot
-      val filter = values[5] as FilterState
+      val alwaysAllowed = values[2] as Set<String>
+      val sysStatus = values[3] as SystemStatusSnapshot
+      val filter = values[4] as FilterState
+      AuxUiSnapshot(apps, loadingApps, alwaysAllowed, sysStatus, filter)
+    }
 
+  val uiState: StateFlow<VaultLockUiState> =
+    combine(
+      coreDataFlow,
+      auxUiFlow,
+      drawerDataFlow,
+    ) { core, aux, drawer ->
       VaultLockUiState(
         lockSession = core.session,
         activeLockState = core.activeLockState,
@@ -142,16 +161,18 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         schedules = core.schedules,
         lockNowAllowedPackages = core.lockNowAllowed,
         scheduledAllowedPackages = core.scheduledAllowed,
-        alwaysAllowedPackages = alwaysAllowed,
-        installedApps = apps,
-        isLoadingApps = loadingApps,
-        activeAllowlistTab = filter.tab,
-        allowlistSearchQuery = filter.query,
-        showSystemAppsInAllowlist = filter.showSystem,
-        showOnlyAllowedInAllowlist = filter.onlyAllowed,
-        selectedDurationMinutes = filter.selectedDurationMinutes,
+        alwaysAllowedPackages = aux.alwaysAllowed,
+        installedApps = aux.apps,
+        isLoadingApps = aux.loadingApps,
+        activeAllowlistTab = aux.filter.tab,
+        allowlistSearchQuery = aux.filter.query,
+        showSystemAppsInAllowlist = aux.filter.showSystem,
+        showOnlyAllowedInAllowlist = aux.filter.onlyAllowed,
+        selectedDurationMinutes = aux.filter.selectedDurationMinutes,
         preferences = core.prefs,
-        systemStatus = sysStatus,
+        systemStatus = aux.sysStatus,
+        drawerFolders = drawer.first,
+        drawerAppConfigs = drawer.second,
       )
     }.stateIn(
       scope = viewModelScope,
@@ -633,6 +654,47 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     }
   }
 
+  fun setDrawerSortMode(mode: DrawerSortMode) {
+    viewModelScope.launch { repo.setDrawerSortMode(mode) }
+  }
+
+  fun createDrawerFolder(name: String) {
+    viewModelScope.launch {
+      repo.createDrawerFolder(name)
+      _messages.tryEmit("Folder created.")
+    }
+  }
+
+  fun renameDrawerFolder(folderId: Long, name: String) {
+    viewModelScope.launch { repo.renameDrawerFolder(folderId, name) }
+  }
+
+  fun deleteDrawerFolder(folderId: Long) {
+    viewModelScope.launch {
+      repo.deleteDrawerFolder(folderId)
+      _messages.tryEmit("Folder removed. Apps moved to top level.")
+    }
+  }
+
+  fun moveDrawerFolder(folderId: Long, delta: Int) {
+    viewModelScope.launch { repo.moveDrawerFolder(folderId, delta) }
+  }
+
+  fun setDrawerAppHidden(packageName: String, hidden: Boolean) {
+    viewModelScope.launch { repo.setDrawerAppHidden(packageName, hidden) }
+  }
+
+  fun setDrawerAppFolder(packageName: String, folderId: Long?) {
+    viewModelScope.launch { repo.setDrawerAppFolder(packageName, folderId) }
+  }
+
+  fun moveDrawerApp(orderedGroupPackages: List<String>, packageName: String, delta: Int) {
+    viewModelScope.launch {
+      repo.setDrawerSortMode(DrawerSortMode.CUSTOM)
+      repo.moveDrawerApp(orderedGroupPackages, packageName, delta)
+    }
+  }
+
   private data class CoreDataSnapshot(
     val session: LockSessionEntity?,
     val activeLockState: ActiveLockState,
@@ -641,5 +703,13 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     val lockNowAllowed: Set<String>,
     val scheduledAllowed: Set<String>,
     val prefs: VaultLockPreferences,
+  )
+
+  private data class AuxUiSnapshot(
+    val apps: List<InstalledAppInfo>,
+    val loadingApps: Boolean,
+    val alwaysAllowed: Set<String>,
+    val sysStatus: SystemStatusSnapshot,
+    val filter: FilterState,
   )
 }

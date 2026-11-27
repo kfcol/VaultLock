@@ -8,8 +8,14 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-  entities = [AllowedAppEntity::class, ScheduleEntity::class, LockSessionEntity::class],
-  version = 2,
+  entities = [
+    AllowedAppEntity::class,
+    ScheduleEntity::class,
+    LockSessionEntity::class,
+    DrawerFolderEntity::class,
+    DrawerAppConfigEntity::class,
+  ],
+  version = 3,
   exportSchema = false,
 )
 abstract class VaultLockDatabase : RoomDatabase() {
@@ -27,6 +33,34 @@ abstract class VaultLockDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_2_3 =
+      object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `drawer_folders` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `name` TEXT NOT NULL,
+              `sortOrder` INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+          )
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `drawer_app_configs` (
+              `packageName` TEXT NOT NULL,
+              `sortOrder` INTEGER NOT NULL DEFAULT 2147483647,
+              `folderId` INTEGER,
+              `isHidden` INTEGER NOT NULL DEFAULT 0,
+              `launchCount` INTEGER NOT NULL DEFAULT 0,
+              `lastLaunchedAtMillis` INTEGER NOT NULL DEFAULT 0,
+              PRIMARY KEY(`packageName`)
+            )
+            """.trimIndent()
+          )
+        }
+      }
+
     fun getInstance(context: Context): VaultLockDatabase =
       instance
         ?: synchronized(this) {
@@ -36,7 +70,7 @@ abstract class VaultLockDatabase : RoomDatabase() {
                 VaultLockDatabase::class.java,
                 "vaultlock.db",
               )
-              .addMigrations(MIGRATION_1_2)
+              .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
               .build()
               .also { instance = it }
         }

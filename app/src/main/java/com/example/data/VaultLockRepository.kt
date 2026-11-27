@@ -17,6 +17,10 @@ class VaultLockRepository(
 
   fun observeLockSession(): Flow<LockSessionEntity?> = dao.observeLockSession()
 
+  fun observeDrawerFolders(): Flow<List<DrawerFolderEntity>> = dao.observeDrawerFolders()
+
+  fun observeDrawerAppConfigs(): Flow<List<DrawerAppConfigEntity>> = dao.observeDrawerAppConfigs()
+
   suspend fun getLockSession(): LockSessionEntity? = dao.getLockSession()
 
   suspend fun getEnabledSchedules(): List<ScheduleEntity> = dao.getEnabledSchedules()
@@ -25,6 +29,10 @@ class VaultLockRepository(
 
   suspend fun getAllowedPackages(scope: AllowlistScope): Set<String> =
     dao.getAllowedPackages(scope.storageKey).toSet()
+
+  suspend fun getDrawerFolders(): List<DrawerFolderEntity> = dao.getDrawerFolders()
+
+  suspend fun getDrawerAppConfigs(): List<DrawerAppConfigEntity> = dao.getDrawerAppConfigs()
 
   suspend fun getPreferences(): VaultLockPreferences = prefsRepo.preferencesFlow.first()
 
@@ -96,6 +104,73 @@ class VaultLockRepository(
     dao.disableAllSchedules()
   }
 
+  // Drawer customization operations
+  suspend fun createDrawerFolder(name: String): Long {
+    val trimmed = name.trim().ifBlank { "Folder" }
+    val existing = dao.getDrawerFolders()
+    val nextSort = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1
+    return dao.insertDrawerFolder(DrawerFolderEntity(name = trimmed, sortOrder = nextSort))
+  }
+
+  suspend fun renameDrawerFolder(folderId: Long, name: String) {
+    val trimmed = name.trim()
+    if (trimmed.isNotEmpty()) {
+      dao.renameDrawerFolder(folderId, trimmed)
+    }
+  }
+
+  suspend fun deleteDrawerFolder(folderId: Long) {
+    dao.clearFolderAssignment(folderId)
+    dao.deleteDrawerFolderById(folderId)
+  }
+
+  suspend fun moveDrawerFolder(folderId: Long, delta: Int) {
+    val folders = dao.getDrawerFolders().toMutableList()
+    val idx = folders.indexOfFirst { it.id == folderId }
+    val targetIdx = idx + delta
+    if (idx < 0 || targetIdx !in folders.indices) return
+    val item = folders.removeAt(idx)
+    folders.add(targetIdx, item)
+    dao.updateDrawerFolders(folders.mapIndexed { index, f -> f.copy(sortOrder = index) })
+  }
+
+  suspend fun setDrawerAppHidden(packageName: String, hidden: Boolean) {
+    val current = dao.getDrawerAppConfig(packageName) ?: DrawerAppConfigEntity(packageName = packageName)
+    dao.upsertDrawerAppConfig(current.copy(isHidden = hidden))
+  }
+
+  suspend fun setDrawerAppFolder(packageName: String, folderId: Long?) {
+    val current = dao.getDrawerAppConfig(packageName) ?: DrawerAppConfigEntity(packageName = packageName)
+    dao.upsertDrawerAppConfig(current.copy(folderId = folderId))
+  }
+
+  suspend fun moveDrawerApp(orderedGroupPackages: List<String>, packageName: String, delta: Int) {
+    val mutable = orderedGroupPackages.toMutableList()
+    val idx = mutable.indexOf(packageName)
+    val targetIdx = idx + delta
+    if (idx < 0 || targetIdx !in mutable.indices) return
+    val moved = mutable.removeAt(idx)
+    mutable.add(targetIdx, moved)
+
+    val existingMap = dao.getDrawerAppConfigs().associateBy { it.packageName }
+    val updated =
+      mutable.mapIndexed { index, pkg ->
+        val base = existingMap[pkg] ?: DrawerAppConfigEntity(packageName = pkg)
+        base.copy(sortOrder = index)
+      }
+    dao.upsertDrawerAppConfigs(updated)
+  }
+
+  suspend fun recordDrawerAppLaunch(packageName: String, nowMillis: Long = System.currentTimeMillis()) {
+    val current = dao.getDrawerAppConfig(packageName) ?: DrawerAppConfigEntity(packageName = packageName)
+    dao.upsertDrawerAppConfig(
+      current.copy(
+        launchCount = current.launchCount + 1,
+        lastLaunchedAtMillis = nowMillis,
+      )
+    )
+  }
+
   suspend fun setSeparateAllowlists(enabled: Boolean) = prefsRepo.setSeparateAllowlists(enabled)
 
   suspend fun setPreferDeviceAdminLock(enabled: Boolean) = prefsRepo.setPreferDeviceAdminLock(enabled)
@@ -109,6 +184,8 @@ class VaultLockRepository(
 
   suspend fun setHasConfirmedFirstLockWarning(confirmed: Boolean) =
     prefsRepo.setHasConfirmedFirstLockWarning(confirmed)
+
+  suspend fun setDrawerSortMode(mode: DrawerSortMode) = prefsRepo.setDrawerSortMode(mode)
 
   suspend fun setDeactivationPassword(password: String) =
     prefsRepo.setDeactivationPassword(password)

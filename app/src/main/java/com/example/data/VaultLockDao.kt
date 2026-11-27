@@ -66,4 +66,41 @@ interface VaultLockDao {
 
   @Query("DELETE FROM lock_session")
   suspend fun clearLockSession()
+
+  // Drawer customization: Folders & App Configs
+  @Query("SELECT * FROM drawer_folders ORDER BY sortOrder ASC, id ASC")
+  fun observeDrawerFolders(): Flow<List<DrawerFolderEntity>>
+
+  @Query("SELECT * FROM drawer_folders ORDER BY sortOrder ASC, id ASC")
+  suspend fun getDrawerFolders(): List<DrawerFolderEntity>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertDrawerFolder(folder: DrawerFolderEntity): Long
+
+  @Update
+  suspend fun updateDrawerFolders(folders: List<DrawerFolderEntity>)
+
+  @Query("UPDATE drawer_folders SET name = :name WHERE id = :folderId")
+  suspend fun renameDrawerFolder(folderId: Long, name: String)
+
+  @Query("DELETE FROM drawer_folders WHERE id = :folderId")
+  suspend fun deleteDrawerFolderById(folderId: Long)
+
+  @Query("UPDATE drawer_app_configs SET folderId = NULL WHERE folderId = :folderId")
+  suspend fun clearFolderAssignment(folderId: Long)
+
+  @Query("SELECT * FROM drawer_app_configs")
+  fun observeDrawerAppConfigs(): Flow<List<DrawerAppConfigEntity>>
+
+  @Query("SELECT * FROM drawer_app_configs")
+  suspend fun getDrawerAppConfigs(): List<DrawerAppConfigEntity>
+
+  @Query("SELECT * FROM drawer_app_configs WHERE packageName = :packageName LIMIT 1")
+  suspend fun getDrawerAppConfig(packageName: String): DrawerAppConfigEntity?
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertDrawerAppConfig(config: DrawerAppConfigEntity)
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertDrawerAppConfigs(configs: List<DrawerAppConfigEntity>)
 }

@@ -26,6 +26,7 @@ data class VaultLockPreferences(
   val hasDeactivationPassword: Boolean = false,
   val allowEmergencyAndKeyboards: Boolean = false,
   val hasConfirmedFirstLockWarning: Boolean = false,
+  val drawerSortMode: DrawerSortMode = DrawerSortMode.CUSTOM,
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -39,6 +40,7 @@ class UserPreferencesRepository(private val context: Context) {
     val DEACTIVATION_PASSWORD_HASH = stringPreferencesKey("deactivation_password_hash")
     val ALLOW_EMERGENCY_AND_KEYBOARDS = booleanPreferencesKey("allow_emergency_and_keyboards")
     val HAS_CONFIRMED_FIRST_LOCK_WARNING = booleanPreferencesKey("has_confirmed_first_lock_warning")
+    val DRAWER_SORT_MODE = stringPreferencesKey("drawer_sort_mode")
   }
 
   val preferencesFlow: Flow<VaultLockPreferences> =
@@ -53,6 +55,7 @@ class UserPreferencesRepository(private val context: Context) {
         hasDeactivationPassword = hash.isNotBlank() && salt.isNotBlank(),
         allowEmergencyAndKeyboards = prefs[Keys.ALLOW_EMERGENCY_AND_KEYBOARDS] ?: false,
         hasConfirmedFirstLockWarning = prefs[Keys.HAS_CONFIRMED_FIRST_LOCK_WARNING] ?: false,
+        drawerSortMode = DrawerSortMode.fromStorageKey(prefs[Keys.DRAWER_SORT_MODE]),
       )
     }
 
@@ -78,6 +81,10 @@ class UserPreferencesRepository(private val context: Context) {
 
   suspend fun setHasConfirmedFirstLockWarning(confirmed: Boolean) {
     context.vaultLockDataStore.edit { it[Keys.HAS_CONFIRMED_FIRST_LOCK_WARNING] = confirmed }
+  }
+
+  suspend fun setDrawerSortMode(mode: DrawerSortMode) {
+    context.vaultLockDataStore.edit { it[Keys.DRAWER_SORT_MODE] = mode.storageKey }
   }
 
   suspend fun setDeactivationPassword(password: String) {

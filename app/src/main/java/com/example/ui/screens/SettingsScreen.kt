@@ -11,14 +11,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocalHospital
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.DrawerSortMode
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.ConfigurePasswordDialog
 import com.example.ui.components.StatusPill
@@ -56,11 +60,16 @@ fun SettingsScreen(
   onVerifyAndEnableEmergencyAndKeyboards: (String, (String?) -> Unit) -> Unit,
   onSetOrChangeDeactivationPassword: (String?, String, (String?) -> Unit) -> Unit,
   onDisableDeactivationPassword: (String, (String?) -> Unit) -> Unit,
+  onSetDrawerSortMode: (DrawerSortMode) -> Unit,
+  onOpenDrawerOrganizer: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val isAnyLockActive = uiState.activeLockState.isAnyLockActive
   val hasPassword = uiState.preferences.hasDeactivationPassword
   val allowEmergency = uiState.preferences.allowEmergencyAndKeyboards
+  val sortMode = uiState.preferences.drawerSortMode
+  val folderCount = uiState.drawerFolders.size
+  val hiddenCount = uiState.drawerAppConfigs.values.count { it.isHidden }
 
   var showConfigurePasswordDialog by remember { mutableStateOf(false) }
   var configurePasswordError by remember { mutableStateOf<String?>(null) }
@@ -303,7 +312,77 @@ fun SettingsScreen(
         }
       }
 
-      // 3. Behavior Preferences
+      // 3. Notification Drawer Customization Card
+      item(contentType = "drawer_customization_card") {
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Tune,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                  text = "Notification Drawer Layout",
+                  style = MaterialTheme.typography.titleMedium,
+                )
+              }
+
+              StatusPill(
+                text = sortMode.displayLabel.uppercase(),
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+            }
+
+            SettingsToggleRow(
+              title = "Auto-sort by most used",
+              subtitle =
+                "Rank your most frequently launched apps first inside the notification drawer.",
+              checked = sortMode == DrawerSortMode.MOST_USED,
+              testTag = "settings_auto_sort_drawer_switch",
+              onCheckedChange = { enabled ->
+                onSetDrawerSortMode(if (enabled) DrawerSortMode.MOST_USED else DrawerSortMode.CUSTOM)
+              },
+            )
+
+            Text(
+              text = "$folderCount ${if (folderCount == 1) "folder" else "folders"} • $hiddenCount hidden ${if (hiddenCount == 1) "app" else "apps"}",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            FilledTonalButton(
+              onClick = onOpenDrawerOrganizer,
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth().testTag("open_drawer_organizer_button"),
+            ) {
+              Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.size(8.dp))
+              Text("Customize Order, Folders & Hidden Apps")
+            }
+          }
+        }
+      }
+
+      // 4. Behavior Preferences
       item(contentType = "preferences_card") {
         Surface(
           shape = MaterialTheme.shapes.large,
