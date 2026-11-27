@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,6 +34,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddAlert
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
@@ -77,13 +79,16 @@ import com.example.data.VaultLockPreferences
 import com.example.domain.ActiveLockState
 import com.example.domain.DrawerFolderSection
 import com.example.domain.DrawerOrganizer
+import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
 import com.example.domain.LockEvaluator
+import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import com.example.domain.formatRemainingMillis
 import com.example.service.LockSessionForegroundService
 import com.example.service.ScreenLockController
 import com.example.ui.components.AppIconThumbnail
 import com.example.ui.components.VerifyPasswordDialog
 import com.example.ui.theme.VaultLockTheme
+import com.example.ui.widget.VaultLockWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -108,7 +113,14 @@ class AllowedLauncherActivity : ComponentActivity() {
 
     val app = application as VaultLockApp
     setContent {
-      VaultLockTheme(darkTheme = true) {
+      val prefs by
+        app.repository.preferencesFlow.collectAsStateWithLifecycle(
+          initialValue = VaultLockPreferences()
+        )
+      VaultLockTheme(
+        appTheme = prefs.appTheme,
+        followSystemTheme = prefs.followSystemTheme,
+      ) {
         AllowedDrawerContent(
           app = app,
           autoOpenDeactivateDialog = openDeactivatePrompt,
@@ -276,7 +288,7 @@ private fun AllowedDrawerContent(
         )
       activeState = evaluated
 
-      val allowedSet = app.repository.getAllowedPackages(evaluated.effectiveAllowlistScope)
+      val allowedSet = app.repository.getAllowedPackages(evaluated.effectiveAllowlistScopeKey)
       allowedApps = allApps.filter { allowedSet.contains(it.packageName) }
 
       val nextMinuteWait = (60_000L - (now % 60_000L) + 150L).coerceIn(500L, 15_000L)
@@ -378,7 +390,10 @@ private fun AllowedDrawerContent(
     ) {
       Column(
         modifier =
-          Modifier.widthIn(max = 600.dp).fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp),
+          Modifier.widthIn(max = 600.dp)
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 14.dp)
+            .animateContentSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         Row(
@@ -402,6 +417,47 @@ private fun AllowedDrawerContent(
           }
           IconButton(onClick = onClose, modifier = Modifier.testTag("close_drawer_button")) {
             Icon(Icons.Filled.Close, contentDescription = "Close drawer")
+          }
+        }
+
+        // Quick Extend Lock actions while Lock Now is active
+        if (activeState.isLockNowActive) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            listOf(15 to "+15m", 60 to "+1h").forEach { (mins, label) ->
+              FilledTonalButton(
+                onClick = {
+                  scope.launch {
+                    val maxCap =
+                      if (preferences.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
+                      else STANDARD_MAX_DURATION_MINUTES
+                    val prevEnd = activeState.lockNowEndTimeMillis
+                    val updated =
+                      app.repository.extendLockNowSession(
+                        additionalMinutes = mins,
+                        maxDurationMinutes = maxCap,
+                      )
+                    refreshTrigger++
+                    VaultLockWidgetUpdater.refreshAllAsync(app)
+                    val msg =
+                      if (updated != null && updated.endTimeMillis > prevEnd) {
+                        "Extended active lock by $label"
+                      } else {
+                        "Already at maximum lock duration"
+                      }
+                    Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+                  }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).height(48.dp).testTag("drawer_extend_${mins}m"),
+              ) {
+                Icon(Icons.Filled.AddAlert, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.size(6.dp))
+                Text("Extend $label")
+              }
+            }
           }
         }
 
@@ -509,6 +565,7 @@ private fun AllowedDrawerContent(
               DrawerAppTile(
                 appInfo = appInfo,
                 onClick = { onLaunchPackage(appInfo.packageName) },
+                modifier = Modifier.animateItem(),
               )
             }
           }
@@ -554,6 +611,7 @@ private fun AllowedDrawerContent(
               DrawerFolderTile(
                 section = section,
                 onClick = { openedFolderId = section.folder.id },
+                modifier = Modifier.animateItem(),
               )
             }
 
@@ -565,6 +623,7 @@ private fun AllowedDrawerContent(
               DrawerAppTile(
                 appInfo = appInfo,
                 onClick = { onLaunchPackage(appInfo.packageName) },
+                modifier = Modifier.animateItem(),
               )
             }
 
@@ -623,6 +682,7 @@ private fun AllowedDrawerContent(
                   onUnhide = {
                     scope.launch { app.repository.setDrawerAppHidden(appInfo.packageName, false) }
                   },
+                  modifier = Modifier.animateItem(),
                 )
               }
             }
@@ -683,6 +743,7 @@ private fun AllowedDrawerContent(
           enabledSchedules.forEach { ScreenLockController.cancelScheduleAlarm(app, it.id) }
           app.repository.deactivateAllLocksAndSchedules()
           LockSessionForegroundService.stop(app)
+          VaultLockWidgetUpdater.refreshAllAsync(app)
           isVerifying = false
           showDeactivateDialog = false
           refreshTrigger++
@@ -697,13 +758,15 @@ private fun AllowedDrawerContent(
 private fun DrawerFolderTile(
   section: DrawerFolderSection,
   onClick: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   Surface(
     shape = MaterialTheme.shapes.medium,
     color = MaterialTheme.colorScheme.surfaceContainerHigh,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
     modifier =
-      Modifier.clip(MaterialTheme.shapes.medium)
+      modifier
+        .clip(MaterialTheme.shapes.medium)
         .clickable(onClick = onClick)
         .testTag("drawer_folder_${section.folder.id}"),
   ) {
@@ -750,13 +813,15 @@ private fun DrawerFolderTile(
 private fun DrawerAppTile(
   appInfo: InstalledAppInfo,
   onClick: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   Surface(
     shape = MaterialTheme.shapes.medium,
     color = MaterialTheme.colorScheme.surfaceContainer,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     modifier =
-      Modifier.clip(MaterialTheme.shapes.medium)
+      modifier
+        .clip(MaterialTheme.shapes.medium)
         .clickable(onClick = onClick)
         .testTag("drawer_app_${appInfo.packageName}"),
   ) {
@@ -786,13 +851,15 @@ private fun HiddenDrawerAppTile(
   appInfo: InstalledAppInfo,
   onLaunch: () -> Unit,
   onUnhide: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   Surface(
     shape = MaterialTheme.shapes.medium,
     color = MaterialTheme.colorScheme.surfaceContainerLow,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
     modifier =
-      Modifier.clip(MaterialTheme.shapes.medium)
+      modifier
+        .clip(MaterialTheme.shapes.medium)
         .clickable(onClick = onLaunch)
         .testTag("drawer_hidden_app_${appInfo.packageName}"),
   ) {

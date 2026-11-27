@@ -18,6 +18,7 @@ import com.example.domain.LockEvaluator
 import com.example.domain.formatMinutesAsTime
 import com.example.domain.formatRemainingMillis
 import com.example.ui.drawer.AllowedLauncherActivity
+import com.example.ui.widget.VaultLockWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,6 +54,7 @@ class LockSessionForegroundService : Service() {
     }
 
     startTickerLoop()
+    VaultLockWidgetUpdater.refreshAllAsync(this)
     return START_STICKY
   }
 
@@ -160,6 +162,7 @@ class LockSessionForegroundService : Service() {
   private fun stopSelfCleanly() {
     isRunning = false
     tickerJob?.cancel()
+    VaultLockWidgetUpdater.refreshAllAsync(this)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
       stopForeground(STOP_FOREGROUND_REMOVE)
     } else {

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,13 +25,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,9 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,27 +56,78 @@ import com.example.ui.VaultLockUiState
 import com.example.ui.components.AppIconThumbnail
 import com.example.ui.components.StatusPill
 
+private data class AllowlistScopeChoice(
+  val key: String,
+  val label: String,
+  val count: Int,
+)
+
+private val SETTINGS_GUARD_PACKAGES =
+  setOf(
+    "com.android.settings",
+    "com.samsung.android.settings",
+    "com.oneplus.settings",
+    "com.oplus.settings",
+  )
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AllowlistScreen(
   uiState: VaultLockUiState,
-  onSelectScope: (AllowlistScope) -> Unit,
+  onSelectScopeKey: (String) -> Unit,
   onSearchQueryChange: (String) -> Unit,
   onToggleShowSystemApps: (Boolean) -> Unit,
   onToggleShowOnlyAllowed: (Boolean) -> Unit,
-  onToggleAppAllowed: (String, AllowlistScope, Boolean) -> Unit,
-  onSelectAll: (List<String>, AllowlistScope) -> Unit,
-  onSelectNone: (AllowlistScope) -> Unit,
-  onCopyAllowlist: (AllowlistScope, AllowlistScope) -> Unit,
+  onToggleAppAllowed: (String, String, Boolean) -> Unit,
+  onSelectAll: (List<String>, String, String) -> Unit,
+  onSelectNone: (String, String) -> Unit,
+  onCopyAllowlist: (String, String, String, String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val effectiveScope =
-    if (uiState.preferences.separateAllowlists) uiState.activeAllowlistTab
-    else AllowlistScope.LOCK_NOW
+  val customSchedules = remember(uiState.schedules) {
+    uiState.schedules.filter { it.useCustomAllowlist }
+  }
 
-  val currentAllowedSet =
-    if (effectiveScope == AllowlistScope.LOCK_NOW) uiState.lockNowAllowedPackages
-    else uiState.scheduledAllowedPackages
+  val scopeChoices =
+    remember(
+      uiState.preferences.separateAllowlists,
+      uiState.allowedPackagesByScope,
+      customSchedules,
+    ) {
+      buildList {
+        add(
+          AllowlistScopeChoice(
+            key = AllowlistScope.LOCK_NOW.storageKey,
+            label = AllowlistScope.LOCK_NOW.displayTitle,
+            count = uiState.allowedPackagesByScope[AllowlistScope.LOCK_NOW.storageKey]?.size ?: 0,
+          )
+        )
+        if (uiState.preferences.separateAllowlists) {
+          add(
+            AllowlistScopeChoice(
+              key = AllowlistScope.SCHEDULED.storageKey,
+              label = AllowlistScope.SCHEDULED.displayTitle,
+              count = uiState.allowedPackagesByScope[AllowlistScope.SCHEDULED.storageKey]?.size ?: 0,
+            )
+          )
+        }
+        for (schedule in customSchedules) {
+          val key = AllowlistScope.scheduleScopeKey(schedule.id)
+          add(
+            AllowlistScopeChoice(
+              key = key,
+              label = schedule.label.ifBlank { "Schedule #${schedule.id}" },
+              count = uiState.allowedPackagesByScope[key]?.size ?: 0,
+            )
+          )
+        }
+      }
+    }
+
+  val activeChoice =
+    scopeChoices.firstOrNull { it.key == uiState.selectedAllowlistScopeKey } ?: scopeChoices.first()
+  val effectiveScopeKey = activeChoice.key
+  val currentAllowedSet = uiState.allowedPackagesByScope[effectiveScopeKey].orEmpty()
 
   val queryLower = uiState.allowlistSearchQuery.trim().lowercase()
   val filteredApps =
@@ -101,8 +149,6 @@ fun AllowlistScreen(
         matchesSystem && matchesAllowed && matchesQuery
       }
     }
-
-  var showAlwaysAllowedDetails by remember { mutableStateOf(false) }
 
   Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
@@ -137,89 +183,50 @@ fun AllowlistScreen(
         }
       }
 
-      if (uiState.preferences.separateAllowlists) {
+      if (scopeChoices.size == 2) {
         item {
           SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            AllowlistScope.entries.forEachIndexed { idx, scope ->
-              val count =
-                if (scope == AllowlistScope.LOCK_NOW) uiState.lockNowAllowedPackages.size
-                else uiState.scheduledAllowedPackages.size
+            scopeChoices.forEachIndexed { idx, choice ->
               SegmentedButton(
-                selected = effectiveScope == scope,
-                onClick = { onSelectScope(scope) },
+                selected = effectiveScopeKey == choice.key,
+                onClick = { onSelectScopeKey(choice.key) },
                 shape = SegmentedButtonDefaults.itemShape(index = idx, count = 2),
-                label = { Text("${scope.displayTitle} ($count)") },
+                label = {
+                  Text(
+                    text = "${choice.label} (${choice.count})",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                },
+                modifier = Modifier.testTag("scope_tab_${choice.key}"),
               )
             }
           }
         }
-      }
-
-      // Optional Emergency Calls & Keyboards exemption info card
-      item {
-        val emergencyEnabled = uiState.preferences.allowEmergencyAndKeyboards
-        Surface(
-          shape = MaterialTheme.shapes.medium,
-          color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          modifier =
-            Modifier.fillMaxWidth()
-              .clip(MaterialTheme.shapes.medium)
-              .clickable { showAlwaysAllowedDetails = !showAlwaysAllowedDetails },
-        ) {
-          Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
+      } else if (scopeChoices.size > 2) {
+        item {
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+              text = "Editing Allowlist Profile",
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.primary,
+            )
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-              Icon(
-                imageVector = Icons.Filled.Shield,
-                contentDescription = null,
-                tint =
-                  if (emergencyEnabled) MaterialTheme.colorScheme.secondary
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text =
-                    if (emergencyEnabled) "Emergency Calls & Keyboards Pre-Allowed"
-                    else "Zero Pre-Allowed Apps",
-                  style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                  text =
-                    if (emergencyEnabled) {
-                      "Optional safety toggle is ON in Settings (${uiState.alwaysAllowedPackages.size} packages)."
-                    } else {
-                      "Only apps you turn on below are allowed. Enable Emergency & Keyboards in Settings if desired."
-                    },
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-              Icon(
-                imageVector =
-                  if (showAlwaysAllowedDetails) Icons.Filled.ExpandLess
-                  else Icons.Filled.ExpandMore,
-                contentDescription = "Toggle details",
-              )
-            }
-
-            AnimatedVisibility(visible = showAlwaysAllowedDetails) {
-              Column(
-                modifier = Modifier.padding(top = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-              ) {
-                Text(
-                  text =
-                    if (emergencyEnabled) {
-                      "Emergency dialer, phone call UI, and enabled keyboards remain accessible while locked. Settings, Launchers, and Allagí stay governed by your selections below."
-                    } else {
-                      "No apps are pre-allowed by default. Use the 'Include System Apps' filter below if you want to manually allow Dialer, Keyboards, Settings, or Launcher."
-                    },
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+              scopeChoices.forEach { choice ->
+                val selected = effectiveScopeKey == choice.key
+                FilterChip(
+                  selected = selected,
+                  onClick = { onSelectScopeKey(choice.key) },
+                  label = { Text("${choice.label} (${choice.count})") },
+                  colors =
+                    FilterChipDefaults.filterChipColors(
+                      selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                      selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                  modifier = Modifier.testTag("scope_chip_${choice.key}"),
                 )
               }
             }
@@ -269,7 +276,11 @@ fun AllowlistScreen(
           ) {
             OutlinedButton(
               onClick = {
-                onSelectAll(filteredApps.map { it.packageName }, effectiveScope)
+                onSelectAll(
+                  filteredApps.map { it.packageName },
+                  effectiveScopeKey,
+                  activeChoice.label,
+                )
               },
               modifier = Modifier.weight(1f).testTag("select_all_apps_button"),
               shape = RoundedCornerShape(12.dp),
@@ -280,7 +291,7 @@ fun AllowlistScreen(
             }
 
             OutlinedButton(
-              onClick = { onSelectNone(effectiveScope) },
+              onClick = { onSelectNone(effectiveScopeKey, activeChoice.label) },
               modifier = Modifier.weight(1f).testTag("select_none_apps_button"),
               shape = RoundedCornerShape(12.dp),
             ) {
@@ -288,17 +299,25 @@ fun AllowlistScreen(
             }
           }
 
-          if (uiState.preferences.separateAllowlists) {
-            val otherScope =
-              if (effectiveScope == AllowlistScope.LOCK_NOW) AllowlistScope.SCHEDULED
-              else AllowlistScope.LOCK_NOW
-            TextButton(
-              onClick = { onCopyAllowlist(otherScope, effectiveScope) },
-              modifier = Modifier.align(Alignment.End),
-            ) {
-              Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-              Spacer(Modifier.size(6.dp))
-              Text("Copy from ${otherScope.displayTitle}")
+          if (scopeChoices.size > 1) {
+            val copySource =
+              scopeChoices.firstOrNull { it.key != effectiveScopeKey }
+            if (copySource != null) {
+              TextButton(
+                onClick = {
+                  onCopyAllowlist(
+                    copySource.key,
+                    effectiveScopeKey,
+                    copySource.label,
+                    activeChoice.label,
+                  )
+                },
+                modifier = Modifier.align(Alignment.End),
+              ) {
+                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.size(6.dp))
+                Text("Copy from ${copySource.label}")
+              }
             }
           }
         }
@@ -342,21 +361,31 @@ fun AllowlistScreen(
         ) { app ->
           val isAlwaysAllowed = uiState.alwaysAllowedPackages.contains(app.packageName)
           val isAllowed = isAlwaysAllowed || currentAllowedSet.contains(app.packageName)
+          val isSettingsGuarded =
+            uiState.preferences.guardAndroidSettings &&
+              SETTINGS_GUARD_PACKAGES.contains(app.packageName)
+          val borderColor by
+            animateColorAsState(
+              targetValue =
+                when {
+                  isSettingsGuarded -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+                  isAllowed -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                  else -> MaterialTheme.colorScheme.outlineVariant
+                },
+              animationSpec = tween(200),
+              label = "allowlist_row_border",
+            )
 
           Surface(
             shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.surfaceContainer,
-            border =
-              BorderStroke(
-                1.dp,
-                if (isAllowed) MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
-                else MaterialTheme.colorScheme.outlineVariant,
-              ),
+            border = BorderStroke(1.dp, borderColor),
             modifier =
               Modifier.fillMaxWidth()
+                .animateItem()
                 .clip(MaterialTheme.shapes.medium)
                 .clickable(enabled = !isAlwaysAllowed) {
-                  onToggleAppAllowed(app.packageName, effectiveScope, !isAllowed)
+                  onToggleAppAllowed(app.packageName, effectiveScopeKey, !isAllowed)
                 }
                 .testTag("app_row_${app.packageName}"),
           ) {
@@ -378,12 +407,18 @@ fun AllowlistScreen(
                 )
                 Text(
                   text =
-                    if (isAlwaysAllowed) "Pre-allowed (Emergency & Keyboards)"
-                    else app.packageName,
+                    when {
+                      isSettingsGuarded -> "Guarded while locked (Advanced Settings)"
+                      isAlwaysAllowed -> "Pre-allowed (Emergency & Keyboards)"
+                      else -> app.packageName
+                    },
                   style = MaterialTheme.typography.bodyMedium,
                   color =
-                    if (isAlwaysAllowed) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    when {
+                      isSettingsGuarded -> MaterialTheme.colorScheme.error
+                      isAlwaysAllowed -> MaterialTheme.colorScheme.primary
+                      else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
@@ -392,7 +427,7 @@ fun AllowlistScreen(
                 checked = isAllowed,
                 enabled = !isAlwaysAllowed,
                 onCheckedChange = { checked ->
-                  onToggleAppAllowed(app.packageName, effectiveScope, checked)
+                  onToggleAppAllowed(app.packageName, effectiveScopeKey, checked)
                 },
               )
             }

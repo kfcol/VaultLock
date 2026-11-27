@@ -5,10 +5,14 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.AppThemeOption
+import com.example.domain.DEFAULT_LOCK_DURATION_PRESETS
 import com.example.domain.DeactivationPasswordHelper
+import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -19,14 +23,22 @@ private val Context.vaultLockDataStore: DataStore<Preferences> by
   preferencesDataStore(name = "vaultlock_preferences")
 
 data class VaultLockPreferences(
-  val separateAllowlists: Boolean = true,
+  val separateAllowlists: Boolean = false,
   val preferDeviceAdminLock: Boolean = false,
   val cooldownMillis: Long = 1500L,
   val lockAtScheduleStart: Boolean = true,
   val hasDeactivationPassword: Boolean = false,
-  val allowEmergencyAndKeyboards: Boolean = false,
+  val allowEmergencyAndKeyboards: Boolean = true,
   val hasConfirmedFirstLockWarning: Boolean = false,
   val drawerSortMode: DrawerSortMode = DrawerSortMode.CUSTOM,
+  val hasSeenTutorialPrompt: Boolean = false,
+  val allowExtendedLockDuration: Boolean = false,
+  val appTheme: AppThemeOption = AppThemeOption.DEFAULT,
+  val followSystemTheme: Boolean = true,
+  val guardAndroidSettings: Boolean = false,
+  val preLockDelaySeconds: Int = 10,
+  val customDurationPresets: List<Int> = DEFAULT_LOCK_DURATION_PRESETS,
+  val warnZeroAllowedApps: Boolean = true,
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -41,21 +53,44 @@ class UserPreferencesRepository(private val context: Context) {
     val ALLOW_EMERGENCY_AND_KEYBOARDS = booleanPreferencesKey("allow_emergency_and_keyboards")
     val HAS_CONFIRMED_FIRST_LOCK_WARNING = booleanPreferencesKey("has_confirmed_first_lock_warning")
     val DRAWER_SORT_MODE = stringPreferencesKey("drawer_sort_mode")
+    val HAS_SEEN_TUTORIAL_PROMPT = booleanPreferencesKey("has_seen_tutorial_prompt")
+    val ALLOW_EXTENDED_LOCK_DURATION = booleanPreferencesKey("allow_extended_lock_duration")
+    val APP_THEME = stringPreferencesKey("app_theme")
+    val FOLLOW_SYSTEM_THEME = booleanPreferencesKey("follow_system_theme")
+    val GUARD_ANDROID_SETTINGS = booleanPreferencesKey("guard_android_settings")
+    val PRE_LOCK_DELAY_SECONDS = intPreferencesKey("pre_lock_delay_seconds")
+    val CUSTOM_DURATION_PRESETS = stringPreferencesKey("custom_duration_presets")
+    val WARN_ZERO_ALLOWED_APPS = booleanPreferencesKey("warn_zero_allowed_apps")
   }
 
   val preferencesFlow: Flow<VaultLockPreferences> =
     context.vaultLockDataStore.data.map { prefs ->
       val hash = prefs[Keys.DEACTIVATION_PASSWORD_HASH].orEmpty()
       val salt = prefs[Keys.DEACTIVATION_PASSWORD_SALT].orEmpty()
+      val presetsRaw = prefs[Keys.CUSTOM_DURATION_PRESETS]
+      val parsedPresets =
+        if (presetsRaw == null) {
+          DEFAULT_LOCK_DURATION_PRESETS
+        } else {
+          parsePresets(presetsRaw)
+        }
       VaultLockPreferences(
-        separateAllowlists = prefs[Keys.SEPARATE_ALLOWLISTS] ?: true,
+        separateAllowlists = prefs[Keys.SEPARATE_ALLOWLISTS] ?: false,
         preferDeviceAdminLock = prefs[Keys.PREFER_DEVICE_ADMIN_LOCK] ?: false,
         cooldownMillis = (prefs[Keys.COOLDOWN_MILLIS] ?: 1500L).coerceIn(1000L, 5000L),
         lockAtScheduleStart = prefs[Keys.LOCK_AT_SCHEDULE_START] ?: true,
         hasDeactivationPassword = hash.isNotBlank() && salt.isNotBlank(),
-        allowEmergencyAndKeyboards = prefs[Keys.ALLOW_EMERGENCY_AND_KEYBOARDS] ?: false,
+        allowEmergencyAndKeyboards = prefs[Keys.ALLOW_EMERGENCY_AND_KEYBOARDS] ?: true,
         hasConfirmedFirstLockWarning = prefs[Keys.HAS_CONFIRMED_FIRST_LOCK_WARNING] ?: false,
         drawerSortMode = DrawerSortMode.fromStorageKey(prefs[Keys.DRAWER_SORT_MODE]),
+        hasSeenTutorialPrompt = prefs[Keys.HAS_SEEN_TUTORIAL_PROMPT] ?: false,
+        allowExtendedLockDuration = prefs[Keys.ALLOW_EXTENDED_LOCK_DURATION] ?: false,
+        appTheme = AppThemeOption.fromStorageKey(prefs[Keys.APP_THEME]),
+        followSystemTheme = prefs[Keys.FOLLOW_SYSTEM_THEME] ?: true,
+        guardAndroidSettings = prefs[Keys.GUARD_ANDROID_SETTINGS] ?: false,
+        preLockDelaySeconds = (prefs[Keys.PRE_LOCK_DELAY_SECONDS] ?: 10).coerceIn(0, 60),
+        customDurationPresets = parsedPresets,
+        warnZeroAllowedApps = prefs[Keys.WARN_ZERO_ALLOWED_APPS] ?: true,
       )
     }
 
@@ -87,6 +122,60 @@ class UserPreferencesRepository(private val context: Context) {
     context.vaultLockDataStore.edit { it[Keys.DRAWER_SORT_MODE] = mode.storageKey }
   }
 
+  suspend fun setHasSeenTutorialPrompt(seen: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.HAS_SEEN_TUTORIAL_PROMPT] = seen }
+  }
+
+  suspend fun setAllowExtendedLockDuration(enabled: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.ALLOW_EXTENDED_LOCK_DURATION] = enabled }
+  }
+
+  suspend fun setAppTheme(theme: AppThemeOption) {
+    context.vaultLockDataStore.edit { it[Keys.APP_THEME] = theme.storageKey }
+  }
+
+  suspend fun setFollowSystemTheme(enabled: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.FOLLOW_SYSTEM_THEME] = enabled }
+  }
+
+  suspend fun setGuardAndroidSettings(enabled: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.GUARD_ANDROID_SETTINGS] = enabled }
+  }
+
+  suspend fun setPreLockDelaySeconds(seconds: Int) {
+    context.vaultLockDataStore.edit { it[Keys.PRE_LOCK_DELAY_SECONDS] = seconds.coerceIn(0, 60) }
+  }
+
+  suspend fun setCustomDurationPresets(presets: List<Int>) {
+    val sanitized = sanitizePresets(presets)
+    context.vaultLockDataStore.edit {
+      it[Keys.CUSTOM_DURATION_PRESETS] = sanitized.joinToString(",")
+    }
+  }
+
+  suspend fun setWarnZeroAllowedApps(enabled: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.WARN_ZERO_ALLOWED_APPS] = enabled }
+  }
+
+  suspend fun applyRestoredPreferences(restored: VaultLockPreferences) {
+    val sanitized = sanitizePresets(restored.customDurationPresets)
+    context.vaultLockDataStore.edit { prefs ->
+      prefs[Keys.SEPARATE_ALLOWLISTS] = restored.separateAllowlists
+      prefs[Keys.PREFER_DEVICE_ADMIN_LOCK] = restored.preferDeviceAdminLock
+      prefs[Keys.COOLDOWN_MILLIS] = restored.cooldownMillis.coerceIn(1000L, 5000L)
+      prefs[Keys.LOCK_AT_SCHEDULE_START] = restored.lockAtScheduleStart
+      prefs[Keys.ALLOW_EMERGENCY_AND_KEYBOARDS] = restored.allowEmergencyAndKeyboards
+      prefs[Keys.DRAWER_SORT_MODE] = restored.drawerSortMode.storageKey
+      prefs[Keys.ALLOW_EXTENDED_LOCK_DURATION] = restored.allowExtendedLockDuration
+      prefs[Keys.APP_THEME] = restored.appTheme.storageKey
+      prefs[Keys.FOLLOW_SYSTEM_THEME] = restored.followSystemTheme
+      prefs[Keys.GUARD_ANDROID_SETTINGS] = restored.guardAndroidSettings
+      prefs[Keys.PRE_LOCK_DELAY_SECONDS] = restored.preLockDelaySeconds.coerceIn(0, 60)
+      prefs[Keys.CUSTOM_DURATION_PRESETS] = sanitized.joinToString(",")
+      prefs[Keys.WARN_ZERO_ALLOWED_APPS] = restored.warnZeroAllowedApps
+    }
+  }
+
   suspend fun setDeactivationPassword(password: String) {
     val (salt, hash) =
       withContext(Dispatchers.Default) { DeactivationPasswordHelper.hashPassword(password) }
@@ -110,6 +199,21 @@ class UserPreferencesRepository(private val context: Context) {
     if (salt.isBlank() || hash.isBlank()) return false
     return withContext(Dispatchers.Default) {
       DeactivationPasswordHelper.verifyPassword(candidate, salt, hash)
+    }
+  }
+
+  companion object {
+    fun sanitizePresets(presets: List<Int>): List<Int> =
+      presets
+        .asSequence()
+        .filter { it in 1..EXTENDED_MAX_DURATION_MINUTES }
+        .distinct()
+        .sorted()
+        .toList()
+
+    fun parsePresets(raw: String): List<Int> {
+      if (raw.isBlank()) return emptyList()
+      return sanitizePresets(raw.split(",").mapNotNull { it.trim().toIntOrNull() })
     }
   }
 }

@@ -9,4 +9,8 @@
     <string name="reminder_channel_name">Upcoming Schedule Reminders</string>
     <string name="reminder_channel_description">Alerts you before a scheduled phone lockdown starts.</string>
     <string name="allowed_launcher_title">Allowed Apps Drawer</string>
+    <string name="qs_tile_label">Allagí Lock</string>
+    <string name="widget_compact_label">Allagí Quick Button (1×1)</string>
+    <string name="widget_wide_label">Allagí Lock Bar (3×1)</string>
+    <string name="widget_configure_title">Configure Lock Widget</string>
 </resources>

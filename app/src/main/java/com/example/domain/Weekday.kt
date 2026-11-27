@@ -3,6 +3,10 @@ package com.example.domain
 import java.util.Calendar
 import java.util.Locale
 
+const val STANDARD_MAX_DURATION_MINUTES = 24 * 60
+const val EXTENDED_MAX_DURATION_MINUTES = 30 * 24 * 60
+val DEFAULT_LOCK_DURATION_PRESETS = listOf(5, 10, 15, 30, 45, 60, 120, 480)
+
 enum class Weekday(
   val bit: Int,
   val calendarDay: Int,
@@ -60,15 +64,48 @@ fun formatMinutesAsTime(totalMinutes: Int): String {
   return String.format(Locale.US, "%d:%02d %s", hour12, minute, amPm)
 }
 
+fun formatDurationHuman(minutes: Int): String {
+  val d = minutes / STANDARD_MAX_DURATION_MINUTES
+  val remAfterDays = minutes % STANDARD_MAX_DURATION_MINUTES
+  val h = remAfterDays / 60
+  val m = remAfterDays % 60
+  return when {
+    d > 0 && h > 0 && m > 0 -> "${d}d ${h}h ${m}m"
+    d > 0 && h > 0 -> "${d}d ${h}h"
+    d > 0 && m > 0 -> "${d}d ${m}m"
+    d > 0 -> "${d}d"
+    h > 0 && m > 0 -> "${h}h ${m}m"
+    h > 0 -> "${h}h 00m"
+    else -> "${m}m"
+  }
+}
+
+fun formatDurationCompact(minutes: Int): String {
+  val d = minutes / STANDARD_MAX_DURATION_MINUTES
+  val remAfterDays = minutes % STANDARD_MAX_DURATION_MINUTES
+  val h = remAfterDays / 60
+  val m = remAfterDays % 60
+  return when {
+    d > 0 && h > 0 && m > 0 -> "${d}d ${h}h ${m}m"
+    d > 0 && h > 0 -> "${d}d ${h}h"
+    d > 0 && m > 0 -> "${d}d ${m}m"
+    d > 0 -> "${d}d"
+    h > 0 && m > 0 -> "${h}h ${m}m"
+    h > 0 -> "${h}h"
+    else -> "${m}m"
+  }
+}
+
 fun formatRemainingMillis(remainingMillis: Long): String {
   if (remainingMillis <= 0L) return "00:00"
   val totalSeconds = (remainingMillis + 999L) / 1000L
-  val hours = totalSeconds / 3600L
+  val days = totalSeconds / 86_400L
+  val hours = (totalSeconds % 86_400L) / 3600L
   val minutes = (totalSeconds % 3600L) / 60L
   val seconds = totalSeconds % 60L
-  return if (hours > 0L) {
-    String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
-  } else {
-    String.format(Locale.US, "%02d:%02d", minutes, seconds)
+  return when {
+    days > 0L -> String.format(Locale.US, "%dd %02d:%02d:%02d", days, hours, minutes, seconds)
+    hours > 0L -> String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    else -> String.format(Locale.US, "%02d:%02d", minutes, seconds)
   }
 }

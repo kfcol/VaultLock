@@ -2,8 +2,11 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,12 +18,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Apps
-import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
@@ -40,8 +41,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -58,7 +64,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.VaultLockPreferences
 import com.example.ui.VaultLockViewModel
+import com.example.ui.components.AppTutorialDialog
+import com.example.ui.components.WelcomeTutorialPromptDialog
 import com.example.ui.screens.AllowlistScreen
 import com.example.ui.screens.ChangelogScreen
 import com.example.ui.screens.DrawerOrganizerScreen
@@ -67,6 +76,7 @@ import com.example.ui.screens.SchedulesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SetupScreen
 import com.example.ui.theme.VaultLockTheme
+import com.example.ui.theme.resolveIsDarkTheme
 
 const val ROUTE_LOCK_NOW = "lock_now"
 const val ROUTE_SCHEDULES = "schedules"
@@ -108,13 +118,6 @@ private val NAV_ITEMS =
       testTag = "nav_allowlist",
     ),
     NavDestinationItem(
-      route = ROUTE_SETUP,
-      label = "Setup",
-      selectedIcon = Icons.Filled.Build,
-      unselectedIcon = Icons.Outlined.Build,
-      testTag = "nav_setup",
-    ),
-    NavDestinationItem(
       route = ROUTE_SETTINGS,
       label = "Settings",
       selectedIcon = Icons.Filled.Settings,
@@ -127,8 +130,32 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    val app = application as VaultLockApp
     setContent {
-      VaultLockTheme {
+      val prefs by
+        app.repository.preferencesFlow.collectAsStateWithLifecycle(
+          initialValue = VaultLockPreferences()
+        )
+      val isDark = resolveIsDarkTheme(prefs.appTheme, prefs.followSystemTheme)
+      DisposableEffect(isDark) {
+        enableEdgeToEdge(
+          statusBarStyle =
+            SystemBarStyle.auto(
+              android.graphics.Color.TRANSPARENT,
+              android.graphics.Color.TRANSPARENT,
+            ) { isDark },
+          navigationBarStyle =
+            SystemBarStyle.auto(
+              android.graphics.Color.TRANSPARENT,
+              android.graphics.Color.TRANSPARENT,
+            ) { isDark },
+        )
+        onDispose {}
+      }
+      VaultLockTheme(
+        appTheme = prefs.appTheme,
+        followSystemTheme = prefs.followSystemTheme,
+      ) {
         VaultLockRoot()
       }
     }
@@ -172,10 +199,22 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
       }
     }
 
+  val coroutineScope = rememberCoroutineScope()
+  var focusAdvancedSettingsSignal by remember { mutableIntStateOf(0) }
+  var showTutorialWalkthrough by remember { mutableStateOf(false) }
+  var dismissFirstLaunchPrompt by remember { mutableStateOf(false) }
+
+  val openSetupScreen =
+    remember(navController) {
+      {
+        navController.navigate(ROUTE_SETUP) { launchSingleTop = true }
+      }
+    }
+
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val useNavRail = maxWidth >= 600.dp
     val showTopLevelNav =
-      currentDestination?.route !in setOf(ROUTE_DRAWER_ORGANIZER, ROUTE_CHANGELOG)
+      currentDestination?.route !in setOf(ROUTE_SETUP, ROUTE_DRAWER_ORGANIZER, ROUTE_CHANGELOG)
 
     Scaffold(
       containerColor = MaterialTheme.colorScheme.background,
@@ -188,7 +227,7 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               val selected =
                 currentDestination?.hierarchy?.any { it.route == item.route } == true
               val showSetupBadge =
-                item.route == ROUTE_SETUP && !uiState.systemStatus.canEnforceLock
+                item.route == ROUTE_SETTINGS && !uiState.systemStatus.canEnforceLock
               NavigationBarItem(
                 selected = selected,
                 onClick = { navigateToTab(item.route) },
@@ -227,7 +266,7 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               val selected =
                 currentDestination?.hierarchy?.any { it.route == item.route } == true
               val showSetupBadge =
-                item.route == ROUTE_SETUP && !uiState.systemStatus.canEnforceLock
+                item.route == ROUTE_SETTINGS && !uiState.systemStatus.canEnforceLock
               NavigationRailItem(
                 selected = selected,
                 onClick = { navigateToTab(item.route) },
@@ -255,10 +294,24 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
         NavHost(
           navController = navController,
           startDestination = ROUTE_LOCK_NOW,
-          enterTransition = { fadeIn(animationSpec = tween(140)) },
-          exitTransition = { fadeOut(animationSpec = tween(140)) },
-          popEnterTransition = { fadeIn(animationSpec = tween(140)) },
-          popExitTransition = { fadeOut(animationSpec = tween(140)) },
+          enterTransition = {
+            fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+              slideIntoContainer(
+                towards = AnimatedContentTransitionScope.SlideDirection.Start,
+                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                initialOffset = { it / 14 },
+              )
+          },
+          exitTransition = { fadeOut(tween(150)) },
+          popEnterTransition = {
+            fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+              slideIntoContainer(
+                towards = AnimatedContentTransitionScope.SlideDirection.End,
+                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                initialOffset = { it / 14 },
+              )
+          },
+          popExitTransition = { fadeOut(tween(150)) },
           modifier = Modifier.fillMaxSize(),
         ) {
           composable(ROUTE_LOCK_NOW) {
@@ -266,12 +319,21 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               uiState = uiState,
               onDurationChange = viewModel::setDurationMinutes,
               onStartLockNow = viewModel::startLockNowSession,
+              onRelockScreenNow = viewModel::relockScreenNow,
+              onCancelPreLockCountdown = viewModel::cancelPreLockCountdown,
+              onLockImmediatelySkipCountdown = viewModel::lockImmediatelySkipCountdown,
+              onExtendActiveLockNow = viewModel::extendActiveLockNow,
               onConfirmFirstLockAndStart = viewModel::confirmFirstLockAndStartLockNow,
+              onSetWarnZeroAllowedApps = viewModel::setWarnZeroAllowedApps,
               onCancelLockNowFree = viewModel::cancelLockNowSession,
               onVerifyAndCancelLockNow = viewModel::verifyAndCancelLockNow,
               onVerifyAndDeactivateAll = viewModel::verifyAndDeactivateAll,
-              onOpenSetup = { navigateToTab(ROUTE_SETUP) },
+              onOpenSetup = openSetupScreen,
               onOpenAllowlist = { navigateToTab(ROUTE_ALLOWLIST) },
+              onOpenAdvancedSettings = {
+                focusAdvancedSettingsSignal++
+                navigateToTab(ROUTE_SETTINGS)
+              },
             )
           }
           composable(ROUTE_SCHEDULES) {
@@ -285,12 +347,18 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onVerifyAndDeleteSchedule = viewModel::verifyAndDeleteSchedule,
               onVerifyAndDeactivateAll = viewModel::verifyAndDeactivateAll,
               onMarkFirstLockConfirmed = viewModel::markFirstLockConfirmed,
+              onSetWarnZeroAllowedApps = viewModel::setWarnZeroAllowedApps,
+              onOpenSetup = openSetupScreen,
+              onOpenScheduleAllowlist = { scopeKey ->
+                viewModel.setAllowlistScopeKey(scopeKey)
+                navigateToTab(ROUTE_ALLOWLIST)
+              },
             )
           }
           composable(ROUTE_ALLOWLIST) {
             AllowlistScreen(
               uiState = uiState,
-              onSelectScope = viewModel::setAllowlistTab,
+              onSelectScopeKey = viewModel::setAllowlistScopeKey,
               onSearchQueryChange = viewModel::setAllowlistSearchQuery,
               onToggleShowSystemApps = viewModel::setShowSystemApps,
               onToggleShowOnlyAllowed = viewModel::setShowOnlyAllowed,
@@ -303,8 +371,10 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
           composable(ROUTE_SETUP) {
             SetupScreen(
               uiState = uiState,
+              onBack = { navController.popBackStack() },
               onRefreshStatus = { viewModel.refreshSystemStatus(context) },
               onVerifyPassword = viewModel::verifyPassword,
+              onReplayTutorial = { showTutorialWalkthrough = true },
             )
           }
           composable(ROUTE_SETTINGS) {
@@ -324,9 +394,27 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onOpenDrawerOrganizer = {
                 navController.navigate(ROUTE_DRAWER_ORGANIZER) { launchSingleTop = true }
               },
+              onSetAllowExtendedLockDuration = viewModel::setAllowExtendedLockDuration,
+              onSetAppTheme = viewModel::setAppTheme,
+              onSetFollowSystemTheme = viewModel::setFollowSystemTheme,
+              onSetGuardAndroidSettings = viewModel::setGuardAndroidSettings,
+              onSetPreLockDelaySeconds = viewModel::setPreLockDelaySeconds,
+              onSetWarnZeroAllowedApps = viewModel::setWarnZeroAllowedApps,
+              onAddCustomDurationPreset = viewModel::addCustomDurationPreset,
+              onRemoveCustomDurationPreset = viewModel::removeCustomDurationPreset,
+              onResetCustomDurationPresets = viewModel::resetCustomDurationPresets,
+              onExportBackup = { uri -> viewModel.exportBackupToUri(context, uri) },
+              onImportBackup = { uri -> viewModel.importBackupFromUri(context, uri) },
+              onShowMessage = { msg ->
+                coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+              },
+              onOpenSetup = openSetupScreen,
               onOpenChangelog = {
                 navController.navigate(ROUTE_CHANGELOG) { launchSingleTop = true }
               },
+              onReplayTutorial = { showTutorialWalkthrough = true },
+              focusAdvancedSettingsSignal = focusAdvancedSettingsSignal,
+              onConsumedFocusAdvancedSettings = { focusAdvancedSettingsSignal = 0 },
             )
           }
           composable(ROUTE_DRAWER_ORGANIZER) {
@@ -350,5 +438,29 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
         }
       }
     }
+  }
+
+  val showWelcomePrompt =
+    uiState.preferencesLoaded &&
+      !uiState.preferences.hasSeenTutorialPrompt &&
+      !dismissFirstLaunchPrompt &&
+      !showTutorialWalkthrough
+
+  if (showWelcomePrompt) {
+    WelcomeTutorialPromptDialog(
+      onConfirmTutorialYes = {
+        dismissFirstLaunchPrompt = true
+        viewModel.setHasSeenTutorialPrompt(true)
+        showTutorialWalkthrough = true
+      },
+      onDeclineTutorialNo = {
+        dismissFirstLaunchPrompt = true
+        viewModel.setHasSeenTutorialPrompt(true)
+      },
+    )
+  }
+
+  if (showTutorialWalkthrough) {
+    AppTutorialDialog(onDismiss = { showTutorialWalkthrough = false })
   }
 }

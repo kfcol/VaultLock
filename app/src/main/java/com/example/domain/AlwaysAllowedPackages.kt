@@ -59,4 +59,59 @@ object AlwaysAllowedPackages {
     return resolveAlwaysAllowedPackages(context, includeEmergencyAndKeyboards = true)
       .contains(packageName)
   }
+
+  data class AlwaysAllowedPackageDetail(
+    val packageName: String,
+    val appLabel: String?,
+    val category: String,
+    val isInstalled: Boolean,
+  )
+
+  fun resolvePackageDetails(context: Context): List<AlwaysAllowedPackageDetail> {
+    val categories = LinkedHashMap<String, MutableSet<String>>()
+    fun addCategory(pkg: String, category: String) {
+      if (pkg.isBlank()) return
+      categories.getOrPut(pkg) { LinkedHashSet() }.add(category)
+    }
+
+    emergencyAndDialerPackages.forEach { pkg ->
+      addCategory(pkg, "Emergency / Dialer")
+    }
+
+    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+    runCatching { imm?.enabledInputMethodList }
+      .getOrNull()
+      ?.forEach { ime -> ime.packageName?.let { addCategory(it, "Keyboard (IME)") } }
+
+    val telecom = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+    runCatching { telecom?.defaultDialerPackage }
+      .getOrNull()
+      ?.takeIf { it.isNotBlank() }
+      ?.let { addCategory(it, "Default Dialer") }
+
+    val pm = context.packageManager
+    val dialIntent = Intent(Intent.ACTION_DIAL)
+    runCatching { pm.queryIntentActivities(dialIntent, PackageManager.MATCH_ALL) }
+      .getOrNull()
+      ?.forEach { info -> info.activityInfo?.packageName?.let { addCategory(it, "Dialer App") } }
+
+    return categories.entries
+      .map { (pkg, cats) ->
+        val appInfo = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull()
+        val label =
+          appInfo?.let { info ->
+            runCatching { pm.getApplicationLabel(info).toString() }.getOrNull()
+          }
+        AlwaysAllowedPackageDetail(
+          packageName = pkg,
+          appLabel = label?.takeIf { it.isNotBlank() },
+          category = cats.joinToString(" • "),
+          isInstalled = appInfo != null,
+        )
+      }
+      .sortedWith(
+        compareByDescending<AlwaysAllowedPackageDetail> { it.isInstalled }
+          .thenBy { (it.appLabel ?: it.packageName).lowercase() }
+      )
+  }
 }

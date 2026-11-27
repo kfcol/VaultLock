@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     DrawerFolderEntity::class,
     DrawerAppConfigEntity::class,
   ],
-  version = 3,
+  version = 4,
   exportSchema = false,
 )
 abstract class VaultLockDatabase : RoomDatabase() {
@@ -61,6 +61,15 @@ abstract class VaultLockDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_3_4 =
+      object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            "ALTER TABLE schedules ADD COLUMN useCustomAllowlist INTEGER NOT NULL DEFAULT 0"
+          )
+        }
+      }
+
     fun getInstance(context: Context): VaultLockDatabase =
       instance
         ?: synchronized(this) {
@@ -70,7 +79,7 @@ abstract class VaultLockDatabase : RoomDatabase() {
                 VaultLockDatabase::class.java,
                 "vaultlock.db",
               )
-              .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
               .build()
               .also { instance = it }
         }

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -637,3 +638,105 @@ private fun RuleSummaryRow(
     )
   }
 }
+
+@Composable
+fun ZeroAllowedAppsWarningDialog(
+  allowEmergencyAndKeyboards: Boolean,
+  onProceed: (doNotShowAgain: Boolean) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var doNotShowAgain by remember { mutableStateOf(false) }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    icon = {
+      Icon(
+        imageVector = Icons.Filled.Warning,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.error,
+      )
+    },
+    title = {
+      Text(
+        text = "Zero Allowed Apps",
+        style = MaterialTheme.typography.titleLarge,
+      )
+    },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+          text = "Warning: You have zero allowed apps. Do you want to proceed?",
+          style = MaterialTheme.typography.bodyLarge,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (!allowEmergencyAndKeyboards) {
+          Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+            modifier = Modifier.fillMaxWidth().testTag("zero_allowed_pre_allowed_off_warning"),
+          ) {
+            Text(
+              text =
+                "Also, Pre-Allowed Emergency Calls & Keyboards is currently OFF — emergency calls, dialers, and keyboards will be blocked too unless added.",
+              style = MaterialTheme.typography.bodySmall,
+              fontWeight = FontWeight.Medium,
+              color = MaterialTheme.colorScheme.onErrorContainer,
+              modifier = Modifier.padding(10.dp),
+            )
+          }
+        } else {
+          Text(
+            text =
+              "Emergency calls and keyboards stay exempted automatically, while all user apps will be blocked. You can toggle this warning in Settings → Advanced Settings.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          modifier =
+            Modifier.fillMaxWidth()
+              .clip(RoundedCornerShape(8.dp))
+              .clickable { doNotShowAgain = !doNotShowAgain }
+              .padding(vertical = 2.dp)
+              .testTag("zero_allowed_do_not_show_row"),
+        ) {
+          Checkbox(
+            checked = doNotShowAgain,
+            onCheckedChange = { doNotShowAgain = it },
+            modifier = Modifier.testTag("zero_allowed_do_not_show_checkbox"),
+          )
+          Text(
+            text = "Do not show again",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { onProceed(doNotShowAgain) },
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.onError,
+          ),
+        modifier = Modifier.testTag("zero_allowed_proceed_button"),
+      ) {
+        Text("Proceed")
+      }
+    },
+    dismissButton = {
+      TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.testTag("zero_allowed_cancel_button"),
+      ) {
+        Text("Cancel")
+      }
+    },
+  )
+}
+

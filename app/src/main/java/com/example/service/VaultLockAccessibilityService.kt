@@ -8,15 +8,16 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import com.example.VaultLockApp
-import com.example.data.AllowlistScope
 import com.example.data.LockSessionEntity
 import com.example.data.ScheduleEntity
 import com.example.data.VaultLockPreferences
@@ -40,10 +41,10 @@ class VaultLockAccessibilityService : AccessibilityService() {
 
   @Volatile private var cachedSession: LockSessionEntity? = null
   @Volatile private var cachedSchedules: List<ScheduleEntity> = emptyList()
-  @Volatile private var cachedLockNowAllowed: Set<String> = emptySet()
-  @Volatile private var cachedScheduledAllowed: Set<String> = emptySet()
+  @Volatile private var cachedAllowedByScope: Map<String, Set<String>> = emptyMap()
   @Volatile private var cachedPrefs: VaultLockPreferences = VaultLockPreferences()
   @Volatile private var cachedAlwaysAllowed: Set<String> = emptySet()
+  @Volatile private var cachedSettingsPackages: Set<String> = DEFAULT_SETTINGS_PACKAGES
   @Volatile private var lastAlwaysAllowedRefreshMs: Long = 0L
   @Volatile private var lastLockTriggerElapsedMs: Long = 0L
 
@@ -79,6 +80,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
     instance = this
     isRunning = true
 
+    cachedSettingsPackages = resolveSettingsPackages()
     refreshAlwaysAllowedIfNeeded(force = true)
 
     if (!receiverRegistered) {
@@ -105,13 +107,9 @@ class VaultLockAccessibilityService : AccessibilityService() {
       }
     }
     scope.launch {
-      repo.observeAllowedPackages(AllowlistScope.LOCK_NOW).collectLatest {
-        cachedLockNowAllowed = it
-      }
-    }
-    scope.launch {
-      repo.observeAllowedPackages(AllowlistScope.SCHEDULED).collectLatest {
-        cachedScheduledAllowed = it
+      repo.observeAllAllowedApps().collectLatest { rows ->
+        cachedAllowedByScope =
+          rows.groupBy({ it.scope }, { it.packageName }).mapValues { (_, pkgs) -> pkgs.toSet() }
       }
     }
     scope.launch {
@@ -178,7 +176,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
     val candidatePackage = resolveActiveAppPackage(triggerPackageHint) ?: return
 
     // Always allow the notification-triggered Quick Allowed Apps Drawer,
-    // while keeping VaultLock's MainActivity governed by the user's allowlist.
+    // while keeping Allagí's MainActivity governed by the user's allowlist.
     if (
       candidatePackage == this.packageName &&
         (AllowedLauncherActivity.isDrawerVisible ||
@@ -187,19 +185,19 @@ class VaultLockAccessibilityService : AccessibilityService() {
       return
     }
 
-    refreshAlwaysAllowedIfNeeded(force = false)
-    if (cachedAlwaysAllowed.contains(candidatePackage)) {
-      return
-    }
+    val isGuardedSettingsPackage =
+      cachedPrefs.guardAndroidSettings && cachedSettingsPackages.contains(candidatePackage)
 
-    val userAllowedSet =
-      when (activeState.effectiveAllowlistScope) {
-        AllowlistScope.LOCK_NOW -> cachedLockNowAllowed
-        AllowlistScope.SCHEDULED -> cachedScheduledAllowed
+    if (!isGuardedSettingsPackage) {
+      refreshAlwaysAllowedIfNeeded(force = false)
+      if (cachedAlwaysAllowed.contains(candidatePackage)) {
+        return
       }
 
-    if (userAllowedSet.contains(candidatePackage)) {
-      return
+      val userAllowedSet = cachedAllowedByScope[activeState.effectiveAllowlistScopeKey].orEmpty()
+      if (userAllowedSet.contains(candidatePackage)) {
+        return
+      }
     }
 
     if (isLockPending.get()) {
@@ -208,7 +206,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
 
     val nowElapsed = SystemClock.elapsedRealtime()
     val cooldown = cachedPrefs.cooldownMillis
-    if (!bypassCooldown && nowElapsed - lastLockTriggerElapsedMs < cooldown) {
+    if (!bypassCooldown && !isGuardedSettingsPackage && nowElapsed - lastLockTriggerElapsedMs < cooldown) {
       return
     }
 
@@ -229,6 +227,19 @@ class VaultLockAccessibilityService : AccessibilityService() {
       },
       120L,
     )
+  }
+
+  private fun resolveSettingsPackages(): Set<String> {
+    val pkgs = HashSet(DEFAULT_SETTINGS_PACKAGES)
+    runCatching {
+      packageManager
+        .resolveActivity(Intent(Settings.ACTION_SETTINGS), PackageManager.MATCH_DEFAULT_ONLY)
+        ?.activityInfo
+        ?.packageName
+        ?.takeIf { it.isNotBlank() }
+        ?.let { pkgs.add(it) }
+    }
+    return pkgs
   }
 
   private fun resolveActiveAppPackage(triggerPackageHint: String?): String? {
@@ -325,6 +336,14 @@ class VaultLockAccessibilityService : AccessibilityService() {
   }
 
   companion object {
+    private val DEFAULT_SETTINGS_PACKAGES =
+      setOf(
+        "com.android.settings",
+        "com.samsung.android.settings",
+        "com.oneplus.settings",
+        "com.oplus.settings",
+      )
+
     @Volatile
     var instance: VaultLockAccessibilityService? = null
       private set

@@ -1,8 +1,23 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,11 +35,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddAlert
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -32,37 +55,47 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
+import com.example.domain.STANDARD_MAX_DURATION_MINUTES
+import com.example.domain.formatDurationCompact
+import com.example.domain.formatDurationHuman
 import com.example.domain.formatMinutesAsTime
 import com.example.domain.formatRemainingMillis
 import com.example.ui.VaultLockUiState
@@ -70,17 +103,22 @@ import com.example.ui.components.FirstLockSafetyDialog
 import com.example.ui.components.HoldToActionButton
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
+import com.example.ui.components.ZeroAllowedAppsWarningDialog
 import com.example.ui.drawer.AllowedLauncherActivity
 import java.text.DateFormat
 import java.util.Date
-import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
-
-private val DURATION_PRESETS = listOf(15, 30, 45, 60, 120, 240, 480)
 
 private enum class LockScreenPasswordAction {
   CANCEL_LOCK_NOW,
   DEACTIVATE_ALL,
+}
+
+private enum class HeroCardMode {
+  COUNTDOWN,
+  LOCK_NOW_ACTIVE,
+  SCHEDULE_ACTIVE,
+  READY,
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -89,18 +127,34 @@ fun LockNowScreen(
   uiState: VaultLockUiState,
   onDurationChange: (Int) -> Unit,
   onStartLockNow: () -> Unit,
+  onRelockScreenNow: () -> Unit,
+  onCancelPreLockCountdown: () -> Unit,
+  onLockImmediatelySkipCountdown: () -> Unit,
+  onExtendActiveLockNow: (Int) -> Unit,
   onConfirmFirstLockAndStart: () -> Unit,
+  onSetWarnZeroAllowedApps: (Boolean) -> Unit,
   onCancelLockNowFree: () -> Unit,
   onVerifyAndCancelLockNow: (String, (String?) -> Unit) -> Unit,
   onVerifyAndDeactivateAll: (String, (String?) -> Unit) -> Unit,
   onOpenSetup: () -> Unit,
   onOpenAllowlist: () -> Unit,
+  onOpenAdvancedSettings: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   val activeState = uiState.activeLockState
   val isLocked = activeState.isAnyLockActive
+  val countdownSeconds = uiState.preLockCountdownSeconds
   val hasPassword = uiState.preferences.hasDeactivationPassword
+  val needsRequiredSetup = !uiState.systemStatus.canEnforceLock
+  val allowExtended = uiState.preferences.allowExtendedLockDuration
+  val maxDurationMinutes =
+    if (allowExtended) EXTENDED_MAX_DURATION_MINUTES else STANDARD_MAX_DURATION_MINUTES
+  val visiblePresets =
+    remember(uiState.preferences.customDurationPresets, maxDurationMinutes) {
+      uiState.preferences.customDurationPresets.filter { it in 1..maxDurationMinutes }
+    }
+
   val primaryColor = MaterialTheme.colorScheme.primary
   val crimsonColor = MaterialTheme.colorScheme.error
   val amberColor = MaterialTheme.colorScheme.tertiary
@@ -109,6 +163,8 @@ fun LockNowScreen(
   var passwordError by remember { mutableStateOf<String?>(null) }
   var isVerifying by remember { mutableStateOf(false) }
   var showFirstLockDialog by remember { mutableStateOf(false) }
+  var showZeroAllowedWarning by remember { mutableStateOf(false) }
+  var showCustomDurationDialog by remember { mutableStateOf(false) }
 
   Box(
     modifier = modifier.fillMaxSize(),
@@ -119,7 +175,8 @@ fun LockNowScreen(
         Modifier.widthIn(max = 600.dp)
           .fillMaxSize()
           .verticalScroll(rememberScrollState())
-          .padding(horizontal = 20.dp, vertical = 16.dp),
+          .padding(horizontal = 20.dp, vertical = 16.dp)
+          .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
       verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
       // Header row
@@ -143,6 +200,7 @@ fun LockNowScreen(
         StatusPill(
           text =
             when {
+              countdownSeconds != null -> "LOCKING (${countdownSeconds}s)"
               activeState.isLockNowActive -> "LOCKED"
               activeState.activeSchedule != null -> "SCHEDULED"
               uiState.systemStatus.canEnforceLock -> "ARMED"
@@ -150,6 +208,7 @@ fun LockNowScreen(
             },
           containerColor =
             when {
+              countdownSeconds != null -> MaterialTheme.colorScheme.tertiaryContainer
               activeState.isLockNowActive -> MaterialTheme.colorScheme.errorContainer
               activeState.activeSchedule != null -> MaterialTheme.colorScheme.tertiaryContainer
               uiState.systemStatus.canEnforceLock -> MaterialTheme.colorScheme.secondaryContainer
@@ -157,6 +216,7 @@ fun LockNowScreen(
             },
           contentColor =
             when {
+              countdownSeconds != null -> MaterialTheme.colorScheme.onTertiaryContainer
               activeState.isLockNowActive -> MaterialTheme.colorScheme.onErrorContainer
               activeState.activeSchedule != null -> MaterialTheme.colorScheme.onTertiaryContainer
               uiState.systemStatus.canEnforceLock -> MaterialTheme.colorScheme.onSecondaryContainer
@@ -164,6 +224,7 @@ fun LockNowScreen(
             },
           dotColor =
             when {
+              countdownSeconds != null -> amberColor
               activeState.isLockNowActive -> crimsonColor
               activeState.activeSchedule != null -> amberColor
               uiState.systemStatus.canEnforceLock -> MaterialTheme.colorScheme.secondary
@@ -173,7 +234,11 @@ fun LockNowScreen(
       }
 
       // Setup needed warning
-      AnimatedVisibility(visible = !uiState.systemStatus.canEnforceLock) {
+      AnimatedVisibility(
+        visible = !uiState.systemStatus.canEnforceLock,
+        enter = fadeIn(tween(220)) + expandVertically(),
+        exit = fadeOut(tween(180)) + shrinkVertically(),
+      ) {
         Card(
           colors =
             CardDefaults.cardColors(
@@ -218,7 +283,11 @@ fun LockNowScreen(
       }
 
       // Swipe / No PIN warning
-      AnimatedVisibility(visible = !uiState.systemStatus.isDeviceLockSecure) {
+      AnimatedVisibility(
+        visible = !uiState.systemStatus.isDeviceLockSecure,
+        enter = fadeIn(tween(220)) + expandVertically(),
+        exit = fadeOut(tween(180)) + shrinkVertically(),
+      ) {
         Card(
           colors =
             CardDefaults.cardColors(
@@ -248,225 +317,390 @@ fun LockNowScreen(
         }
       }
 
-      // Hero Active / Ready Card
-      val glowColor =
+      // Hero Active / Countdown / Ready Card
+      val targetGlowColor =
         when {
+          countdownSeconds != null -> amberColor
           activeState.isLockNowActive -> crimsonColor
           activeState.activeSchedule != null -> amberColor
           else -> primaryColor
+        }
+      val glowColor by
+        animateColorAsState(
+          targetValue = targetGlowColor,
+          animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+          label = "hero_glow_color",
+        )
+
+      val heroMode =
+        when {
+          countdownSeconds != null -> HeroCardMode.COUNTDOWN
+          activeState.isLockNowActive -> HeroCardMode.LOCK_NOW_ACTIVE
+          activeState.activeSchedule != null -> HeroCardMode.SCHEDULE_ACTIVE
+          else -> HeroCardMode.READY
         }
 
       Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, glowColor.copy(alpha = 0.35f)),
+        border = BorderStroke(1.dp, glowColor.copy(alpha = 0.38f)),
         modifier =
-          Modifier.fillMaxWidth().drawBehind {
-            drawRect(
-              brush =
-                Brush.radialGradient(
-                  colors = listOf(glowColor.copy(alpha = 0.16f), Color.Transparent),
-                  center = Offset(size.width * 0.85f, size.height * 0.15f),
-                  radius = size.maxDimension * 0.9f,
-                )
-            )
-          },
+          Modifier.fillMaxWidth()
+            .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
+            .drawBehind {
+              drawRect(
+                brush =
+                  Brush.radialGradient(
+                    colors = listOf(glowColor.copy(alpha = 0.16f), Color.Transparent),
+                    center = Offset(size.width * 0.85f, size.height * 0.15f),
+                    radius = size.maxDimension * 0.9f,
+                  )
+              )
+            },
       ) {
-        Column(
-          modifier = Modifier.fillMaxWidth().padding(22.dp),
-          verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-          if (activeState.isLockNowActive) {
-            val endTimeText =
-              remember(activeState.lockNowEndTimeMillis) {
-                DateFormat.getTimeInstance(DateFormat.SHORT)
-                  .format(Date(activeState.lockNowEndTimeMillis))
+        AnimatedContent(
+          targetState = heroMode,
+          transitionSpec = {
+            (fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+              scaleIn(initialScale = 0.97f, animationSpec = tween(240)))
+              .togetherWith(fadeOut(tween(160)))
+              .using(SizeTransform(clip = false))
+          },
+          label = "hero_mode_content",
+        ) { mode ->
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+          ) {
+            when (mode) {
+              HeroCardMode.COUNTDOWN -> {
+                val secs = countdownSeconds ?: 1
+                val totalDelay = uiState.preferences.preLockDelaySeconds.coerceAtLeast(1)
+                val progress = (secs.toFloat() / totalDelay.toFloat()).coerceIn(0f, 1f)
+
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.HourglassTop,
+                    contentDescription = "Pre-lock countdown",
+                    tint = amberColor,
+                  )
+                  Text(
+                    text = "PREPARING SCREEN LOCK",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = amberColor,
+                  )
+                }
+
+                Text(
+                  text = "${secs}s",
+                  style = MaterialTheme.typography.displayLarge,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier.testTag("pre_lock_countdown_text"),
+                )
+
+                LinearProgressIndicator(
+                  progress = { progress },
+                  color = amberColor,
+                  trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                  modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                )
+
+                Text(
+                  text =
+                    "Locking for ${formatDurationHuman(uiState.selectedDurationMinutes)} when the countdown finishes. You can cancel or lock right away.",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  OutlinedButton(
+                    onClick = onCancelPreLockCountdown,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier =
+                      Modifier.weight(1f).height(48.dp).testTag("cancel_pre_lock_countdown_button"),
+                  ) {
+                    Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Cancel")
+                  }
+                  Button(
+                    onClick = onLockImmediatelySkipCountdown,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier =
+                      Modifier.weight(1f).height(48.dp).testTag("lock_immediately_countdown_button"),
+                  ) {
+                    Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Lock Now")
+                  }
+                }
               }
 
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Filled.Lock,
-                contentDescription = "Lock active",
-                tint = crimsonColor,
-              )
-              Text(
-                text = "LOCK NOW SESSION ACTIVE",
-                style = MaterialTheme.typography.labelLarge,
-                color = crimsonColor,
-              )
-            }
+              HeroCardMode.LOCK_NOW_ACTIVE -> {
+                val endTimeText =
+                  remember(activeState.lockNowEndTimeMillis) {
+                    val isMultiDay =
+                      (activeState.lockNowEndTimeMillis - System.currentTimeMillis()) >=
+                        24L * 3600_000L
+                    val fmt =
+                      if (isMultiDay) {
+                        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                      } else {
+                        DateFormat.getTimeInstance(DateFormat.SHORT)
+                      }
+                    fmt.format(Date(activeState.lockNowEndTimeMillis))
+                  }
 
-            LockCountdownText(endTimeMillis = activeState.lockNowEndTimeMillis)
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = "Lock active",
+                    tint = crimsonColor,
+                  )
+                  Text(
+                    text = "LOCK NOW SESSION ACTIVE",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = crimsonColor,
+                  )
+                }
 
-            Text(
-              text =
-                "Unlocks at $endTimeText • ${uiState.lockNowAllowedPackages.size} allowed apps" +
-                  if (uiState.preferences.allowEmergencyAndKeyboards) " + Emergency/Keyboards" else "",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+                LockCountdownText(endTimeMillis = activeState.lockNowEndTimeMillis)
 
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              Button(
-                onClick = {
-                  context.startActivity(Intent(context, AllowedLauncherActivity::class.java))
-                },
-                modifier = Modifier.weight(1f).height(48.dp).testTag("open_drawer_button"),
-                shape = RoundedCornerShape(14.dp),
-              ) {
-                Icon(Icons.Filled.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Allowed Drawer")
+                Text(
+                  text =
+                    "Unlocks at $endTimeText • ${uiState.lockNowAllowedPackages.size} allowed apps" +
+                      if (uiState.preferences.allowEmergencyAndKeyboards) " + Emergency/Keyboards" else "",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Button(
+                    onClick = {
+                      context.startActivity(Intent(context, AllowedLauncherActivity::class.java))
+                    },
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("open_drawer_button"),
+                    shape = RoundedCornerShape(14.dp),
+                  ) {
+                    Icon(Icons.Filled.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Allowed Drawer")
+                  }
+
+                  OutlinedButton(
+                    onClick = onRelockScreenNow,
+                    modifier = Modifier.height(48.dp).testTag("relock_now_button"),
+                    shape = RoundedCornerShape(14.dp),
+                  ) {
+                    Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Lock Screen")
+                  }
+                }
+
+                // Extend Active Lock Quick Bar
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.AddAlert,
+                      contentDescription = null,
+                      modifier = Modifier.size(16.dp),
+                      tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                      text = "Extend Active Lock",
+                      style = MaterialTheme.typography.labelLarge,
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                  }
+                  val extendOptions =
+                    if (allowExtended) listOf(15 to "+15m", 60 to "+1h", 1440 to "+1d")
+                    else listOf(15 to "+15m", 60 to "+1h")
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    extendOptions.forEach { (mins, label) ->
+                      FilledTonalButton(
+                        onClick = { onExtendActiveLockNow(mins) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier =
+                          Modifier.weight(1f).height(44.dp).testTag("extend_lock_${mins}m_button"),
+                      ) {
+                        Text(label, fontWeight = FontWeight.SemiBold)
+                      }
+                    }
+                  }
+                }
+
+                if (hasPassword) {
+                  OutlinedButton(
+                    onClick = {
+                      passwordError = null
+                      pendingPasswordAction = LockScreenPasswordAction.CANCEL_LOCK_NOW
+                    },
+                    colors =
+                      ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                      ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier =
+                      Modifier.fillMaxWidth().height(48.dp).testTag("password_cancel_lock_button"),
+                  ) {
+                    Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Stop Lock Now (Password)")
+                  }
+                } else {
+                  HoldToActionButton(
+                    idleText = "Hold 2.5s for Emergency Stop",
+                    holdingText = "Keep holding to end session...",
+                    onCompleted = onCancelLockNowFree,
+                    modifier = Modifier.testTag("hold_cancel_lock_button"),
+                  )
+                }
               }
 
-              OutlinedButton(
-                onClick = onStartLockNow,
-                modifier = Modifier.height(48.dp).testTag("relock_now_button"),
-                shape = RoundedCornerShape(14.dp),
-              ) {
-                Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Lock Screen")
+              HeroCardMode.SCHEDULE_ACTIVE -> {
+                val sched = activeState.activeSchedule
+                if (sched != null) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.Schedule,
+                      contentDescription = "Schedule active",
+                      tint = amberColor,
+                    )
+                    Text(
+                      text = "SCHEDULED LOCK ACTIVE",
+                      style = MaterialTheme.typography.labelLarge,
+                      color = amberColor,
+                    )
+                  }
+                  Text(
+                    text = sched.label.ifBlank { "Scheduled Focus Window" },
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  Text(
+                    text =
+                      "Active until ${formatMinutesAsTime(sched.endMinutes)} • Launch allowed apps via the drawer or notification.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                  Button(
+                    onClick = {
+                      context.startActivity(Intent(context, AllowedLauncherActivity::class.java))
+                    },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                  ) {
+                    Icon(Icons.Filled.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Open Allowed Apps Drawer")
+                  }
+
+                  if (hasPassword) {
+                    OutlinedButton(
+                      onClick = {
+                        passwordError = null
+                        pendingPasswordAction = LockScreenPasswordAction.DEACTIVATE_ALL
+                      },
+                      colors =
+                        ButtonDefaults.outlinedButtonColors(
+                          contentColor = MaterialTheme.colorScheme.error
+                        ),
+                      border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                      shape = RoundedCornerShape(14.dp),
+                      modifier =
+                        Modifier.fillMaxWidth().height(48.dp).testTag("deactivate_all_home_button"),
+                    ) {
+                      Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                      Spacer(Modifier.width(8.dp))
+                      Text("Deactivate All Locks (Password)")
+                    }
+                  }
+                }
+              }
+
+              HeroCardMode.READY -> {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Icon(
+                    imageVector =
+                      if (uiState.systemStatus.canEnforceLock) Icons.Filled.CheckCircle
+                      else Icons.Filled.LockOpen,
+                    contentDescription = null,
+                    tint =
+                      if (uiState.systemStatus.canEnforceLock) MaterialTheme.colorScheme.secondary
+                      else MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                  Text(
+                    text =
+                      if (uiState.systemStatus.canEnforceLock) "READY TO ENFORCE"
+                      else "SETUP INCOMPLETE",
+                    style = MaterialTheme.typography.labelLarge,
+                    color =
+                      if (uiState.systemStatus.canEnforceLock) MaterialTheme.colorScheme.secondary
+                      else MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+
+                Text(
+                  text = formatDurationHuman(uiState.selectedDurationMinutes),
+                  style = MaterialTheme.typography.displayLarge,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  modifier =
+                    Modifier.clip(RoundedCornerShape(10.dp))
+                      .clickable { showCustomDurationDialog = true }
+                      .padding(horizontal = 4.dp, vertical = 2.dp)
+                      .testTag("selected_duration_text"),
+                )
+
+                val delayNote =
+                  if (uiState.preferences.preLockDelaySeconds > 0) {
+                    "Starts after a ${uiState.preferences.preLockDelaySeconds}s pre-lock countdown. Non-allowed apps send you Home and lock the screen."
+                  } else {
+                    "Locks the phone immediately. Any attempt to open a non-allowed app sends you Home and re-locks the screen."
+                  }
+                Text(
+                  text = delayNote,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
               }
             }
-
-            if (hasPassword) {
-              OutlinedButton(
-                onClick = {
-                  passwordError = null
-                  pendingPasswordAction = LockScreenPasswordAction.CANCEL_LOCK_NOW
-                },
-                colors =
-                  ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error
-                  ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
-                shape = RoundedCornerShape(14.dp),
-                modifier =
-                  Modifier.fillMaxWidth().height(48.dp).testTag("password_cancel_lock_button"),
-              ) {
-                Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Stop Lock Now (Password)")
-              }
-            } else {
-              HoldToActionButton(
-                idleText = "Hold 2.5s for Emergency Stop",
-                holdingText = "Keep holding to end session...",
-                onCompleted = onCancelLockNowFree,
-                modifier = Modifier.testTag("hold_cancel_lock_button"),
-              )
-            }
-          } else if (activeState.activeSchedule != null) {
-            val sched = activeState.activeSchedule
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Filled.Schedule,
-                contentDescription = "Schedule active",
-                tint = amberColor,
-              )
-              Text(
-                text = "SCHEDULED LOCK ACTIVE",
-                style = MaterialTheme.typography.labelLarge,
-                color = amberColor,
-              )
-            }
-            Text(
-              text = sched.label.ifBlank { "Scheduled Focus Window" },
-              style = MaterialTheme.typography.headlineMedium,
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-              text =
-                "Active until ${formatMinutesAsTime(sched.endMinutes)} • Launch allowed apps via the drawer or notification.",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Button(
-              onClick = {
-                context.startActivity(Intent(context, AllowedLauncherActivity::class.java))
-              },
-              modifier = Modifier.fillMaxWidth().height(48.dp),
-              shape = RoundedCornerShape(14.dp),
-            ) {
-              Icon(Icons.Filled.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(8.dp))
-              Text("Open Allowed Apps Drawer")
-            }
-
-            if (hasPassword) {
-              OutlinedButton(
-                onClick = {
-                  passwordError = null
-                  pendingPasswordAction = LockScreenPasswordAction.DEACTIVATE_ALL
-                },
-                colors =
-                  ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error
-                  ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
-                shape = RoundedCornerShape(14.dp),
-                modifier =
-                  Modifier.fillMaxWidth().height(48.dp).testTag("deactivate_all_home_button"),
-              ) {
-                Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Deactivate All Locks (Password)")
-              }
-            }
-          } else {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Icon(
-                imageVector =
-                  if (uiState.systemStatus.canEnforceLock) Icons.Filled.CheckCircle
-                  else Icons.Filled.LockOpen,
-                contentDescription = null,
-                tint =
-                  if (uiState.systemStatus.canEnforceLock) MaterialTheme.colorScheme.secondary
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-              Text(
-                text =
-                  if (uiState.systemStatus.canEnforceLock) "READY TO ENFORCE"
-                  else "SETUP INCOMPLETE",
-                style = MaterialTheme.typography.labelLarge,
-                color =
-                  if (uiState.systemStatus.canEnforceLock) MaterialTheme.colorScheme.secondary
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-
-            Text(
-              text = formatDurationHuman(uiState.selectedDurationMinutes),
-              style = MaterialTheme.typography.displayLarge,
-              color = MaterialTheme.colorScheme.onSurface,
-              modifier = Modifier.testTag("selected_duration_text"),
-            )
-
-            Text(
-              text =
-                "Locks the phone immediately. Any attempt to open a non-allowed app sends you Home and re-locks the screen.",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
           }
         }
       }
 
-      // Duration selector (shown when Lock Now isn't running)
-      if (!activeState.isLockNowActive) {
+      // Duration selector (shown when Lock Now isn't running and countdown isn't running)
+      AnimatedVisibility(
+        visible = !activeState.isLockNowActive && countdownSeconds == null,
+        enter = fadeIn(tween(220)) + expandVertically(),
+        exit = fadeOut(tween(180)) + shrinkVertically(),
+      ) {
+        val isCustomSelected = uiState.selectedDurationMinutes !in visiblePresets
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -487,24 +721,12 @@ fun LockNowScreen(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
               )
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                  onClick = { onDurationChange(uiState.selectedDurationMinutes - 5) },
-                  modifier = Modifier.testTag("decrease_duration_button"),
-                ) {
-                  Icon(Icons.Filled.Remove, contentDescription = "Decrease 5 minutes")
-                }
+              if (allowExtended) {
                 Text(
-                  text = "${uiState.selectedDurationMinutes}m",
-                  style = MaterialTheme.typography.labelLarge,
+                  text = "Days unlocked in Custom",
+                  style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.primary,
                 )
-                IconButton(
-                  onClick = { onDurationChange(uiState.selectedDurationMinutes + 5) },
-                  modifier = Modifier.testTag("increase_duration_button"),
-                ) {
-                  Icon(Icons.Filled.Add, contentDescription = "Increase 5 minutes")
-                }
               }
             }
 
@@ -512,14 +734,14 @@ fun LockNowScreen(
               horizontalArrangement = Arrangement.spacedBy(8.dp),
               verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              for (preset in DURATION_PRESETS) {
+              for (preset in visiblePresets) {
                 val selected = uiState.selectedDurationMinutes == preset
                 FilterChip(
                   selected = selected,
                   onClick = { onDurationChange(preset) },
                   label = {
                     Text(
-                      text = formatPresetChip(preset),
+                      text = formatDurationCompact(preset),
                       style = MaterialTheme.typography.labelMedium,
                     )
                   },
@@ -528,49 +750,93 @@ fun LockNowScreen(
                       selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                       selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     ),
+                  modifier = Modifier.testTag("preset_${preset}m_chip"),
                 )
               }
+
+              FilterChip(
+                selected = isCustomSelected,
+                onClick = { showCustomDurationDialog = true },
+                leadingIcon = {
+                  Icon(
+                    imageVector = Icons.Filled.Edit,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                  )
+                },
+                label = {
+                  Text(
+                    text =
+                      if (isCustomSelected) {
+                        "Custom (${formatDurationHuman(uiState.selectedDurationMinutes)})"
+                      } else {
+                        "Custom"
+                      },
+                    style = MaterialTheme.typography.labelMedium,
+                  )
+                },
+                colors =
+                  FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                  ),
+                modifier = Modifier.testTag("custom_duration_button"),
+              )
             }
 
-            Slider(
-              value = uiState.selectedDurationMinutes.toFloat().coerceIn(5f, 480f),
-              onValueChange = { onDurationChange((it / 5f).roundToInt() * 5) },
-              valueRange = 5f..480f,
-              colors =
-                SliderDefaults.colors(
-                  thumbColor = MaterialTheme.colorScheme.primary,
-                  activeTrackColor = MaterialTheme.colorScheme.primary,
-                ),
-            )
-
-            Button(
-              onClick = {
-                if (
-                  uiState.systemStatus.canEnforceLock &&
-                    !uiState.preferences.hasConfirmedFirstLockWarning
-                ) {
-                  showFirstLockDialog = true
-                } else {
-                  onStartLockNow()
-                }
-              },
-              modifier =
-                Modifier.fillMaxWidth().height(56.dp).testTag("start_lock_now_button"),
-              shape = RoundedCornerShape(16.dp),
-              colors =
-                ButtonDefaults.buttonColors(
-                  containerColor = MaterialTheme.colorScheme.primary,
-                  contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-              contentPadding = PaddingValues(horizontal = 20.dp),
-            ) {
-              Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(20.dp))
-              Spacer(Modifier.width(10.dp))
-              Text(
-                text = "Lock Phone Now",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-              )
+            if (needsRequiredSetup) {
+              Button(
+                onClick = onOpenSetup,
+                modifier =
+                  Modifier.fillMaxWidth().height(56.dp).testTag("complete_setup_lock_button"),
+                shape = RoundedCornerShape(16.dp),
+                colors =
+                  ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                  ),
+                contentPadding = PaddingValues(horizontal = 20.dp),
+              ) {
+                Icon(Icons.Filled.Build, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                  text = "Complete Setup Settings",
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+            } else {
+              Button(
+                onClick = {
+                  when {
+                    uiState.preferences.warnZeroAllowedApps &&
+                      uiState.lockNowAllowedPackages.isEmpty() -> {
+                      showZeroAllowedWarning = true
+                    }
+                    !uiState.preferences.hasConfirmedFirstLockWarning -> {
+                      showFirstLockDialog = true
+                    }
+                    else -> onStartLockNow()
+                  }
+                },
+                modifier =
+                  Modifier.fillMaxWidth().height(56.dp).testTag("start_lock_now_button"),
+                shape = RoundedCornerShape(16.dp),
+                colors =
+                  ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                  ),
+                contentPadding = PaddingValues(horizontal = 20.dp),
+              ) {
+                Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                  text = "Lock Phone Now",
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
             }
           }
         }
@@ -687,6 +953,24 @@ fun LockNowScreen(
     )
   }
 
+  if (showZeroAllowedWarning) {
+    ZeroAllowedAppsWarningDialog(
+      allowEmergencyAndKeyboards = uiState.preferences.allowEmergencyAndKeyboards,
+      onProceed = { doNotShowAgain ->
+        showZeroAllowedWarning = false
+        if (doNotShowAgain) {
+          onSetWarnZeroAllowedApps(false)
+        }
+        if (!uiState.preferences.hasConfirmedFirstLockWarning) {
+          showFirstLockDialog = true
+        } else {
+          onStartLockNow()
+        }
+      },
+      onDismiss = { showZeroAllowedWarning = false },
+    )
+  }
+
   if (showFirstLockDialog) {
     FirstLockSafetyDialog(
       actionSummary = "Lock Phone Now for ${formatDurationHuman(uiState.selectedDurationMinutes)}",
@@ -703,6 +987,260 @@ fun LockNowScreen(
       },
       onDismissNo = { showFirstLockDialog = false },
     )
+  }
+
+  if (showCustomDurationDialog) {
+    CustomDurationDialog(
+      initialMinutes = uiState.selectedDurationMinutes,
+      allowExtendedDays = allowExtended,
+      maxDurationMinutes = maxDurationMinutes,
+      onOpenAdvancedSettings = {
+        showCustomDurationDialog = false
+        onOpenAdvancedSettings()
+      },
+      onDismiss = { showCustomDurationDialog = false },
+      onConfirm = { totalMinutes ->
+        onDurationChange(totalMinutes)
+        showCustomDurationDialog = false
+      },
+    )
+  }
+}
+
+@Composable
+private fun CustomDurationDialog(
+  initialMinutes: Int,
+  allowExtendedDays: Boolean,
+  maxDurationMinutes: Int,
+  onOpenAdvancedSettings: () -> Unit,
+  onDismiss: () -> Unit,
+  onConfirm: (Int) -> Unit,
+) {
+  val initialDays =
+    if (allowExtendedDays) (initialMinutes / STANDARD_MAX_DURATION_MINUTES).coerceIn(0, 30) else 0
+  val remainingAfterDays =
+    if (allowExtendedDays) initialMinutes % STANDARD_MAX_DURATION_MINUTES else initialMinutes
+  val initialHours =
+    if (allowExtendedDays) (remainingAfterDays / 60).coerceIn(0, 23)
+    else (remainingAfterDays / 60).coerceIn(0, 24)
+  val initialMins = (remainingAfterDays % 60).coerceIn(0, 59)
+
+  var days by remember { mutableIntStateOf(initialDays) }
+  var hours by remember { mutableIntStateOf(initialHours) }
+  var minutes by remember { mutableIntStateOf(initialMins) }
+
+  val rawTotalMinutes =
+    (if (allowExtendedDays) days * STANDARD_MAX_DURATION_MINUTES else 0) + hours * 60 + minutes
+  val clampedTotalMinutes = rawTotalMinutes.coerceIn(0, maxDurationMinutes)
+  val isOverCap = rawTotalMinutes > maxDurationMinutes
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = {
+      Text(
+        text = "Custom Lock Duration",
+        style = MaterialTheme.typography.headlineSmall,
+      )
+    },
+    text = {
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        Text(
+          text =
+            if (allowExtendedDays) {
+              "Choose exact days, hours, and minutes (up to 30 days)."
+            } else {
+              "Choose exact hours and minutes (up to 24 hours)."
+            },
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          if (allowExtendedDays) {
+            DurationUnitStepper(
+              label = "Days",
+              value = days,
+              maxValue = 30,
+              onValueChange = { days = it },
+              testTagPrefix = "custom_days",
+              modifier = Modifier.weight(1f),
+            )
+          }
+          DurationUnitStepper(
+            label = "Hours",
+            value = hours,
+            maxValue = if (allowExtendedDays) 23 else 24,
+            onValueChange = { hours = it },
+            testTagPrefix = "custom_hours",
+            modifier = Modifier.weight(1f),
+          )
+          DurationUnitStepper(
+            label = "Minutes",
+            value = minutes,
+            maxValue = 59,
+            onValueChange = { minutes = it },
+            testTagPrefix = "custom_minutes",
+            modifier = Modifier.weight(1f),
+          )
+        }
+
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color =
+            if (rawTotalMinutes == 0) MaterialTheme.colorScheme.errorContainer
+            else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            Text(
+              text =
+                if (rawTotalMinutes == 0) "Enter at least 1 minute"
+                else "Lock time: ${formatDurationHuman(clampedTotalMinutes)}",
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+              color =
+                if (rawTotalMinutes == 0) MaterialTheme.colorScheme.onErrorContainer
+                else MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+            if (isOverCap) {
+              Text(
+                text = "Capped at maximum (${formatDurationHuman(maxDurationMinutes)}).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+              )
+            }
+          }
+        }
+
+        if (!allowExtendedDays) {
+          Surface(
+            onClick = onOpenAdvancedSettings,
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+            modifier =
+              Modifier.fillMaxWidth().testTag("custom_dialog_advanced_settings_link"),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                Text(
+                  text = "Need multi-day locks (up to 30 days)?",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                  text = "Enable in Settings → Advanced Settings",
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+              Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Open Advanced Settings",
+                tint = MaterialTheme.colorScheme.primary,
+              )
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { onConfirm(clampedTotalMinutes.coerceAtLeast(1)) },
+        enabled = clampedTotalMinutes >= 1,
+        modifier = Modifier.testTag("confirm_custom_duration_button"),
+      ) {
+        Text("Set Duration")
+      }
+    },
+    dismissButton = {
+      TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.testTag("cancel_custom_duration_button"),
+      ) {
+        Text("Cancel")
+      }
+    },
+  )
+}
+
+@Composable
+internal fun DurationUnitStepper(
+  label: String,
+  value: Int,
+  maxValue: Int,
+  onValueChange: (Int) -> Unit,
+  testTagPrefix: String,
+  modifier: Modifier = Modifier,
+) {
+  var textState by remember(value) { mutableStateOf(value.toString()) }
+
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color = MaterialTheme.colorScheme.surfaceContainerLow,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    modifier = modifier,
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 6.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      IconButton(
+        onClick = { onValueChange((value + 1).coerceAtMost(maxValue)) },
+        modifier = Modifier.size(48.dp).testTag("${testTagPrefix}_plus"),
+      ) {
+        Icon(Icons.Filled.Add, contentDescription = "Increase $label")
+      }
+      BasicTextField(
+        value = textState,
+        onValueChange = { raw ->
+          val digits = raw.filter { it.isDigit() }.take(2)
+          textState = digits
+          val parsed = digits.toIntOrNull()
+          if (parsed != null) {
+            onValueChange(parsed.coerceIn(0, maxValue))
+          } else if (digits.isEmpty()) {
+            onValueChange(0)
+          }
+        },
+        singleLine = true,
+        textStyle =
+          MaterialTheme.typography.headlineSmall.copy(
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+          ),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("${testTagPrefix}_input"),
+      )
+      IconButton(
+        onClick = { onValueChange((value - 1).coerceAtLeast(0)) },
+        modifier = Modifier.size(48.dp).testTag("${testTagPrefix}_minus"),
+      ) {
+        Icon(Icons.Filled.Remove, contentDescription = "Decrease $label")
+      }
+    }
   }
 }
 
@@ -727,17 +1265,4 @@ private fun LockCountdownText(endTimeMillis: Long) {
     color = MaterialTheme.colorScheme.onSurface,
     modifier = Modifier.testTag("active_countdown_text"),
   )
-}
-
-private fun formatPresetChip(minutes: Int): String =
-  if (minutes >= 60) "${minutes / 60}h" else "${minutes}m"
-
-private fun formatDurationHuman(minutes: Int): String {
-  val h = minutes / 60
-  val m = minutes % 60
-  return when {
-    h > 0 && m > 0 -> "${h}h ${m}m"
-    h > 0 -> "${h}h 00m"
-    else -> "${m}m"
-  }
 }

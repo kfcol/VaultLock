@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.VaultLockPreferences
 import com.example.domain.AlwaysAllowedPackages
+import com.example.domain.AppThemeOption
+import com.example.domain.DEFAULT_LOCK_DURATION_PRESETS
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,16 +19,37 @@ import org.robolectric.annotation.Config
 class PreAllowedPolicyTest {
 
   @Test
-  fun `fresh install preferences have zero pre-allowed apps and unconfirmed warning`() {
+  fun `fresh install preferences enable emergency exemptions and zero-app warning by default`() {
     val defaults = VaultLockPreferences()
-    assertFalse(defaults.allowEmergencyAndKeyboards)
+    assertTrue(defaults.allowEmergencyAndKeyboards)
+    assertTrue(defaults.warnZeroAllowedApps)
+    assertEquals(10, defaults.preLockDelaySeconds)
+    assertFalse(defaults.guardAndroidSettings)
     assertFalse(defaults.hasConfirmedFirstLockWarning)
+    assertFalse(defaults.separateAllowlists)
+    assertEquals(AppThemeOption.DEFAULT, defaults.appTheme)
+    assertTrue(defaults.followSystemTheme)
+    assertEquals(DEFAULT_LOCK_DURATION_PRESETS, defaults.customDurationPresets)
 
     val context = ApplicationProvider.getApplicationContext<Context>()
     val resolved =
       AlwaysAllowedPackages.resolveAlwaysAllowedPackages(
         context = context,
         includeEmergencyAndKeyboards = defaults.allowEmergencyAndKeyboards,
+      )
+    assertTrue(resolved.contains("com.android.emergency"))
+    assertTrue(resolved.contains("com.android.phone"))
+    assertFalse(AlwaysAllowedPackages.isAlwaysAllowed(context, "com.android.settings", true))
+    assertFalse(AlwaysAllowedPackages.isAlwaysAllowed(context, context.packageName, true))
+  }
+
+  @Test
+  fun `disabling emergency and keyboards toggle yields zero pre-allowed packages`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val resolved =
+      AlwaysAllowedPackages.resolveAlwaysAllowedPackages(
+        context = context,
+        includeEmergencyAndKeyboards = false,
       )
     assertTrue(resolved.isEmpty())
     assertFalse(AlwaysAllowedPackages.isAlwaysAllowed(context, "com.android.settings", false))
@@ -34,17 +58,16 @@ class PreAllowedPolicyTest {
   }
 
   @Test
-  fun `enabling optional emergency and keyboards toggle allows emergency calls while excluding settings and app`() {
+  fun `resolvePackageDetails matches active pre-allowed package set and provides categories`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
-    val resolved =
+    val activePackages =
       AlwaysAllowedPackages.resolveAlwaysAllowedPackages(
         context = context,
         includeEmergencyAndKeyboards = true,
       )
-    assertTrue(resolved.contains("com.android.emergency"))
-    assertTrue(resolved.contains("com.android.phone"))
-    assertFalse(resolved.contains("com.android.settings"))
-    assertFalse(resolved.contains("com.android.systemui"))
-    assertFalse(resolved.contains(context.packageName))
+    val details = AlwaysAllowedPackages.resolvePackageDetails(context)
+
+    assertEquals(activePackages, details.map { it.packageName }.toSet())
+    assertTrue(details.all { it.category.isNotBlank() })
   }
 }

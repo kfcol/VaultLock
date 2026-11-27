@@ -45,6 +45,25 @@
             android:theme="@style/Theme.MyApplication"
             android:turnScreenOn="true" />
 
+        <activity
+            android:name=".ui.widget.WidgetConfigureActivity"
+            android:exported="true"
+            android:label="@string/widget_configure_title"
+            android:theme="@style/Theme.MyApplication">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ui.widget.QuickLockMenuActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="@string/qs_tile_label"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Allagi.PopupOverlay" />
+
         <service
             android:name=".service.VaultLockAccessibilityService"
             android:exported="false"
@@ -59,6 +78,20 @@
         </service>
 
         <service
+            android:name=".service.VaultLockTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_lock"
+            android:label="@string/qs_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
+        </service>
+
+        <service
             android:name=".service.LockSessionForegroundService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
@@ -66,6 +99,34 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Active focus screen lock session countdown and allowed apps quick launcher notification" />
         </service>
+
+        <receiver
+            android:name=".ui.widget.CompactLockWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_compact_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_compact_info" />
+        </receiver>
+
+        <receiver
+            android:name=".ui.widget.WideLockWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_wide_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_wide_info" />
+        </receiver>
+
+        <receiver
+            android:name=".receiver.WidgetLockReceiver"
+            android:exported="false" />
 
         <receiver
             android:name=".receiver.VaultLockDeviceAdminReceiver"

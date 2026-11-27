@@ -7,6 +7,7 @@ import com.example.VaultLockApp
 import com.example.domain.LockEvaluator
 import com.example.service.LockSessionForegroundService
 import com.example.service.ScreenLockController
+import com.example.ui.widget.VaultLockWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -79,6 +80,7 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
             )
           }
         }
+        VaultLockWidgetUpdater.refreshAllNow(context)
       } finally {
         pendingResult.finish()
       }

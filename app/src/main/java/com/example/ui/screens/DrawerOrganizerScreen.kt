@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.AllowlistScope
 import com.example.data.DrawerFolderEntity
 import com.example.data.DrawerSortMode
 import com.example.data.InstalledAppInfo
@@ -85,11 +86,19 @@ fun DrawerOrganizerScreen(
       uiState.preferences.separateAllowlists,
       uiState.lockNowAllowedPackages,
       uiState.scheduledAllowedPackages,
+      uiState.schedules,
+      uiState.allowedPackagesByScope,
     ) {
-      if (uiState.preferences.separateAllowlists) {
-        uiState.lockNowAllowedPackages + uiState.scheduledAllowedPackages
-      } else {
-        uiState.lockNowAllowedPackages
+      buildSet {
+        addAll(uiState.lockNowAllowedPackages)
+        if (uiState.preferences.separateAllowlists) {
+          addAll(uiState.scheduledAllowedPackages)
+        }
+        uiState.schedules
+          .filter { it.useCustomAllowlist }
+          .forEach { sched ->
+            addAll(uiState.allowedPackagesByScope[AllowlistScope.scheduleScopeKey(sched.id)].orEmpty())
+          }
       }
     }
 
@@ -427,6 +436,7 @@ fun DrawerOrganizerScreen(
                 onMoveDown = { onMoveApp(groupPackages, appInfo.packageName, 1) },
                 onAssignFolder = { assigningApp = appInfo },
                 onHide = { onSetAppHidden(appInfo.packageName, true) },
+                modifier = Modifier.animateItem(),
               )
             }
           }
@@ -479,6 +489,7 @@ fun DrawerOrganizerScreen(
               onMoveDown = { onMoveApp(rootPackages, appInfo.packageName, 1) },
               onAssignFolder = { assigningApp = appInfo },
               onHide = { onSetAppHidden(appInfo.packageName, true) },
+              modifier = Modifier.animateItem(),
             )
           }
         }
@@ -532,7 +543,10 @@ fun DrawerOrganizerScreen(
               shape = MaterialTheme.shapes.medium,
               color = MaterialTheme.colorScheme.surfaceContainerLow,
               border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-              modifier = Modifier.fillMaxWidth().testTag("hidden_app_row_${appInfo.packageName}"),
+              modifier =
+                Modifier.fillMaxWidth()
+                  .animateItem()
+                  .testTag("hidden_app_row_${appInfo.packageName}"),
             ) {
               Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
@@ -664,12 +678,13 @@ private fun OrganizerAppRow(
   onMoveDown: () -> Unit,
   onAssignFolder: () -> Unit,
   onHide: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   Surface(
     shape = MaterialTheme.shapes.medium,
     color = MaterialTheme.colorScheme.surfaceContainer,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    modifier = Modifier.fillMaxWidth().testTag("organizer_app_row_${appInfo.packageName}"),
+    modifier = modifier.fillMaxWidth().testTag("organizer_app_row_${appInfo.packageName}"),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),

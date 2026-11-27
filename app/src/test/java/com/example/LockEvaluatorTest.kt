@@ -153,4 +153,56 @@ class LockEvaluatorTest {
     assertNull(LockEvaluator.computeNextReminderTimeMillis(schedule.copy(reminderMinutesBefore = 0), beforeReminder))
     assertNull(LockEvaluator.computeNextReminderTimeMillis(schedule.copy(enabled = false), beforeReminder))
   }
+
+  @Test
+  fun formatRemainingMillisFormatsSubDayAndMultiDayDurations() {
+    val twoHoursFiveMinThreeSec = ((2L * 60L + 5L) * 60L + 3L) * 1000L
+    assertEquals("2:05:03", com.example.domain.formatRemainingMillis(twoHoursFiveMinThreeSec))
+
+    val twoDaysThreeHours = ((2L * 24L + 3L) * 60L * 60L) * 1000L
+    assertEquals("2d 03:00:00", com.example.domain.formatRemainingMillis(twoDaysThreeHours))
+
+    assertEquals("00:00", com.example.domain.formatRemainingMillis(0L))
+  }
+
+  @Test
+  fun customScheduleAllowlistTakesPrecedenceOverGlobalScheduledScope() {
+    val now = calendarAt(2026, Calendar.NOVEMBER, 14, 14, 0).timeInMillis
+    val customSchedule =
+      ScheduleEntity(
+        id = 42L,
+        label = "Deep Study",
+        daysMask = Weekday.ALL_DAYS_MASK,
+        startMinutes = 13 * 60,
+        endMinutes = 16 * 60,
+        enabled = true,
+        useCustomAllowlist = true,
+      )
+
+    val stateScheduleOnly =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = null,
+        schedules = listOf(customSchedule),
+        nowMillis = now,
+        separateAllowlists = false,
+      )
+    assertTrue(stateScheduleOnly.isAnyLockActive)
+    assertEquals(AllowlistScope.scheduleScopeKey(42L), stateScheduleOnly.effectiveAllowlistScopeKey)
+
+    // Lock Now still overrides schedule allowlist
+    val session =
+      LockSessionEntity(
+        endTimeMillis = now + 30 * 60_000L,
+        startedAtMillis = now,
+        durationMinutes = 30,
+      )
+    val stateWithLockNow =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = session,
+        schedules = listOf(customSchedule),
+        nowMillis = now,
+        separateAllowlists = true,
+      )
+    assertEquals(AllowlistScope.LOCK_NOW.storageKey, stateWithLockNow.effectiveAllowlistScopeKey)
+  }
 }

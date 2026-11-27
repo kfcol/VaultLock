@@ -1,0 +1,234 @@
+package com.example.domain
+
+import com.example.data.AllowlistScope
+import com.example.data.AllowedAppEntity
+import com.example.data.DrawerAppConfigEntity
+import com.example.data.DrawerFolderEntity
+import com.example.data.DrawerSortMode
+import com.example.data.ScheduleEntity
+import com.example.data.UserPreferencesRepository
+import com.example.data.VaultLockPreferences
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class VaultLockBackupData(
+  val backupVersion: Int = CURRENT_BACKUP_VERSION,
+  val exportedAtMillis: Long = System.currentTimeMillis(),
+  val preferences: VaultLockPreferences,
+  val schedules: List<ScheduleEntity>,
+  val allowedApps: List<AllowedAppEntity>,
+  val drawerFolders: List<DrawerFolderEntity>,
+  val drawerAppConfigs: List<DrawerAppConfigEntity>,
+) {
+  companion object {
+    const val CURRENT_BACKUP_VERSION = 1
+  }
+}
+
+object BackupManager {
+
+  fun serializeToJson(data: VaultLockBackupData): String {
+    val root = JSONObject()
+    root.put("backupVersion", data.backupVersion)
+    root.put("exportedAtMillis", data.exportedAtMillis)
+
+    val prefsObj =
+      JSONObject().apply {
+        put("separateAllowlists", data.preferences.separateAllowlists)
+        put("preferDeviceAdminLock", data.preferences.preferDeviceAdminLock)
+        put("cooldownMillis", data.preferences.cooldownMillis)
+        put("lockAtScheduleStart", data.preferences.lockAtScheduleStart)
+        put("allowEmergencyAndKeyboards", data.preferences.allowEmergencyAndKeyboards)
+        put("drawerSortMode", data.preferences.drawerSortMode.storageKey)
+        put("allowExtendedLockDuration", data.preferences.allowExtendedLockDuration)
+        put("appTheme", data.preferences.appTheme.storageKey)
+        put("followSystemTheme", data.preferences.followSystemTheme)
+        put("guardAndroidSettings", data.preferences.guardAndroidSettings)
+        put("preLockDelaySeconds", data.preferences.preLockDelaySeconds)
+        put("warnZeroAllowedApps", data.preferences.warnZeroAllowedApps)
+        val presetsArr = JSONArray()
+        data.preferences.customDurationPresets.forEach { presetsArr.put(it) }
+        put("customDurationPresets", presetsArr)
+      }
+    root.put("preferences", prefsObj)
+
+    val schedulesArr = JSONArray()
+    for (s in data.schedules) {
+      schedulesArr.put(
+        JSONObject().apply {
+          put("id", s.id)
+          put("label", s.label)
+          put("daysMask", s.daysMask)
+          put("startMinutes", s.startMinutes)
+          put("endMinutes", s.endMinutes)
+          put("enabled", s.enabled)
+          put("lockAtStart", s.lockAtStart)
+          put("reminderMinutesBefore", s.reminderMinutesBefore)
+          put("useCustomAllowlist", s.useCustomAllowlist)
+        }
+      )
+    }
+    root.put("schedules", schedulesArr)
+
+    val allowedArr = JSONArray()
+    for (a in data.allowedApps) {
+      allowedArr.put(
+        JSONObject().apply {
+          put("packageName", a.packageName)
+          put("scope", a.scope)
+          put("addedAtMillis", a.addedAtMillis)
+        }
+      )
+    }
+    root.put("allowedApps", allowedArr)
+
+    val foldersArr = JSONArray()
+    for (f in data.drawerFolders) {
+      foldersArr.put(
+        JSONObject().apply {
+          put("id", f.id)
+          put("name", f.name)
+          put("sortOrder", f.sortOrder)
+        }
+      )
+    }
+    root.put("drawerFolders", foldersArr)
+
+    val configsArr = JSONArray()
+    for (c in data.drawerAppConfigs) {
+      configsArr.put(
+        JSONObject().apply {
+          put("packageName", c.packageName)
+          put("sortOrder", c.sortOrder)
+          if (c.folderId != null) {
+            put("folderId", c.folderId)
+          } else {
+            put("folderId", JSONObject.NULL)
+          }
+          put("isHidden", c.isHidden)
+          put("launchCount", c.launchCount)
+          put("lastLaunchedAtMillis", c.lastLaunchedAtMillis)
+        }
+      )
+    }
+    root.put("drawerAppConfigs", configsArr)
+
+    return root.toString(2)
+  }
+
+  fun parseFromJson(json: String): Result<VaultLockBackupData> = runCatching {
+    val root = JSONObject(json)
+    val version = root.optInt("backupVersion", -1)
+    require(version in 1..VaultLockBackupData.CURRENT_BACKUP_VERSION) {
+      "Unsupported backup version."
+    }
+
+    val exportedAtMillis = root.optLong("exportedAtMillis", System.currentTimeMillis())
+    val prefsObj = root.optJSONObject("preferences") ?: JSONObject()
+    val presetsJson = prefsObj.optJSONArray("customDurationPresets")
+    val parsedPresets =
+      if (presetsJson == null) {
+        DEFAULT_LOCK_DURATION_PRESETS
+      } else {
+        val rawList = ArrayList<Int>(presetsJson.length())
+        for (i in 0 until presetsJson.length()) {
+          rawList.add(presetsJson.optInt(i, -1))
+        }
+        UserPreferencesRepository.sanitizePresets(rawList)
+      }
+
+    val prefs =
+      VaultLockPreferences(
+        separateAllowlists = prefsObj.optBoolean("separateAllowlists", false),
+        preferDeviceAdminLock = prefsObj.optBoolean("preferDeviceAdminLock", false),
+        cooldownMillis = prefsObj.optLong("cooldownMillis", 1500L).coerceIn(1000L, 5000L),
+        lockAtScheduleStart = prefsObj.optBoolean("lockAtScheduleStart", true),
+        allowEmergencyAndKeyboards = prefsObj.optBoolean("allowEmergencyAndKeyboards", true),
+        drawerSortMode =
+          DrawerSortMode.fromStorageKey(
+            if (prefsObj.has("drawerSortMode")) prefsObj.optString("drawerSortMode") else null
+          ),
+        allowExtendedLockDuration = prefsObj.optBoolean("allowExtendedLockDuration", false),
+        appTheme =
+          AppThemeOption.fromStorageKey(
+            if (prefsObj.has("appTheme")) prefsObj.optString("appTheme") else null
+          ),
+        followSystemTheme = prefsObj.optBoolean("followSystemTheme", true),
+        guardAndroidSettings = prefsObj.optBoolean("guardAndroidSettings", false),
+        preLockDelaySeconds = prefsObj.optInt("preLockDelaySeconds", 10).coerceIn(0, 60),
+        customDurationPresets = parsedPresets,
+        warnZeroAllowedApps = prefsObj.optBoolean("warnZeroAllowedApps", true),
+      )
+
+    val schedulesArr = root.optJSONArray("schedules") ?: JSONArray()
+    val schedules =
+      (0 until schedulesArr.length()).map { i ->
+        val obj = schedulesArr.getJSONObject(i)
+        ScheduleEntity(
+          id = obj.optLong("id", 0L),
+          label = obj.optString("label", "Focus Schedule"),
+          daysMask = obj.optInt("daysMask", Weekday.ALL_DAYS_MASK),
+          startMinutes = obj.optInt("startMinutes", 22 * 60).coerceIn(0, 1439),
+          endMinutes = obj.optInt("endMinutes", 7 * 60).coerceIn(0, 1439),
+          enabled = obj.optBoolean("enabled", true),
+          lockAtStart = obj.optBoolean("lockAtStart", true),
+          reminderMinutesBefore = obj.optInt("reminderMinutesBefore", 0).coerceIn(0, 120),
+          useCustomAllowlist = obj.optBoolean("useCustomAllowlist", false),
+        )
+      }
+
+    val allowedArr = root.optJSONArray("allowedApps") ?: JSONArray()
+    val allowedApps =
+      (0 until allowedArr.length()).mapNotNull { i ->
+        val obj = allowedArr.getJSONObject(i)
+        val pkg = obj.optString("packageName", "").trim()
+        if (pkg.isBlank()) return@mapNotNull null
+        val scope = obj.optString("scope", AllowlistScope.LOCK_NOW.storageKey).trim()
+        AllowedAppEntity(
+          packageName = pkg,
+          scope = scope.ifBlank { AllowlistScope.LOCK_NOW.storageKey },
+          addedAtMillis = obj.optLong("addedAtMillis", System.currentTimeMillis()),
+        )
+      }
+
+    val foldersArr = root.optJSONArray("drawerFolders") ?: JSONArray()
+    val folders =
+      (0 until foldersArr.length()).map { i ->
+        val obj = foldersArr.getJSONObject(i)
+        DrawerFolderEntity(
+          id = obj.optLong("id", 0L),
+          name = obj.optString("name", "Folder").trim().ifBlank { "Folder" },
+          sortOrder = obj.optInt("sortOrder", i),
+        )
+      }
+
+    val configsArr = root.optJSONArray("drawerAppConfigs") ?: JSONArray()
+    val configs =
+      (0 until configsArr.length()).mapNotNull { i ->
+        val obj = configsArr.getJSONObject(i)
+        val pkg = obj.optString("packageName", "").trim()
+        if (pkg.isBlank()) return@mapNotNull null
+        val folderId =
+          if (obj.isNull("folderId") || !obj.has("folderId")) null
+          else obj.optLong("folderId")
+        DrawerAppConfigEntity(
+          packageName = pkg,
+          sortOrder = obj.optInt("sortOrder", Int.MAX_VALUE),
+          folderId = folderId,
+          isHidden = obj.optBoolean("isHidden", false),
+          launchCount = obj.optInt("launchCount", 0).coerceAtLeast(0),
+          lastLaunchedAtMillis = obj.optLong("lastLaunchedAtMillis", 0L).coerceAtLeast(0L),
+        )
+      }
+
+    VaultLockBackupData(
+      backupVersion = version,
+      exportedAtMillis = exportedAtMillis,
+      preferences = prefs,
+      schedules = schedules,
+      allowedApps = allowedApps,
+      drawerFolders = folders,
+      drawerAppConfigs = configs,
+    )
+  }
+}

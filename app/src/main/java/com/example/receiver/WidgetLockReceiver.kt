@@ -1,0 +1,114 @@
+package com.example.receiver
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import com.example.MainActivity
+import com.example.VaultLockApp
+import com.example.data.AllowlistScope
+import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
+import com.example.domain.LockEvaluator
+import com.example.domain.PermissionStatusHelper
+import com.example.domain.STANDARD_MAX_DURATION_MINUTES
+import com.example.service.LockSessionForegroundService
+import com.example.service.ScreenLockController
+import com.example.ui.drawer.AllowedLauncherActivity
+import com.example.ui.widget.QuickLockMenuActivity
+import com.example.ui.widget.VaultLockWidgetUpdater
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+class WidgetLockReceiver : BroadcastReceiver() {
+
+  override fun onReceive(context: Context, intent: Intent) {
+    if (intent.action != ACTION_INSTANT_LOCK) return
+    val durationMinutes = intent.getIntExtra(EXTRA_DURATION_MINUTES, 30).coerceAtLeast(1)
+    val pendingResult = goAsync()
+    val appContext = context.applicationContext
+    val app = appContext as VaultLockApp
+    val repo = app.repository
+
+    CoroutineScope(Dispatchers.IO).launch {
+      try {
+        val status = PermissionStatusHelper.inspect(appContext)
+        if (!status.canEnforceLock) {
+          Handler(Looper.getMainLooper()).post {
+            Toast.makeText(
+              appContext,
+              "Enable Allagí Accessibility Service in Setup first.",
+              Toast.LENGTH_LONG,
+            ).show()
+          }
+          appContext.startActivity(
+            Intent(appContext, MainActivity::class.java).apply {
+              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+          )
+          return@launch
+        }
+
+        val now = System.currentTimeMillis()
+        val prefs = repo.getPreferences()
+        val session = repo.getLockSession()
+        val schedules = repo.getEnabledSchedules()
+        val activeState =
+          LockEvaluator.evaluateActiveLock(
+            lockSession = session,
+            schedules = schedules,
+            nowMillis = now,
+            separateAllowlists = prefs.separateAllowlists,
+          )
+
+        if (activeState.isAnyLockActive) {
+          appContext.startActivity(
+            Intent(appContext, AllowedLauncherActivity::class.java).apply {
+              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+          )
+          return@launch
+        }
+
+        val lockNowAllowed = repo.getAllowedPackages(AllowlistScope.LOCK_NOW.storageKey)
+        if (!prefs.hasConfirmedFirstLockWarning ||
+          (prefs.warnZeroAllowedApps && lockNowAllowed.isEmpty())
+        ) {
+          appContext.startActivity(
+            Intent(appContext, QuickLockMenuActivity::class.java).apply {
+              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+              putExtra(QuickLockMenuActivity.EXTRA_PREFILL_DURATION_MINUTES, durationMinutes)
+              putExtra(
+                QuickLockMenuActivity.EXTRA_TRIGGER_ZERO_WARNING,
+                prefs.warnZeroAllowedApps && lockNowAllowed.isEmpty(),
+              )
+            }
+          )
+          return@launch
+        }
+
+        val maxMinutes =
+          if (prefs.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
+          else STANDARD_MAX_DURATION_MINUTES
+        repo.startLockNowSession(durationMinutes, maxDurationMinutes = maxMinutes)
+        LockSessionForegroundService.ensureRunning(appContext)
+        ScreenLockController.triggerImmediateLock(
+          context = appContext,
+          preferDeviceAdmin = prefs.preferDeviceAdminLock,
+          cooldownMillis = prefs.cooldownMillis,
+          respectCooldown = false,
+        )
+        VaultLockWidgetUpdater.refreshAllNow(appContext)
+      } finally {
+        pendingResult.finish()
+      }
+    }
+  }
+
+  companion object {
+    const val ACTION_INSTANT_LOCK = "com.example.action.WIDGET_INSTANT_LOCK"
+    const val EXTRA_DURATION_MINUTES = "extra_duration_minutes"
+  }
+}

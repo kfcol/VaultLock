@@ -10,6 +10,7 @@ data class ActiveLockState(
   val lockNowEndTimeMillis: Long = 0L,
   val activeSchedule: ScheduleEntity? = null,
   val effectiveAllowlistScope: AllowlistScope = AllowlistScope.LOCK_NOW,
+  val effectiveAllowlistScopeKey: String = AllowlistScope.LOCK_NOW.storageKey,
 ) {
   val isAnyLockActive: Boolean
     get() = isLockNowActive || activeSchedule != null
@@ -59,8 +60,18 @@ object LockEvaluator {
     val effectiveScope =
       when {
         isLockNow -> AllowlistScope.LOCK_NOW
-        activeSchedule != null && separateAllowlists -> AllowlistScope.SCHEDULED
+        activeSchedule != null && (separateAllowlists || activeSchedule.useCustomAllowlist) ->
+          AllowlistScope.SCHEDULED
         else -> AllowlistScope.LOCK_NOW
+      }
+
+    val effectiveScopeKey =
+      when {
+        isLockNow -> AllowlistScope.LOCK_NOW.storageKey
+        activeSchedule != null && activeSchedule.useCustomAllowlist ->
+          AllowlistScope.scheduleScopeKey(activeSchedule.id)
+        activeSchedule != null && separateAllowlists -> AllowlistScope.SCHEDULED.storageKey
+        else -> AllowlistScope.LOCK_NOW.storageKey
       }
 
     return ActiveLockState(
@@ -68,6 +79,7 @@ object LockEvaluator {
       lockNowEndTimeMillis = if (isLockNow) lockSession!!.endTimeMillis else 0L,
       activeSchedule = activeSchedule,
       effectiveAllowlistScope = effectiveScope,
+      effectiveAllowlistScopeKey = effectiveScopeKey,
     )
   }
 

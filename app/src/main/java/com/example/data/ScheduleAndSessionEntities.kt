@@ -13,6 +13,7 @@ data class ScheduleEntity(
   val enabled: Boolean = true,
   val lockAtStart: Boolean = true,
   val reminderMinutesBefore: Int = 0,
+  val useCustomAllowlist: Boolean = false,
 ) {
   val crossesMidnight: Boolean
     get() = startMinutes > endMinutes

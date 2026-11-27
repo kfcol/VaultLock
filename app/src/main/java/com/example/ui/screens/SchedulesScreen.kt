@@ -1,5 +1,12 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,6 +32,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.NightsStay
@@ -34,6 +43,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -63,6 +73,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.AllowlistScope
 import com.example.data.ScheduleEntity
 import com.example.domain.Weekday
 import com.example.domain.formatMinutesAsTime
@@ -70,31 +81,39 @@ import com.example.ui.VaultLockUiState
 import com.example.ui.components.FirstLockSafetyDialog
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
+import com.example.ui.components.ZeroAllowedAppsWarningDialog
 import kotlin.math.roundToInt
 
 private sealed interface PendingFirstScheduleAction {
-  data class Save(val schedule: ScheduleEntity) : PendingFirstScheduleAction
+  data class Save(val schedule: ScheduleEntity, val copyAllowlist: Boolean) :
+    PendingFirstScheduleAction
+
   data class Enable(val id: Long) : PendingFirstScheduleAction
 }
 
 private sealed interface SchedulePasswordGate {
   data class ToggleOff(val schedule: ScheduleEntity) : SchedulePasswordGate
   data class Delete(val schedule: ScheduleEntity) : SchedulePasswordGate
-  data class SaveEdit(val updated: ScheduleEntity) : SchedulePasswordGate
+  data class SaveEdit(val updated: ScheduleEntity, val copyAllowlist: Boolean) :
+    SchedulePasswordGate
+
   data object DeactivateAll : SchedulePasswordGate
 }
 
 @Composable
 fun SchedulesScreen(
   uiState: VaultLockUiState,
-  onSaveSchedule: (ScheduleEntity) -> Unit,
+  onSaveSchedule: (ScheduleEntity, Boolean) -> Unit,
   onToggleSchedule: (Long, Boolean) -> Unit,
   onDeleteSchedule: (Long) -> Unit,
   onVerifyAndToggleSchedule: (ScheduleEntity, Boolean, String?, (String?) -> Unit) -> Unit,
-  onVerifyAndSaveSchedule: (ScheduleEntity, String?, (String?) -> Unit) -> Unit,
+  onVerifyAndSaveSchedule: (ScheduleEntity, String?, Boolean, (String?) -> Unit) -> Unit,
   onVerifyAndDeleteSchedule: (ScheduleEntity, String?, (String?) -> Unit) -> Unit,
   onVerifyAndDeactivateAll: (String?, (String?) -> Unit) -> Unit,
   onMarkFirstLockConfirmed: () -> Unit,
+  onSetWarnZeroAllowedApps: (Boolean) -> Unit,
+  onOpenSetup: () -> Unit,
+  onOpenScheduleAllowlist: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var editingSchedule by remember { mutableStateOf<ScheduleEntity?>(null) }
@@ -105,6 +124,7 @@ fun SchedulesScreen(
   var passwordError by remember { mutableStateOf<String?>(null) }
   var isVerifying by remember { mutableStateOf(false) }
   var pendingFirstLockAction by remember { mutableStateOf<PendingFirstScheduleAction?>(null) }
+  var pendingZeroWarningAction by remember { mutableStateOf<PendingFirstScheduleAction?>(null) }
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
@@ -121,6 +141,7 @@ fun SchedulesScreen(
               enabled = true,
               lockAtStart = true,
               reminderMinutesBefore = 10,
+              useCustomAllowlist = false,
             )
           showEditor = true
         },
@@ -154,6 +175,49 @@ fun SchedulesScreen(
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+          }
+        }
+
+        if (!uiState.systemStatus.canEnforceLock) {
+          item(contentType = "setup_required_banner") {
+            Surface(
+              shape = MaterialTheme.shapes.large,
+              color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Text(
+                  text = "Setup Required Before Schedules Lock",
+                  style = MaterialTheme.typography.titleMedium,
+                  color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                Text(
+                  text =
+                    "Enable the required Accessibility Service in Setup so your active schedules can block non-allowed apps.",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f),
+                )
+                Button(
+                  onClick = onOpenSetup,
+                  colors =
+                    ButtonDefaults.buttonColors(
+                      containerColor = MaterialTheme.colorScheme.error,
+                      contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                  shape = RoundedCornerShape(12.dp),
+                  modifier =
+                    Modifier.fillMaxWidth().testTag("schedules_complete_setup_button"),
+                ) {
+                  Icon(Icons.Filled.Build, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(Modifier.size(8.dp))
+                  Text("Complete Setup Settings")
+                }
+              }
+            }
           }
         }
 
@@ -219,17 +283,28 @@ fun SchedulesScreen(
             contentType = { "schedule_card" },
           ) { schedule ->
             val isActiveNow = uiState.activeScheduleIds.contains(schedule.id)
+            val customAppCount =
+              uiState.allowedPackagesByScope[AllowlistScope.scheduleScopeKey(schedule.id)]?.size ?: 0
             ScheduleCard(
               schedule = schedule,
               isActiveNow = isActiveNow,
+              customProfileAppCount = customAppCount,
               onClick = {
                 editingSchedule = schedule
                 showEditor = true
+              },
+              onOpenCustomAllowlist = {
+                onOpenScheduleAllowlist(AllowlistScope.scheduleScopeKey(schedule.id))
               },
               onToggle = { enabled ->
                 if (!enabled && isActiveNow && hasPassword) {
                   passwordError = null
                   passwordGate = SchedulePasswordGate.ToggleOff(schedule)
+                } else if (enabled &&
+                  uiState.preferences.warnZeroAllowedApps &&
+                  resolveScheduleAllowedCount(schedule, copyAllowlist = false, uiState = uiState) == 0
+                ) {
+                  pendingZeroWarningAction = PendingFirstScheduleAction.Enable(schedule.id)
                 } else if (enabled && !uiState.preferences.hasConfirmedFirstLockWarning) {
                   pendingFirstLockAction = PendingFirstScheduleAction.Enable(schedule.id)
                 } else {
@@ -244,6 +319,7 @@ fun SchedulesScreen(
                   onDeleteSchedule(schedule.id)
                 }
               },
+              modifier = Modifier.animateItem(),
             )
           }
         }
@@ -257,21 +333,44 @@ fun SchedulesScreen(
     val currentInitial = editingSchedule!!
     val isEditingActive =
       currentInitial.id != 0L && uiState.activeScheduleIds.contains(currentInitial.id)
+    val customCount =
+      if (currentInitial.id != 0L) {
+        uiState.allowedPackagesByScope[AllowlistScope.scheduleScopeKey(currentInitial.id)]?.size ?: 0
+      } else {
+        0
+      }
+
     ScheduleEditorDialog(
       initial = currentInitial,
+      customAllowlistCount = customCount,
       notificationsGranted = uiState.systemStatus.isNotificationsGranted,
       requiresPasswordToSave = isEditingActive && hasPassword,
+      onOpenCustomAllowlist =
+        if (currentInitial.id != 0L) {
+          {
+            showEditor = false
+            onOpenScheduleAllowlist(AllowlistScope.scheduleScopeKey(currentInitial.id))
+          }
+        } else {
+          null
+        },
       onDismiss = { showEditor = false },
-      onSave = { updated ->
+      onSave = { updated, copyAllowlist ->
         if (isEditingActive && hasPassword) {
           showEditor = false
           passwordError = null
-          passwordGate = SchedulePasswordGate.SaveEdit(updated)
+          passwordGate = SchedulePasswordGate.SaveEdit(updated, copyAllowlist)
+        } else if (updated.enabled &&
+          uiState.preferences.warnZeroAllowedApps &&
+          resolveScheduleAllowedCount(updated, copyAllowlist = copyAllowlist, uiState = uiState) == 0
+        ) {
+          showEditor = false
+          pendingZeroWarningAction = PendingFirstScheduleAction.Save(updated, copyAllowlist)
         } else if (updated.enabled && !uiState.preferences.hasConfirmedFirstLockWarning) {
           showEditor = false
-          pendingFirstLockAction = PendingFirstScheduleAction.Save(updated)
+          pendingFirstLockAction = PendingFirstScheduleAction.Save(updated, copyAllowlist)
         } else {
-          onSaveSchedule(updated)
+          onSaveSchedule(updated, copyAllowlist)
           showEditor = false
         }
       },
@@ -336,18 +435,50 @@ fun SchedulesScreen(
           is SchedulePasswordGate.Delete ->
             onVerifyAndDeleteSchedule(gate.schedule, candidate, callback)
           is SchedulePasswordGate.SaveEdit ->
-            onVerifyAndSaveSchedule(gate.updated, candidate, callback)
+            onVerifyAndSaveSchedule(gate.updated, candidate, gate.copyAllowlist, callback)
           SchedulePasswordGate.DeactivateAll -> onVerifyAndDeactivateAll(candidate, callback)
         }
       },
     )
   }
 
+  val zeroWarningAction = pendingZeroWarningAction
+  if (zeroWarningAction != null) {
+    ZeroAllowedAppsWarningDialog(
+      allowEmergencyAndKeyboards = uiState.preferences.allowEmergencyAndKeyboards,
+      onProceed = { doNotShowAgain ->
+        pendingZeroWarningAction = null
+        if (doNotShowAgain) {
+          onSetWarnZeroAllowedApps(false)
+        }
+        if (!uiState.preferences.hasConfirmedFirstLockWarning) {
+          pendingFirstLockAction = zeroWarningAction
+        } else {
+          when (zeroWarningAction) {
+            is PendingFirstScheduleAction.Save ->
+              onSaveSchedule(zeroWarningAction.schedule, zeroWarningAction.copyAllowlist)
+            is PendingFirstScheduleAction.Enable ->
+              onToggleSchedule(zeroWarningAction.id, true)
+          }
+        }
+      },
+      onDismiss = { pendingZeroWarningAction = null },
+    )
+  }
+
   val firstAction = pendingFirstLockAction
   if (firstAction != null) {
     val allowedForScheduleCount =
-      if (uiState.preferences.separateAllowlists) uiState.scheduledAllowedPackages.size
-      else uiState.lockNowAllowedPackages.size
+      when (firstAction) {
+        is PendingFirstScheduleAction.Save ->
+          resolveScheduleAllowedCount(firstAction.schedule, firstAction.copyAllowlist, uiState)
+        is PendingFirstScheduleAction.Enable -> {
+          val target = uiState.schedules.find { it.id == firstAction.id }
+          if (target != null) resolveScheduleAllowedCount(target, false, uiState)
+          else if (uiState.preferences.separateAllowlists) uiState.scheduledAllowedPackages.size
+          else uiState.lockNowAllowedPackages.size
+        }
+      }
     FirstLockSafetyDialog(
       actionSummary =
         when (firstAction) {
@@ -365,7 +496,8 @@ fun SchedulesScreen(
       onConfirmYes = {
         onMarkFirstLockConfirmed()
         when (firstAction) {
-          is PendingFirstScheduleAction.Save -> onSaveSchedule(firstAction.schedule)
+          is PendingFirstScheduleAction.Save ->
+            onSaveSchedule(firstAction.schedule, firstAction.copyAllowlist)
           is PendingFirstScheduleAction.Enable -> onToggleSchedule(firstAction.id, true)
         }
         pendingFirstLockAction = null
@@ -379,20 +511,29 @@ fun SchedulesScreen(
 private fun ScheduleCard(
   schedule: ScheduleEntity,
   isActiveNow: Boolean,
+  customProfileAppCount: Int,
   onClick: () -> Unit,
+  onOpenCustomAllowlist: () -> Unit,
   onToggle: (Boolean) -> Unit,
   onDelete: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
-  val borderColor =
-    if (isActiveNow) MaterialTheme.colorScheme.tertiary
-    else MaterialTheme.colorScheme.outlineVariant
+  val borderColor by
+    animateColorAsState(
+      targetValue =
+        if (isActiveNow) MaterialTheme.colorScheme.tertiary
+        else MaterialTheme.colorScheme.outlineVariant,
+      animationSpec = tween(220),
+      label = "schedule_card_border",
+    )
 
   Surface(
     shape = MaterialTheme.shapes.medium,
     color = MaterialTheme.colorScheme.surfaceContainer,
     border = BorderStroke(1.dp, borderColor),
     modifier =
-      Modifier.fillMaxWidth()
+      modifier
+        .fillMaxWidth()
         .clip(MaterialTheme.shapes.medium)
         .clickable(onClick = onClick)
         .testTag("schedule_card_${schedule.id}"),
@@ -514,6 +655,33 @@ private fun ScheduleCard(
         }
       }
 
+      if (schedule.useCustomAllowlist) {
+        Surface(
+          onClick = onOpenCustomAllowlist,
+          shape = RoundedCornerShape(10.dp),
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+          modifier = Modifier.testTag("schedule_custom_profile_chip_${schedule.id}"),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Apps,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onPrimaryContainer,
+              modifier = Modifier.size(15.dp),
+            )
+            Text(
+              text = "Custom App Profile ($customProfileAppCount apps) • Tap to edit",
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+          }
+        }
+      }
+
       if (schedule.reminderMinutesBefore > 0) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
@@ -540,10 +708,12 @@ private fun ScheduleCard(
 @Composable
 private fun ScheduleEditorDialog(
   initial: ScheduleEntity,
+  customAllowlistCount: Int,
   notificationsGranted: Boolean,
   requiresPasswordToSave: Boolean,
+  onOpenCustomAllowlist: (() -> Unit)?,
   onDismiss: () -> Unit,
-  onSave: (ScheduleEntity) -> Unit,
+  onSave: (ScheduleEntity, Boolean) -> Unit,
 ) {
   var label by remember { mutableStateOf(initial.label) }
   var daysMask by remember { mutableIntStateOf(initial.daysMask) }
@@ -551,6 +721,8 @@ private fun ScheduleEditorDialog(
   var endMinutes by remember { mutableIntStateOf(initial.endMinutes) }
   var lockAtStart by remember { mutableStateOf(initial.lockAtStart) }
   var reminderMinutesBefore by remember { mutableIntStateOf(initial.reminderMinutesBefore.coerceIn(0, 120)) }
+  var useCustomAllowlist by remember { mutableStateOf(initial.useCustomAllowlist) }
+  var copyCurrentOnEnable by remember { mutableStateOf(customAllowlistCount == 0) }
   var pickingStart by remember { mutableStateOf<Boolean?>(null) }
 
   val reminderPresets = listOf(0, 5, 10, 15, 30, 60)
@@ -639,6 +811,98 @@ private fun ScheduleEditorDialog(
                 onClick = { daysMask = Weekday.toggleDay(daysMask, day) },
                 label = { Text(day.shortName) },
               )
+            }
+          }
+        }
+
+        // Per-Schedule App Profile configuration
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = MaterialTheme.colorScheme.surfaceContainerHigh,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.Apps,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Text("Custom App Profile", style = MaterialTheme.typography.titleMedium)
+                }
+                Text(
+                  text =
+                    if (useCustomAllowlist) {
+                      "This schedule uses its own dedicated allowlist."
+                    } else {
+                      "Uses your shared or global Scheduled allowlist."
+                    },
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Switch(
+                checked = useCustomAllowlist,
+                onCheckedChange = { useCustomAllowlist = it },
+                modifier = Modifier.testTag("schedule_custom_profile_switch"),
+              )
+            }
+
+            AnimatedVisibility(
+              visible = useCustomAllowlist,
+              enter = fadeIn() + expandVertically(),
+              exit = fadeOut() + shrinkVertically(),
+            ) {
+              Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (customAllowlistCount == 0) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier =
+                      Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { copyCurrentOnEnable = !copyCurrentOnEnable },
+                  ) {
+                    Checkbox(
+                      checked = copyCurrentOnEnable,
+                      onCheckedChange = { copyCurrentOnEnable = it },
+                    )
+                    Text(
+                      text = "Copy currently allowed apps into this profile",
+                      style = MaterialTheme.typography.bodySmall,
+                    )
+                  }
+                }
+                if (onOpenCustomAllowlist != null && initial.useCustomAllowlist) {
+                  OutlinedButton(
+                    onClick = onOpenCustomAllowlist,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("schedule_edit_custom_apps_button"),
+                  ) {
+                    Icon(Icons.Filled.Apps, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Edit Custom Apps ($customAllowlistCount)")
+                  }
+                } else {
+                  Text(
+                    text = "After saving, pick apps for this schedule in the Allowlist tab.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                  )
+                }
+              }
             }
           }
         }
@@ -757,7 +1021,9 @@ private fun ScheduleEditorDialog(
               endMinutes = endMinutes,
               lockAtStart = lockAtStart,
               reminderMinutesBefore = reminderMinutesBefore.coerceIn(0, 120),
-            )
+              useCustomAllowlist = useCustomAllowlist,
+            ),
+            useCustomAllowlist && customAllowlistCount == 0 && copyCurrentOnEnable,
           )
         },
         modifier = Modifier.testTag("save_schedule_button"),
@@ -808,5 +1074,22 @@ private fun formatReminderLabel(minutes: Int): String {
     hrs > 0 && mins > 0 -> "${hrs}h ${mins}m"
     hrs > 0 -> "${hrs}h"
     else -> "${mins}m"
+  }
+}
+
+private fun resolveScheduleAllowedCount(
+  schedule: ScheduleEntity,
+  copyAllowlist: Boolean,
+  uiState: VaultLockUiState,
+): Int {
+  val sharedOrScheduledCount =
+    if (uiState.preferences.separateAllowlists) uiState.scheduledAllowedPackages.size
+    else uiState.lockNowAllowedPackages.size
+  return when {
+    schedule.useCustomAllowlist && copyAllowlist -> sharedOrScheduledCount
+    schedule.useCustomAllowlist && schedule.id != 0L ->
+      uiState.allowedPackagesByScope[AllowlistScope.scheduleScopeKey(schedule.id)]?.size ?: 0
+    schedule.useCustomAllowlist -> 0
+    else -> sharedOrScheduledCount
   }
 }
