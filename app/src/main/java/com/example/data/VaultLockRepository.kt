@@ -91,6 +91,11 @@ class VaultLockRepository(
     dao.setScheduleEnabled(id, enabled)
   }
 
+  suspend fun deactivateAllLocksAndSchedules() {
+    dao.clearLockSession()
+    dao.disableAllSchedules()
+  }
+
   suspend fun setSeparateAllowlists(enabled: Boolean) = prefsRepo.setSeparateAllowlists(enabled)
 
   suspend fun setPreferDeviceAdminLock(enabled: Boolean) = prefsRepo.setPreferDeviceAdminLock(enabled)
@@ -98,4 +103,12 @@ class VaultLockRepository(
   suspend fun setCooldownMillis(millis: Long) = prefsRepo.setCooldownMillis(millis)
 
   suspend fun setLockAtScheduleStart(enabled: Boolean) = prefsRepo.setLockAtScheduleStart(enabled)
+
+  suspend fun setDeactivationPassword(password: String) =
+    prefsRepo.setDeactivationPassword(password)
+
+  suspend fun clearDeactivationPassword() = prefsRepo.clearDeactivationPassword()
+
+  suspend fun verifyDeactivationPassword(candidate: String): Boolean =
+    prefsRepo.verifyDeactivationPassword(candidate)
 }

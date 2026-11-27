@@ -105,19 +105,32 @@ class LockSessionForegroundService : Service() {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
 
+    val deactivateIntent =
+      Intent(this, AllowedLauncherActivity::class.java).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        putExtra(AllowedLauncherActivity.EXTRA_PROMPT_DEACTIVATE, true)
+      }
+    val deactivatePendingIntent =
+      PendingIntent.getActivity(
+        this,
+        102,
+        deactivateIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
     val title: String
     val subtitle: String
     if (state.isLockNowActive) {
       val remaining = (state.lockNowEndTimeMillis - nowMillis).coerceAtLeast(0L)
-      title = "VaultLock Active • ${formatRemainingMillis(remaining)} left"
-      subtitle = "Tap to open your Allowed Apps Drawer"
+      title = "Allagí Active • ${formatRemainingMillis(remaining)} left"
+      subtitle = "Tap for Allowed Apps or use Deactivate All"
     } else if (state.activeSchedule != null) {
       val sched = state.activeSchedule
       val label = sched.label.ifBlank { "Scheduled Lock" }
       title = "$label Active • Until ${formatMinutesAsTime(sched.endMinutes)}"
-      subtitle = "Tap to launch allowed apps without unlocking into blocked apps"
+      subtitle = "Tap for Allowed Apps or use Deactivate All"
     } else {
-      title = "VaultLock Guard Running"
+      title = "Allagí Guard Running"
       subtitle = "Tap to open Allowed Apps Drawer"
     }
 
@@ -135,6 +148,11 @@ class LockSessionForegroundService : Service() {
         android.R.drawable.ic_menu_view,
         "Allowed Apps",
         drawerPendingIntent,
+      )
+      .addAction(
+        android.R.drawable.ic_lock_idle_lock,
+        "Deactivate All",
+        deactivatePendingIntent,
       )
       .build()
   }

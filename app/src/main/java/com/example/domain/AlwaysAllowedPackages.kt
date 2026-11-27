@@ -26,8 +26,6 @@ object AlwaysAllowedPackages {
 
   fun resolveAlwaysAllowedPackages(context: Context): Set<String> {
     val allowed = HashSet<String>(staticSystemPackages)
-    allowed.add(context.packageName)
-
     val pm = context.packageManager
 
     // 1. Installed & default launchers (HOME category)
@@ -65,7 +63,6 @@ object AlwaysAllowedPackages {
 
   fun isAlwaysAllowed(context: Context, packageName: String?): Boolean {
     if (packageName.isNullOrBlank()) return true
-    if (packageName == context.packageName) return true
     return resolveAlwaysAllowedPackages(context).contains(packageName)
   }
 }

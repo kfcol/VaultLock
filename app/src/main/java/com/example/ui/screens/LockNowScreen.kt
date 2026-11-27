@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -48,6 +49,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -63,12 +69,19 @@ import com.example.domain.formatRemainingMillis
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.HoldToActionButton
 import com.example.ui.components.StatusPill
+import com.example.ui.components.VerifyPasswordDialog
 import com.example.ui.drawer.AllowedLauncherActivity
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 private val DURATION_PRESETS = listOf(15, 30, 45, 60, 120, 240, 480)
+
+private enum class LockScreenPasswordAction {
+  CANCEL_LOCK_NOW,
+  DEACTIVATE_ALL,
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -76,7 +89,9 @@ fun LockNowScreen(
   uiState: VaultLockUiState,
   onDurationChange: (Int) -> Unit,
   onStartLockNow: () -> Unit,
-  onCancelLockNow: () -> Unit,
+  onCancelLockNowFree: () -> Unit,
+  onVerifyAndCancelLockNow: (String, (String?) -> Unit) -> Unit,
+  onVerifyAndDeactivateAll: (String, (String?) -> Unit) -> Unit,
   onOpenSetup: () -> Unit,
   onOpenAllowlist: () -> Unit,
   modifier: Modifier = Modifier,
@@ -84,9 +99,14 @@ fun LockNowScreen(
   val context = LocalContext.current
   val activeState = uiState.activeLockState
   val isLocked = activeState.isAnyLockActive
+  val hasPassword = uiState.preferences.hasDeactivationPassword
   val primaryColor = MaterialTheme.colorScheme.primary
   val crimsonColor = MaterialTheme.colorScheme.error
   val amberColor = MaterialTheme.colorScheme.tertiary
+
+  var pendingPasswordAction by remember { mutableStateOf<LockScreenPasswordAction?>(null) }
+  var passwordError by remember { mutableStateOf<String?>(null) }
+  var isVerifying by remember { mutableStateOf(false) }
 
   Box(
     modifier = modifier.fillMaxSize(),
@@ -108,7 +128,7 @@ fun LockNowScreen(
       ) {
         Column {
           Text(
-            text = "VaultLock",
+            text = "Allagí",
             style = MaterialTheme.typography.displaySmall,
             color = MaterialTheme.colorScheme.onBackground,
           )
@@ -179,7 +199,8 @@ fun LockNowScreen(
                 color = MaterialTheme.colorScheme.onErrorContainer,
               )
               Text(
-                text = "Enable VaultLock in Accessibility Settings to detect blocked apps and lock the screen.",
+                text =
+                  "Enable Allagí in Accessibility Settings to detect blocked apps and lock the screen.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f),
               )
@@ -225,6 +246,46 @@ fun LockNowScreen(
         }
       }
 
+      // First-time / optional deactivation password prompt
+      AnimatedVisibility(visible = !hasPassword && !isLocked) {
+        Surface(
+          shape = MaterialTheme.shapes.medium,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Key,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Deactivation Password Off",
+                style = MaterialTheme.typography.titleSmall,
+              )
+              Text(
+                text =
+                  "Set a password in Setup to lock quick-stop controls and allow emergency unlock from the notification drawer.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            TextButton(
+              onClick = onOpenSetup,
+              modifier = Modifier.testTag("setup_password_tip_button"),
+            ) {
+              Text("Set Up")
+            }
+          }
+        }
+      }
+
       // Hero Active / Ready Card
       val glowColor =
         when {
@@ -254,10 +315,11 @@ fun LockNowScreen(
           verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
           if (activeState.isLockNowActive) {
-            val remaining = (activeState.lockNowEndTimeMillis - uiState.nowMillis).coerceAtLeast(0L)
             val endTimeText =
-              DateFormat.getTimeInstance(DateFormat.SHORT)
-                .format(Date(activeState.lockNowEndTimeMillis))
+              remember(activeState.lockNowEndTimeMillis) {
+                DateFormat.getTimeInstance(DateFormat.SHORT)
+                  .format(Date(activeState.lockNowEndTimeMillis))
+              }
 
             Row(
               verticalAlignment = Alignment.CenterVertically,
@@ -275,12 +337,7 @@ fun LockNowScreen(
               )
             }
 
-            Text(
-              text = formatRemainingMillis(remaining),
-              style = MaterialTheme.typography.displayLarge,
-              color = MaterialTheme.colorScheme.onSurface,
-              modifier = Modifier.testTag("active_countdown_text"),
-            )
+            LockCountdownText(endTimeMillis = activeState.lockNowEndTimeMillis)
 
             Text(
               text =
@@ -316,12 +373,33 @@ fun LockNowScreen(
               }
             }
 
-            HoldToActionButton(
-              idleText = "Hold 2.5s for Emergency Stop",
-              holdingText = "Keep holding to end session...",
-              onCompleted = onCancelLockNow,
-              modifier = Modifier.testTag("hold_cancel_lock_button"),
-            )
+            if (hasPassword) {
+              OutlinedButton(
+                onClick = {
+                  passwordError = null
+                  pendingPasswordAction = LockScreenPasswordAction.CANCEL_LOCK_NOW
+                },
+                colors =
+                  ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error
+                  ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                shape = RoundedCornerShape(14.dp),
+                modifier =
+                  Modifier.fillMaxWidth().height(48.dp).testTag("password_cancel_lock_button"),
+              ) {
+                Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Stop Lock Now (Password)")
+              }
+            } else {
+              HoldToActionButton(
+                idleText = "Hold 2.5s for Emergency Stop",
+                holdingText = "Keep holding to end session...",
+                onCompleted = onCancelLockNowFree,
+                modifier = Modifier.testTag("hold_cancel_lock_button"),
+              )
+            }
           } else if (activeState.activeSchedule != null) {
             val sched = activeState.activeSchedule
             Row(
@@ -360,6 +438,27 @@ fun LockNowScreen(
               Icon(Icons.Filled.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(Modifier.width(8.dp))
               Text("Open Allowed Apps Drawer")
+            }
+
+            if (hasPassword) {
+              OutlinedButton(
+                onClick = {
+                  passwordError = null
+                  pendingPasswordAction = LockScreenPasswordAction.DEACTIVATE_ALL
+                },
+                colors =
+                  ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error
+                  ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                shape = RoundedCornerShape(14.dp),
+                modifier =
+                  Modifier.fillMaxWidth().height(48.dp).testTag("deactivate_all_home_button"),
+              ) {
+                Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Deactivate All Locks (Password)")
+              }
             }
           } else {
             Row(
@@ -574,6 +673,70 @@ fun LockNowScreen(
       }
     }
   }
+
+  val activeAction = pendingPasswordAction
+  if (activeAction != null) {
+    VerifyPasswordDialog(
+      title =
+        if (activeAction == LockScreenPasswordAction.CANCEL_LOCK_NOW) "Stop Lock Now Session"
+        else "Deactivate All Locks",
+      subtitle =
+        if (activeAction == LockScreenPasswordAction.CANCEL_LOCK_NOW) {
+          "Enter your deactivation password to end the current Lock Now session."
+        } else {
+          "Enter your deactivation password to turn off all active locks and schedules."
+        },
+      confirmLabel =
+        if (activeAction == LockScreenPasswordAction.CANCEL_LOCK_NOW) "Stop Lock"
+        else "Deactivate All",
+      isDestructive = true,
+      errorMessage = passwordError,
+      isVerifying = isVerifying,
+      onDismiss = {
+        pendingPasswordAction = null
+        passwordError = null
+      },
+      onConfirm = { candidate ->
+        isVerifying = true
+        val callback: (String?) -> Unit = { error ->
+          isVerifying = false
+          if (error == null) {
+            pendingPasswordAction = null
+            passwordError = null
+          } else {
+            passwordError = error
+          }
+        }
+        when (activeAction) {
+          LockScreenPasswordAction.CANCEL_LOCK_NOW -> onVerifyAndCancelLockNow(candidate, callback)
+          LockScreenPasswordAction.DEACTIVATE_ALL -> onVerifyAndDeactivateAll(candidate, callback)
+        }
+      },
+    )
+  }
+}
+
+@Composable
+private fun LockCountdownText(endTimeMillis: Long) {
+  val formatted by
+    produceState(
+      initialValue = formatRemainingMillis((endTimeMillis - System.currentTimeMillis()).coerceAtLeast(0L)),
+      key1 = endTimeMillis,
+    ) {
+      while (true) {
+        val rem = (endTimeMillis - System.currentTimeMillis()).coerceAtLeast(0L)
+        value = formatRemainingMillis(rem)
+        if (rem == 0L) break
+        delay(1000L)
+      }
+    }
+
+  Text(
+    text = formatted,
+    style = MaterialTheme.typography.displayLarge,
+    color = MaterialTheme.colorScheme.onSurface,
+    modifier = Modifier.testTag("active_countdown_text"),
+  )
 }
 
 private fun formatPresetChip(minutes: Int): String =

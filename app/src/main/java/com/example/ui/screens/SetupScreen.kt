@@ -33,10 +33,12 @@ import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -58,7 +60,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.receiver.VaultLockDeviceAdminReceiver
 import com.example.ui.VaultLockUiState
+import com.example.ui.components.ConfigurePasswordDialog
 import com.example.ui.components.StatusPill
+import com.example.ui.components.VerifyPasswordDialog
+
+private enum class SetupVerifyAction {
+  DISABLE_PASSWORD,
+  DEACTIVATE_DEVICE_ADMIN,
+}
 
 @Composable
 fun SetupScreen(
@@ -68,11 +77,24 @@ fun SetupScreen(
   onSetLockAtScheduleStart: (Boolean) -> Unit,
   onSetPreferDeviceAdminLock: (Boolean) -> Unit,
   onSetCooldownMillis: (Long) -> Unit,
+  onSetOrChangeDeactivationPassword: (String?, String, (String?) -> Unit) -> Unit,
+  onDisableDeactivationPassword: (String, (String?) -> Unit) -> Unit,
+  onVerifyPassword: (String, (Boolean) -> Unit) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   val status = uiState.systemStatus
+  val isAnyLockActive = uiState.activeLockState.isAnyLockActive
+  val hasPassword = uiState.preferences.hasDeactivationPassword
+
   var showBatteryGuide by remember { mutableStateOf(false) }
+  var showConfigurePasswordDialog by remember { mutableStateOf(false) }
+  var configurePasswordError by remember { mutableStateOf<String?>(null) }
+  var isSavingPassword by remember { mutableStateOf(false) }
+
+  var pendingVerifyAction by remember { mutableStateOf<SetupVerifyAction?>(null) }
+  var verifyPasswordError by remember { mutableStateOf<String?>(null) }
+  var isVerifying by remember { mutableStateOf(false) }
 
   val notificationPermissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -90,7 +112,7 @@ fun SetupScreen(
       contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      item {
+      item(contentType = "header") {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
           Text(
             text = "Setup & Guard",
@@ -98,15 +120,149 @@ fun SetupScreen(
             color = MaterialTheme.colorScheme.onBackground,
           )
           Text(
-            text = "Configure system permissions, lock method, and background reliability.",
+            text = "Configure deactivation password, system permissions, and lock reliability.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
       }
 
+      // 0. Deactivation Password Card
+      item(contentType = "password_card") {
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border =
+            BorderStroke(
+              1.dp,
+              if (hasPassword) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+              else MaterialTheme.colorScheme.outlineVariant,
+            ),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Key,
+                  contentDescription = null,
+                  tint =
+                    if (hasPassword) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                  text = "Deactivation Password",
+                  style = MaterialTheme.typography.titleMedium,
+                )
+              }
+
+              StatusPill(
+                text =
+                  when {
+                    isAnyLockActive && hasPassword -> "LOCKED"
+                    hasPassword -> "ENABLED"
+                    else -> "OFF"
+                  },
+                containerColor =
+                  when {
+                    isAnyLockActive && hasPassword -> MaterialTheme.colorScheme.errorContainer
+                    hasPassword -> MaterialTheme.colorScheme.secondaryContainer
+                    else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                  },
+                contentColor =
+                  when {
+                    isAnyLockActive && hasPassword -> MaterialTheme.colorScheme.onErrorContainer
+                    hasPassword -> MaterialTheme.colorScheme.onSecondaryContainer
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                  },
+                dotColor =
+                  when {
+                    isAnyLockActive && hasPassword -> MaterialTheme.colorScheme.error
+                    hasPassword -> MaterialTheme.colorScheme.secondary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                  },
+              )
+            }
+
+            Text(
+              text =
+                "Allows deactivating all active locks and schedules from the notification drawer or inside Allagí, and blocks bypassing an active lock or schedule without the password.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (isAnyLockActive) {
+              Text(
+                text = "Locked while an active lock session or schedule is running. You cannot set, change, or turn off the password right now.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("password_locked_notice"),
+              )
+            }
+
+            if (hasPassword) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                OutlinedButton(
+                  onClick = {
+                    configurePasswordError = null
+                    showConfigurePasswordDialog = true
+                  },
+                  enabled = !isAnyLockActive,
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.weight(1f).testTag("change_password_button"),
+                ) {
+                  Text("Change Password")
+                }
+
+                OutlinedButton(
+                  onClick = {
+                    verifyPasswordError = null
+                    pendingVerifyAction = SetupVerifyAction.DISABLE_PASSWORD
+                  },
+                  enabled = !isAnyLockActive,
+                  colors =
+                    ButtonDefaults.outlinedButtonColors(
+                      contentColor = MaterialTheme.colorScheme.error
+                    ),
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.weight(1f).testTag("disable_password_button"),
+                ) {
+                  Text("Turn Off")
+                }
+              }
+            } else {
+              Button(
+                onClick = {
+                  configurePasswordError = null
+                  showConfigurePasswordDialog = true
+                },
+                enabled = !isAnyLockActive,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().testTag("set_password_button"),
+              ) {
+                Text("Enable & Set Password")
+              }
+            }
+          }
+        }
+      }
+
       // 1. Accessibility Service
-      item {
+      item(contentType = "permission_card") {
         PermissionCard(
           icon = Icons.Filled.AccessibilityNew,
           title = "Accessibility Service",
@@ -123,7 +279,7 @@ fun SetupScreen(
       }
 
       // 2. Device Admin
-      item {
+      item(contentType = "permission_card") {
         PermissionCard(
           icon = Icons.Filled.AdminPanelSettings,
           title = "Device Admin (Device Guard)",
@@ -135,15 +291,20 @@ fun SetupScreen(
             },
           isGranted = status.isDeviceAdminEnabled,
           description =
-            "Provides DevicePolicyManager.lockNow() fallback on Android 7–8 and protects VaultLock from accidental uninstall while active.",
+            "Provides DevicePolicyManager.lockNow() fallback on Android 7–8 and protects Allagí from accidental uninstall while active.",
           actionLabel = if (status.isDeviceAdminEnabled) "Deactivate" else "Enable Admin",
           testTag = "setup_device_admin_button",
           onAction = {
             val adminComponent = ComponentName(context, VaultLockDeviceAdminReceiver::class.java)
             if (status.isDeviceAdminEnabled) {
-              val dpm = context.getSystemService(DevicePolicyManager::class.java)
-              runCatching { dpm?.removeActiveAdmin(adminComponent) }
-              onRefreshStatus()
+              if (isAnyLockActive && hasPassword) {
+                verifyPasswordError = null
+                pendingVerifyAction = SetupVerifyAction.DEACTIVATE_DEVICE_ADMIN
+              } else {
+                val dpm = context.getSystemService(DevicePolicyManager::class.java)
+                runCatching { dpm?.removeActiveAdmin(adminComponent) }
+                onRefreshStatus()
+              }
             } else {
               val intent =
                 Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
@@ -160,14 +321,14 @@ fun SetupScreen(
       }
 
       // 3. Notifications
-      item {
+      item(contentType = "permission_card") {
         PermissionCard(
           icon = Icons.Filled.Notifications,
           title = "Notifications",
           badge = if (status.isNotificationsGranted) "ENABLED" else "REQUIRED",
           isGranted = status.isNotificationsGranted,
           description =
-            "Shows the live Lock Now countdown, upcoming schedule reminders, and one-tap access to the Allowed Apps Drawer from the lock screen.",
+            "Shows the live Lock Now countdown, upcoming schedule reminders, and one-tap access to Allowed Apps and Deactivate All.",
           actionLabel = if (status.isNotificationsGranted) "Settings" else "Grant Permission",
           testTag = "setup_notifications_button",
           onAction = {
@@ -185,7 +346,7 @@ fun SetupScreen(
       }
 
       // 4. Ignore Battery Optimization
-      item {
+      item(contentType = "permission_card") {
         PermissionCard(
           icon = Icons.Filled.BatteryChargingFull,
           title = "Unrestricted Battery",
@@ -215,7 +376,7 @@ fun SetupScreen(
 
       // 5. Exact Alarms (Android 12+)
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        item {
+        item(contentType = "permission_card") {
           PermissionCard(
             icon = Icons.Filled.Alarm,
             title = "Exact Schedule Alarms",
@@ -237,7 +398,7 @@ fun SetupScreen(
       }
 
       // 6. Screen lock security check
-      item {
+      item(contentType = "permission_card") {
         PermissionCard(
           icon = Icons.Filled.Lock,
           title = "Secure Screen Lock (PIN / Biometric)",
@@ -258,7 +419,7 @@ fun SetupScreen(
       }
 
       // Behavior Preferences
-      item {
+      item(contentType = "preferences_card") {
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -320,7 +481,7 @@ fun SetupScreen(
       }
 
       // OEM Battery & Sideload Guide
-      item {
+      item(contentType = "guide_card") {
         Surface(
           shape = MaterialTheme.shapes.medium,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -362,17 +523,17 @@ fun SetupScreen(
                 GuideParagraph(
                   title = "Sideloaded APK & Restricted Settings (Android 13+)",
                   body =
-                    "If Android grays out the Accessibility toggle, open System Settings → Apps → VaultLock → tap the 3-dot menu in the top right → 'Allow restricted settings'.",
+                    "If Android grays out the Accessibility toggle, open System Settings → Apps → Allagí → tap the 3-dot menu in the top right → 'Allow restricted settings'.",
                 )
                 GuideParagraph(
                   title = "Samsung (One UI)",
                   body =
-                    "Settings → Apps → VaultLock → Battery → Unrestricted. Also remove VaultLock from 'Sleeping apps' and 'Deep sleeping apps' under Device Care.",
+                    "Settings → Apps → Allagí → Battery → Unrestricted. Also remove Allagí from 'Sleeping apps' and 'Deep sleeping apps' under Device Care.",
                 )
                 GuideParagraph(
                   title = "Xiaomi / POCO (HyperOS / MIUI)",
                   body =
-                    "Enable Autostart for VaultLock in Security → Permissions → Autostart, and set Battery Saver to 'No restrictions'.",
+                    "Enable Autostart for Allagí in Security → Permissions → Autostart, and set Battery Saver to 'No restrictions'.",
                 )
                 GuideParagraph(
                   title = "OnePlus / OPPO / Realme",
@@ -385,8 +546,91 @@ fun SetupScreen(
         }
       }
 
-      item { Spacer(Modifier.height(16.dp)) }
+      item(contentType = "spacer") { Spacer(Modifier.height(16.dp)) }
     }
+  }
+
+  if (showConfigurePasswordDialog) {
+    ConfigurePasswordDialog(
+      hasExistingPassword = hasPassword,
+      externalError = configurePasswordError,
+      isSaving = isSavingPassword,
+      onDismiss = {
+        showConfigurePasswordDialog = false
+        configurePasswordError = null
+      },
+      onSubmit = { currentPwd, newPwd ->
+        isSavingPassword = true
+        onSetOrChangeDeactivationPassword(
+          if (hasPassword) currentPwd else null,
+          newPwd,
+        ) { error ->
+          isSavingPassword = false
+          if (error == null) {
+            showConfigurePasswordDialog = false
+            configurePasswordError = null
+          } else {
+            configurePasswordError = error
+          }
+        }
+      },
+    )
+  }
+
+  val verifyAction = pendingVerifyAction
+  if (verifyAction != null) {
+    val title =
+      if (verifyAction == SetupVerifyAction.DISABLE_PASSWORD) "Turn Off Deactivation Password"
+      else "Deactivate Device Admin"
+    val subtitle =
+      if (verifyAction == SetupVerifyAction.DISABLE_PASSWORD) {
+        "Enter your current deactivation password to remove password protection."
+      } else {
+        "A lock or schedule is active. Enter your deactivation password to turn off Device Guard."
+      }
+    VerifyPasswordDialog(
+      title = title,
+      subtitle = subtitle,
+      confirmLabel = if (verifyAction == SetupVerifyAction.DISABLE_PASSWORD) "Turn Off" else "Deactivate",
+      isDestructive = true,
+      errorMessage = verifyPasswordError,
+      isVerifying = isVerifying,
+      onDismiss = {
+        pendingVerifyAction = null
+        verifyPasswordError = null
+      },
+      onConfirm = { candidate ->
+        isVerifying = true
+        when (verifyAction) {
+          SetupVerifyAction.DISABLE_PASSWORD -> {
+            onDisableDeactivationPassword(candidate) { error ->
+              isVerifying = false
+              if (error == null) {
+                pendingVerifyAction = null
+                verifyPasswordError = null
+              } else {
+                verifyPasswordError = error
+              }
+            }
+          }
+          SetupVerifyAction.DEACTIVATE_DEVICE_ADMIN -> {
+            onVerifyPassword(candidate) { ok ->
+              isVerifying = false
+              if (ok) {
+                val adminComponent = ComponentName(context, VaultLockDeviceAdminReceiver::class.java)
+                val dpm = context.getSystemService(DevicePolicyManager::class.java)
+                runCatching { dpm?.removeActiveAdmin(adminComponent) }
+                onRefreshStatus()
+                pendingVerifyAction = null
+                verifyPasswordError = null
+              } else {
+                verifyPasswordError = "Incorrect deactivation password."
+              }
+            }
+          }
+        }
+      },
+    )
   }
 }
 

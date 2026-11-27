@@ -52,6 +52,9 @@ interface VaultLockDao {
   @Query("UPDATE schedules SET enabled = :enabled WHERE id = :id")
   suspend fun setScheduleEnabled(id: Long, enabled: Boolean)
 
+  @Query("UPDATE schedules SET enabled = 0 WHERE enabled = 1")
+  suspend fun disableAllSchedules()
+
   @Query("SELECT * FROM lock_session WHERE id = 1 LIMIT 1")
   fun observeLockSession(): Flow<LockSessionEntity?>
 

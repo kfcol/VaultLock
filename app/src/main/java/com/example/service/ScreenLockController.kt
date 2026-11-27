@@ -38,33 +38,39 @@ object ScreenLockController {
     val adminComponent = ComponentName(context, VaultLockDeviceAdminReceiver::class.java)
     val isAdminActive = dpm?.isAdminActive(adminComponent) == true
 
-    // Go Home via Accessibility if available so the blocked app isn't left in foreground
-    accessibility?.performHomeAction()
+    val canLock =
+      (preferDeviceAdmin && isAdminActive) ||
+        (accessibility != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) ||
+        isAdminActive
 
-    val locked =
+    if (!canLock) return false
+
+    lastLockElapsedMs.set(nowElapsed)
+
+    val executeLock = {
       when {
         preferDeviceAdmin && isAdminActive -> {
-          runCatching {
-            dpm?.lockNow()
-            true
-          }.getOrDefault(false)
+          runCatching { dpm?.lockNow() }
         }
         accessibility != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
-          accessibility.performLockScreenAction()
+          val ok = accessibility.performLockScreenAction()
+          if (!ok && isAdminActive) {
+            runCatching { dpm?.lockNow() }
+          }
         }
         isAdminActive -> {
-          runCatching {
-            dpm?.lockNow()
-            true
-          }.getOrDefault(false)
+          runCatching { dpm?.lockNow() }
         }
-        else -> false
       }
-
-    if (locked) {
-      lastLockElapsedMs.set(nowElapsed)
     }
-    return locked
+
+    if (accessibility != null) {
+      accessibility.performHomeAction()
+      android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(executeLock, 120L)
+    } else {
+      executeLock()
+    }
+    return true
   }
 
   fun syncScheduleAlarms(

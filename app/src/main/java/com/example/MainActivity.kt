@@ -4,6 +4,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -142,13 +145,16 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
     }
   }
 
-  val navigateToTab: (String) -> Unit = { route ->
-    navController.navigate(route) {
-      popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-      launchSingleTop = true
-      restoreState = true
+  val navigateToTab =
+    remember(navController) {
+      { route: String ->
+        navController.navigate(route) {
+          popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+          launchSingleTop = true
+          restoreState = true
+        }
+      }
     }
-  }
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val useNavRail = maxWidth >= 600.dp
@@ -225,6 +231,10 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
         NavHost(
           navController = navController,
           startDestination = ROUTE_LOCK_NOW,
+          enterTransition = { fadeIn(animationSpec = tween(140)) },
+          exitTransition = { fadeOut(animationSpec = tween(140)) },
+          popEnterTransition = { fadeIn(animationSpec = tween(140)) },
+          popExitTransition = { fadeOut(animationSpec = tween(140)) },
           modifier = Modifier.fillMaxSize(),
         ) {
           composable(ROUTE_LOCK_NOW) {
@@ -232,7 +242,9 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               uiState = uiState,
               onDurationChange = viewModel::setDurationMinutes,
               onStartLockNow = viewModel::startLockNowSession,
-              onCancelLockNow = viewModel::cancelLockNowSession,
+              onCancelLockNowFree = viewModel::cancelLockNowSession,
+              onVerifyAndCancelLockNow = viewModel::verifyAndCancelLockNow,
+              onVerifyAndDeactivateAll = viewModel::verifyAndDeactivateAll,
               onOpenSetup = { navigateToTab(ROUTE_SETUP) },
               onOpenAllowlist = { navigateToTab(ROUTE_ALLOWLIST) },
             )
@@ -243,6 +255,10 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onSaveSchedule = viewModel::saveSchedule,
               onToggleSchedule = viewModel::toggleScheduleEnabled,
               onDeleteSchedule = viewModel::deleteSchedule,
+              onVerifyAndToggleSchedule = viewModel::verifyAndToggleSchedule,
+              onVerifyAndSaveSchedule = viewModel::verifyAndSaveSchedule,
+              onVerifyAndDeleteSchedule = viewModel::verifyAndDeleteSchedule,
+              onVerifyAndDeactivateAll = viewModel::verifyAndDeactivateAll,
             )
           }
           composable(ROUTE_ALLOWLIST) {
@@ -266,6 +282,9 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onSetLockAtScheduleStart = viewModel::setLockAtScheduleStart,
               onSetPreferDeviceAdminLock = viewModel::setPreferDeviceAdminLock,
               onSetCooldownMillis = viewModel::setCooldownMillis,
+              onSetOrChangeDeactivationPassword = viewModel::setOrChangeDeactivationPassword,
+              onDisableDeactivationPassword = viewModel::disableDeactivationPassword,
+              onVerifyPassword = viewModel::verifyPassword,
             )
           }
         }

@@ -183,7 +183,7 @@ fun AllowlistScreen(
                   style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                  text = "Launcher, System UI, Keyboards, Dialer, Emergency & VaultLock",
+                  text = "Launcher, System UI, Keyboards, Dialer & Emergency",
                   style = MaterialTheme.typography.bodyMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -321,7 +321,11 @@ fun AllowlistScreen(
           }
         }
       } else {
-        items(filteredApps, key = { it.packageName }) { app ->
+        items(
+          items = filteredApps,
+          key = { it.packageName },
+          contentType = { "allowlist_app_row" },
+        ) { app ->
           val isAlwaysAllowed = uiState.alwaysAllowedPackages.contains(app.packageName)
           val isAllowed = isAlwaysAllowed || currentAllowedSet.contains(app.packageName)
 

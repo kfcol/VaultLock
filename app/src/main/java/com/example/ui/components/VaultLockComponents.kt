@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.util.LruCache
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -7,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,12 +17,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,11 +50,28 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+private object AppIconCache {
+  private val cache = LruCache<String, ImageBitmap>(250)
+
+  fun get(packageName: String): ImageBitmap? = synchronized(cache) { cache.get(packageName) }
+
+  fun put(packageName: String, bitmap: ImageBitmap) {
+    synchronized(cache) { cache.put(packageName, bitmap) }
+  }
+}
 
 @Composable
 fun AppIconThumbnail(
@@ -51,17 +81,31 @@ fun AppIconThumbnail(
   size: Dp = 42.dp,
 ) {
   val context = LocalContext.current
-  val bitmap: ImageBitmap? =
-    remember(packageName) {
-      runCatching {
-          context.packageManager.getApplicationIcon(packageName).toBitmap(96, 96).asImageBitmap()
-        }
-        .getOrNull()
-    }
+  var bitmap by remember(packageName) { mutableStateOf(AppIconCache.get(packageName)) }
 
-  if (bitmap != null) {
+  LaunchedEffect(packageName) {
+    if (bitmap == null) {
+      val loaded =
+        withContext(Dispatchers.IO) {
+          runCatching {
+              context.packageManager
+                .getApplicationIcon(packageName)
+                .toBitmap(96, 96)
+                .asImageBitmap()
+            }
+            .getOrNull()
+        }
+      if (loaded != null) {
+        AppIconCache.put(packageName, loaded)
+        bitmap = loaded
+      }
+    }
+  }
+
+  val currentBitmap = bitmap
+  if (currentBitmap != null) {
     Image(
-      bitmap = bitmap,
+      bitmap = currentBitmap,
       contentDescription = contentDescription,
       contentScale = ContentScale.Crop,
       modifier = modifier.size(size).clip(RoundedCornerShape(12.dp)),
@@ -187,4 +231,253 @@ fun HoldToActionButton(
       }
     }
   }
+}
+
+@Composable
+fun VerifyPasswordDialog(
+  title: String,
+  subtitle: String,
+  confirmLabel: String = "Confirm",
+  isDestructive: Boolean = false,
+  errorMessage: String?,
+  isVerifying: Boolean = false,
+  onDismiss: () -> Unit,
+  onConfirm: (String) -> Unit,
+) {
+  var password by remember { mutableStateOf("") }
+  var showPassword by remember { mutableStateOf(false) }
+
+  AlertDialog(
+    onDismissRequest = { if (!isVerifying) onDismiss() },
+    icon = {
+      Icon(
+        imageVector = Icons.Filled.Lock,
+        contentDescription = null,
+        tint = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+      )
+    },
+    title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+          value = password,
+          onValueChange = { password = it },
+          label = { Text("Deactivation Password") },
+          singleLine = true,
+          isError = errorMessage != null,
+          visualTransformation =
+            if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+          keyboardOptions =
+            KeyboardOptions(
+              keyboardType = KeyboardType.Password,
+              imeAction = ImeAction.Done,
+            ),
+          keyboardActions =
+            KeyboardActions(
+              onDone = {
+                if (!isVerifying && password.isNotEmpty()) {
+                  onConfirm(password)
+                }
+              }
+            ),
+          trailingIcon = {
+            IconButton(onClick = { showPassword = !showPassword }) {
+              Icon(
+                imageVector =
+                  if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                contentDescription = if (showPassword) "Hide password" else "Show password",
+              )
+            }
+          },
+          modifier = Modifier.fillMaxWidth().testTag("verify_password_input"),
+        )
+        if (errorMessage != null) {
+          Text(
+            text = errorMessage,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("verify_password_error"),
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { onConfirm(password) },
+        enabled = !isVerifying && password.isNotEmpty(),
+        colors =
+          if (isDestructive) {
+            ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.error,
+              contentColor = MaterialTheme.colorScheme.onError,
+            )
+          } else {
+            ButtonDefaults.buttonColors()
+          },
+        modifier = Modifier.testTag("verify_password_confirm_button"),
+      ) {
+        Text(confirmLabel)
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss, enabled = !isVerifying) { Text("Cancel") }
+    },
+  )
+}
+
+@Composable
+fun ConfigurePasswordDialog(
+  hasExistingPassword: Boolean,
+  externalError: String?,
+  isSaving: Boolean = false,
+  onDismiss: () -> Unit,
+  onSubmit: (currentPassword: String, newPassword: String) -> Unit,
+) {
+  var currentPassword by remember { mutableStateOf("") }
+  var newPassword by remember { mutableStateOf("") }
+  var confirmPassword by remember { mutableStateOf("") }
+  var showPasswords by remember { mutableStateOf(false) }
+  var localError by remember { mutableStateOf<String?>(null) }
+
+  val displayedError = externalError ?: localError
+
+  val attemptSave = {
+    when {
+      hasExistingPassword && currentPassword.isEmpty() -> {
+        localError = "Enter your current deactivation password."
+      }
+      newPassword.length < 4 -> {
+        localError = "New password must be at least 4 characters."
+      }
+      newPassword != confirmPassword -> {
+        localError = "New passwords do not match."
+      }
+      else -> {
+        localError = null
+        onSubmit(currentPassword, newPassword)
+      }
+    }
+  }
+
+  AlertDialog(
+    onDismissRequest = { if (!isSaving) onDismiss() },
+    icon = {
+      Icon(
+        imageVector = Icons.Filled.Lock,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+      )
+    },
+    title = {
+      Text(
+        text = if (hasExistingPassword) "Change Deactivation Password" else "Set Deactivation Password",
+        style = MaterialTheme.typography.titleLarge,
+      )
+    },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text =
+            if (hasExistingPassword) {
+              "Enter your current password and choose a new one. You cannot change it while any lock or schedule is active."
+            } else {
+              "This password lets you deactivate all locks and schedules from the notification drawer and protects active locks inside Allagí."
+            },
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        if (hasExistingPassword) {
+          OutlinedTextField(
+            value = currentPassword,
+            onValueChange = {
+              currentPassword = it
+              localError = null
+            },
+            label = { Text("Current Password") },
+            singleLine = true,
+            visualTransformation =
+              if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions =
+              KeyboardOptions(
+                keyboardType = KeyboardType.Password,
+                imeAction = ImeAction.Next,
+              ),
+            modifier = Modifier.fillMaxWidth().testTag("configure_current_password_input"),
+          )
+        }
+
+        OutlinedTextField(
+          value = newPassword,
+          onValueChange = {
+            newPassword = it
+            localError = null
+          },
+          label = { Text("New Password (min 4 chars)") },
+          singleLine = true,
+          visualTransformation =
+            if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+          keyboardOptions =
+            KeyboardOptions(
+              keyboardType = KeyboardType.Password,
+              imeAction = ImeAction.Next,
+            ),
+          trailingIcon = {
+            IconButton(onClick = { showPasswords = !showPasswords }) {
+              Icon(
+                imageVector =
+                  if (showPasswords) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                contentDescription = if (showPasswords) "Hide passwords" else "Show passwords",
+              )
+            }
+          },
+          modifier = Modifier.fillMaxWidth().testTag("configure_new_password_input"),
+        )
+
+        OutlinedTextField(
+          value = confirmPassword,
+          onValueChange = {
+            confirmPassword = it
+            localError = null
+          },
+          label = { Text("Confirm New Password") },
+          singleLine = true,
+          visualTransformation =
+            if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+          keyboardOptions =
+            KeyboardOptions(
+              keyboardType = KeyboardType.Password,
+              imeAction = ImeAction.Done,
+            ),
+          keyboardActions = KeyboardActions(onDone = { if (!isSaving) attemptSave() }),
+          modifier = Modifier.fillMaxWidth().testTag("configure_confirm_password_input"),
+        )
+
+        if (displayedError != null) {
+          Text(
+            text = displayedError,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = attemptSave,
+        enabled = !isSaving,
+        modifier = Modifier.testTag("configure_password_save_button"),
+      ) {
+        Text(if (hasExistingPassword) "Update Password" else "Save Password")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss, enabled = !isSaving) { Text("Cancel") }
+    },
+  )
 }

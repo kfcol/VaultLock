@@ -1,12 +1,20 @@
 package com.example.service
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
 import android.app.admin.DevicePolicyManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 import com.example.VaultLockApp
 import com.example.data.AllowlistScope
 import com.example.data.LockSessionEntity
@@ -15,6 +23,8 @@ import com.example.data.VaultLockPreferences
 import com.example.domain.AlwaysAllowedPackages
 import com.example.domain.LockEvaluator
 import com.example.receiver.VaultLockDeviceAdminReceiver
+import com.example.ui.drawer.AllowedLauncherActivity
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,6 +35,8 @@ import kotlinx.coroutines.launch
 class VaultLockAccessibilityService : AccessibilityService() {
 
   private var serviceScope: CoroutineScope? = null
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private val isLockPending = AtomicBoolean(false)
 
   @Volatile private var cachedSession: LockSessionEntity? = null
   @Volatile private var cachedSchedules: List<ScheduleEntity> = emptyList()
@@ -35,12 +47,49 @@ class VaultLockAccessibilityService : AccessibilityService() {
   @Volatile private var lastAlwaysAllowedRefreshMs: Long = 0L
   @Volatile private var lastLockTriggerElapsedMs: Long = 0L
 
+  private val unlockReceiver =
+    object : BroadcastReceiver() {
+      override fun onReceive(context: Context?, intent: Intent?) {
+        val action = intent?.action ?: return
+        if (action == Intent.ACTION_USER_PRESENT || action == Intent.ACTION_SCREEN_ON) {
+          enforceIfNeeded(
+            triggerPackageHint = null,
+            triggerClassHint = null,
+            bypassCooldown = true,
+          )
+          // Re-check briefly after keyguard dismissal animation settles
+          mainHandler.postDelayed(
+            {
+              enforceIfNeeded(
+                triggerPackageHint = null,
+                triggerClassHint = null,
+                bypassCooldown = true,
+              )
+            },
+            180L,
+          )
+        }
+      }
+    }
+
+  private var receiverRegistered = false
+
   override fun onServiceConnected() {
     super.onServiceConnected()
     instance = this
     isRunning = true
 
     refreshAlwaysAllowedIfNeeded(force = true)
+
+    if (!receiverRegistered) {
+      val filter =
+        IntentFilter().apply {
+          addAction(Intent.ACTION_USER_PRESENT)
+          addAction(Intent.ACTION_SCREEN_ON)
+        }
+      registerReceiver(unlockReceiver, filter)
+      receiverRegistered = true
+    }
 
     serviceScope?.cancel()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -71,9 +120,27 @@ class VaultLockAccessibilityService : AccessibilityService() {
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-    if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-    val packageName = event.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
+    if (event == null) return
+    val type = event.eventType
+    if (
+      type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+        type != AccessibilityEvent.TYPE_WINDOWS_CHANGED
+    ) {
+      return
+    }
 
+    enforceIfNeeded(
+      triggerPackageHint = event.packageName?.toString(),
+      triggerClassHint = event.className?.toString(),
+      bypassCooldown = false,
+    )
+  }
+
+  private fun enforceIfNeeded(
+    triggerPackageHint: String?,
+    triggerClassHint: String?,
+    bypassCooldown: Boolean,
+  ) {
     val nowMillis = System.currentTimeMillis()
     val sessionSnapshot = cachedSession
     val activeState =
@@ -98,8 +165,27 @@ class VaultLockAccessibilityService : AccessibilityService() {
       LockSessionForegroundService.ensureRunning(this)
     }
 
+    // Never fire a lock or burn cooldown while screen is already off or keyguard is still locked
+    val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+    val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    if (powerManager?.isInteractive == false || keyguardManager?.isKeyguardLocked == true) {
+      return
+    }
+
+    val candidatePackage = resolveActiveAppPackage(triggerPackageHint) ?: return
+
+    // Always allow the notification-triggered Quick Allowed Apps Drawer,
+    // while keeping VaultLock's MainActivity governed by the user's allowlist.
+    if (
+      candidatePackage == this.packageName &&
+        (AllowedLauncherActivity.isDrawerVisible ||
+          triggerClassHint == AllowedLauncherActivity::class.java.name)
+    ) {
+      return
+    }
+
     refreshAlwaysAllowedIfNeeded(force = false)
-    if (packageName == this.packageName || cachedAlwaysAllowed.contains(packageName)) {
+    if (cachedAlwaysAllowed.contains(candidatePackage)) {
       return
     }
 
@@ -109,21 +195,68 @@ class VaultLockAccessibilityService : AccessibilityService() {
         AllowlistScope.SCHEDULED -> cachedScheduledAllowed
       }
 
-    if (userAllowedSet.contains(packageName)) {
+    if (userAllowedSet.contains(candidatePackage)) {
       return
     }
 
-    // Blocked app detected! Apply 1.5s cooldown so one event/transition doesn't double-lock.
+    if (isLockPending.get()) {
+      return
+    }
+
     val nowElapsed = SystemClock.elapsedRealtime()
     val cooldown = cachedPrefs.cooldownMillis
-    if (nowElapsed - lastLockTriggerElapsedMs < cooldown) {
+    if (!bypassCooldown && nowElapsed - lastLockTriggerElapsedMs < cooldown) {
+      return
+    }
+
+    if (!isLockPending.compareAndSet(false, true)) {
       return
     }
     lastLockTriggerElapsedMs = nowElapsed
 
+    // Navigate Home first, then lock after 120ms so Home settles before the screen turns off
     performHomeAction()
-    lockDeviceNow()
+    mainHandler.postDelayed(
+      {
+        try {
+          lockDeviceNow()
+        } finally {
+          isLockPending.set(false)
+        }
+      },
+      120L,
+    )
   }
+
+  private fun resolveActiveAppPackage(triggerPackageHint: String?): String? {
+    val activeRootPkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+    if (!activeRootPkg.isNullOrBlank() && !isTransientSystemShell(activeRootPkg)) {
+      return activeRootPkg
+    }
+
+    val topAppWindowPkg =
+      runCatching {
+          windows
+            ?.asSequence()
+            ?.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            ?.sortedByDescending { it.layer }
+            ?.mapNotNull { window -> window.root?.packageName?.toString() }
+            ?.firstOrNull { !it.isNullOrBlank() && !isTransientSystemShell(it) }
+        }
+        .getOrNull()
+    if (!topAppWindowPkg.isNullOrBlank()) {
+      return topAppWindowPkg
+    }
+
+    if (!triggerPackageHint.isNullOrBlank() && !isTransientSystemShell(triggerPackageHint)) {
+      return triggerPackageHint
+    }
+
+    return null
+  }
+
+  private fun isTransientSystemShell(pkg: String): Boolean =
+    pkg == "com.android.systemui" || pkg == "android"
 
   fun performHomeAction(): Boolean =
     runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }.getOrDefault(false)
@@ -172,6 +305,12 @@ class VaultLockAccessibilityService : AccessibilityService() {
     isRunning = false
     if (instance === this) {
       instance = null
+    }
+    isLockPending.set(false)
+    mainHandler.removeCallbacksAndMessages(null)
+    if (receiverRegistered) {
+      runCatching { unregisterReceiver(unlockReceiver) }
+      receiverRegistered = false
     }
     serviceScope?.cancel()
     serviceScope = null

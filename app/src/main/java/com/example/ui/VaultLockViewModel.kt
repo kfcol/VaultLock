@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.VaultLockApp
@@ -17,6 +18,8 @@ import com.example.domain.PermissionStatusHelper
 import com.example.domain.SystemStatusSnapshot
 import com.example.service.LockSessionForegroundService
 import com.example.service.ScreenLockController
+import java.util.Calendar
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,14 +27,16 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
+@Immutable
 data class VaultLockUiState(
-  val nowMillis: Long = System.currentTimeMillis(),
   val lockSession: LockSessionEntity? = null,
   val activeLockState: ActiveLockState = ActiveLockState(),
+  val activeScheduleIds: Set<Long> = emptySet(),
   val schedules: List<ScheduleEntity> = emptyList(),
   val lockNowAllowedPackages: Set<String> = emptySet(),
   val scheduledAllowedPackages: Set<String> = emptySet(),
@@ -66,20 +71,14 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   private val alwaysAllowedFlow = MutableStateFlow<Set<String>>(emptySet())
   private val systemStatusFlow = MutableStateFlow(PermissionStatusHelper.inspect(application))
   private val filterStateFlow = MutableStateFlow(FilterState())
+  private val boundaryClockFlow = MutableStateFlow(System.currentTimeMillis())
 
   private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
   val messages = _messages.asSharedFlow()
 
-  private val tickerFlow = flow {
-    while (true) {
-      emit(System.currentTimeMillis())
-      delay(1000L)
-    }
-  }
-
   private val coreDataFlow =
     combine(
-      tickerFlow,
+      boundaryClockFlow,
       repo.observeLockSession(),
       repo.observeSchedules(),
       repo.observeAllowedPackages(AllowlistScope.LOCK_NOW),
@@ -103,11 +102,14 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
           nowMillis = now,
           separateAllowlists = prefs.separateAllowlists,
         )
+      val cal = Calendar.getInstance().apply { timeInMillis = now }
+      val activeSchedIds =
+        schedules.asSequence().filter { LockEvaluator.isScheduleActiveAt(it, cal) }.map { it.id }.toSet()
 
       CoreDataSnapshot(
-        nowMillis = now,
         session = session,
         activeLockState = activeState,
+        activeScheduleIds = activeSchedIds,
         schedules = schedules,
         lockNowAllowed = lockNowAllowed,
         scheduledAllowed = scheduledAllowed,
@@ -134,9 +136,9 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       val filter = values[5] as FilterState
 
       VaultLockUiState(
-        nowMillis = core.nowMillis,
         lockSession = core.session,
         activeLockState = core.activeLockState,
+        activeScheduleIds = core.activeScheduleIds,
         schedules = core.schedules,
         lockNowAllowedPackages = core.lockNowAllowed,
         scheduledAllowedPackages = core.scheduledAllowed,
@@ -161,7 +163,6 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     refreshInstalledApps()
     refreshSystemStatus(application)
     viewModelScope.launch {
-      // Ensure foreground service matches persisted session on launch
       val now = System.currentTimeMillis()
       val session = repo.getLockSession()
       val schedules = repo.getEnabledSchedules()
@@ -176,11 +177,46 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       }
       ScreenLockController.syncScheduleAlarms(app, schedules, prefs.lockAtScheduleStart)
     }
+    startBoundaryTicker()
+  }
+
+  private fun startBoundaryTicker() {
+    viewModelScope.launch {
+      while (isActive) {
+        val now = System.currentTimeMillis()
+        boundaryClockFlow.value = now
+        val session = repo.getLockSession()
+        if (session != null && session.endTimeMillis <= now) {
+          repo.clearLockNowSession()
+        }
+
+        val msUntilNextMinute = (60_000L - (now % 60_000L) + 150L).coerceIn(500L, 30_000L)
+        val msUntilSessionEnd =
+          if (session != null && session.endTimeMillis > now) {
+            (session.endTimeMillis - now + 150L).coerceAtLeast(200L)
+          } else {
+            Long.MAX_VALUE
+          }
+        delay(minOf(msUntilNextMinute, msUntilSessionEnd))
+      }
+    }
+  }
+
+  private fun refreshBoundaryClock() {
+    boundaryClockFlow.value = System.currentTimeMillis()
   }
 
   fun refreshSystemStatus(context: Context) {
-    systemStatusFlow.value = PermissionStatusHelper.inspect(context)
-    alwaysAllowedFlow.value = AlwaysAllowedPackages.resolveAlwaysAllowedPackages(context)
+    refreshBoundaryClock()
+    viewModelScope.launch {
+      val (status, alwaysAllowed) =
+        withContext(Dispatchers.Default) {
+          PermissionStatusHelper.inspect(context) to
+            AlwaysAllowedPackages.resolveAlwaysAllowedPackages(context)
+        }
+      systemStatusFlow.value = status
+      alwaysAllowedFlow.value = alwaysAllowed
+    }
   }
 
   fun refreshInstalledApps() {
@@ -204,7 +240,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     if (!status.canEnforceLock) {
       val reason =
         if (!status.isAccessibilityEnabled) {
-          "Enable VaultLock Accessibility Service in Setup first."
+          "Enable Allagí Accessibility Service in Setup first."
         } else {
           "Android 8 or lower requires Device Admin enabled to lock the screen."
         }
@@ -215,6 +251,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     viewModelScope.launch {
       val prefs = repo.getPreferences()
       repo.startLockNowSession(minutes)
+      refreshBoundaryClock()
       LockSessionForegroundService.ensureRunning(app)
       val locked =
         ScreenLockController.triggerImmediateLock(
@@ -230,22 +267,119 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun cancelLockNowSession() {
+    viewModelScope.launch { cancelLockNowSessionInternal() }
+  }
+
+  fun verifyAndCancelLockNow(password: String?, onResult: (String?) -> Unit) {
     viewModelScope.launch {
-      repo.clearLockNowSession()
-      val schedules = repo.getEnabledSchedules()
       val prefs = repo.getPreferences()
-      val active =
-        LockEvaluator.evaluateActiveLock(
-          lockSession = null,
-          schedules = schedules,
-          nowMillis = System.currentTimeMillis(),
-          separateAllowlists = prefs.separateAllowlists,
-        )
-      if (!active.isAnyLockActive) {
-        LockSessionForegroundService.stop(app)
+      if (prefs.hasDeactivationPassword && !repo.verifyDeactivationPassword(password.orEmpty())) {
+        onResult("Incorrect deactivation password.")
+        return@launch
       }
-      _messages.tryEmit("Lock Now session ended.")
+      cancelLockNowSessionInternal()
+      onResult(null)
     }
+  }
+
+  private suspend fun cancelLockNowSessionInternal() {
+    repo.clearLockNowSession()
+    refreshBoundaryClock()
+    val schedules = repo.getEnabledSchedules()
+    val prefs = repo.getPreferences()
+    val active =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = null,
+        schedules = schedules,
+        nowMillis = System.currentTimeMillis(),
+        separateAllowlists = prefs.separateAllowlists,
+      )
+    if (!active.isAnyLockActive) {
+      LockSessionForegroundService.stop(app)
+    }
+    _messages.tryEmit("Lock Now session ended.")
+  }
+
+  fun verifyAndDeactivateAll(password: String?, onResult: (String?) -> Unit) {
+    viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      if (prefs.hasDeactivationPassword && !repo.verifyDeactivationPassword(password.orEmpty())) {
+        onResult("Incorrect deactivation password.")
+        return@launch
+      }
+      val enabledSchedules = repo.getEnabledSchedules()
+      enabledSchedules.forEach { ScreenLockController.cancelScheduleAlarm(app, it.id) }
+      repo.deactivateAllLocksAndSchedules()
+      LockSessionForegroundService.stop(app)
+      refreshBoundaryClock()
+      _messages.tryEmit("All active locks and schedules deactivated.")
+      onResult(null)
+    }
+  }
+
+  fun setOrChangeDeactivationPassword(
+    currentPassword: String?,
+    newPassword: String,
+    onResult: (String?) -> Unit,
+  ) {
+    viewModelScope.launch {
+      if (isAnyLockCurrentlyActive()) {
+        onResult("Cannot set or change password while a lock or active schedule is running.")
+        return@launch
+      }
+      val prefs = repo.getPreferences()
+      if (prefs.hasDeactivationPassword && !repo.verifyDeactivationPassword(currentPassword.orEmpty())) {
+        onResult("Current password is incorrect.")
+        return@launch
+      }
+      if (newPassword.length < 4) {
+        onResult("Password must be at least 4 characters.")
+        return@launch
+      }
+      repo.setDeactivationPassword(newPassword)
+      _messages.tryEmit(
+        if (prefs.hasDeactivationPassword) "Deactivation password updated."
+        else "Deactivation password enabled."
+      )
+      onResult(null)
+    }
+  }
+
+  fun disableDeactivationPassword(currentPassword: String, onResult: (String?) -> Unit) {
+    viewModelScope.launch {
+      if (isAnyLockCurrentlyActive()) {
+        onResult("Cannot turn off password while a lock or active schedule is running.")
+        return@launch
+      }
+      if (!repo.verifyDeactivationPassword(currentPassword)) {
+        onResult("Incorrect password.")
+        return@launch
+      }
+      repo.clearDeactivationPassword()
+      _messages.tryEmit("Deactivation password turned off.")
+      onResult(null)
+    }
+  }
+
+  fun verifyPassword(candidate: String, onResult: (Boolean) -> Unit) {
+    viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      val ok = !prefs.hasDeactivationPassword || repo.verifyDeactivationPassword(candidate)
+      onResult(ok)
+    }
+  }
+
+  private suspend fun isAnyLockCurrentlyActive(): Boolean {
+    val now = System.currentTimeMillis()
+    val session = repo.getLockSession()
+    val schedules = repo.getEnabledSchedules()
+    val prefs = repo.getPreferences()
+    return LockEvaluator.evaluateActiveLock(
+      lockSession = session,
+      schedules = schedules,
+      nowMillis = now,
+      separateAllowlists = prefs.separateAllowlists,
+    ).isAnyLockActive
   }
 
   fun setAllowlistTab(scope: AllowlistScope) {
@@ -265,9 +399,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun toggleAppAllowed(packageName: String, scope: AllowlistScope, allowed: Boolean) {
-    viewModelScope.launch {
-      repo.setAppAllowed(packageName, scope, allowed)
-    }
+    viewModelScope.launch { repo.setAppAllowed(packageName, scope, allowed) }
   }
 
   fun selectAllFilteredApps(packageNames: List<String>, scope: AllowlistScope) {
@@ -292,62 +424,142 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun saveSchedule(schedule: ScheduleEntity) {
+    viewModelScope.launch { saveScheduleInternal(schedule) }
+  }
+
+  fun verifyAndSaveSchedule(
+    schedule: ScheduleEntity,
+    password: String?,
+    onResult: (String?) -> Unit,
+  ) {
     viewModelScope.launch {
-      repo.upsertSchedule(schedule)
-      val schedules = repo.getEnabledSchedules()
+      val existing = if (schedule.id != 0L) repo.getScheduleById(schedule.id) else null
+      val isEditingActive =
+        existing != null &&
+          LockEvaluator.isScheduleActiveAt(existing, Calendar.getInstance())
       val prefs = repo.getPreferences()
-      ScreenLockController.syncScheduleAlarms(app, schedules, prefs.lockAtScheduleStart)
-      val active =
-        LockEvaluator.evaluateActiveLock(
-          lockSession = repo.getLockSession(),
-          schedules = schedules,
-          nowMillis = System.currentTimeMillis(),
-          separateAllowlists = prefs.separateAllowlists,
-        )
-      if (active.isAnyLockActive) {
-        LockSessionForegroundService.ensureRunning(app)
+      if (isEditingActive && prefs.hasDeactivationPassword) {
+        if (!repo.verifyDeactivationPassword(password.orEmpty())) {
+          onResult("Incorrect deactivation password.")
+          return@launch
+        }
       }
-      if (schedule.reminderMinutesBefore > 0 && !PermissionStatusHelper.areNotificationsGranted(app)) {
-        _messages.tryEmit("Schedule saved. Enable Notifications in Setup to receive reminders.")
-      } else {
-        _messages.tryEmit("Schedule saved.")
-      }
+      saveScheduleInternal(schedule)
+      onResult(null)
+    }
+  }
+
+  private suspend fun saveScheduleInternal(schedule: ScheduleEntity) {
+    repo.upsertSchedule(schedule)
+    refreshBoundaryClock()
+    val schedules = repo.getEnabledSchedules()
+    val prefs = repo.getPreferences()
+    ScreenLockController.syncScheduleAlarms(app, schedules, prefs.lockAtScheduleStart)
+    val active =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = repo.getLockSession(),
+        schedules = schedules,
+        nowMillis = System.currentTimeMillis(),
+        separateAllowlists = prefs.separateAllowlists,
+      )
+    if (active.isAnyLockActive) {
+      LockSessionForegroundService.ensureRunning(app)
+    }
+    if (schedule.reminderMinutesBefore > 0 && !PermissionStatusHelper.areNotificationsGranted(app)) {
+      _messages.tryEmit("Schedule saved. Enable Notifications in Setup to receive reminders.")
+    } else {
+      _messages.tryEmit("Schedule saved.")
     }
   }
 
   fun toggleScheduleEnabled(id: Long, enabled: Boolean) {
+    viewModelScope.launch { toggleScheduleInternal(id, enabled) }
+  }
+
+  fun verifyAndToggleSchedule(
+    schedule: ScheduleEntity,
+    enabled: Boolean,
+    password: String?,
+    onResult: (String?) -> Unit,
+  ) {
     viewModelScope.launch {
-      repo.setScheduleEnabled(id, enabled)
-      val schedules = repo.getEnabledSchedules()
+      val currentlyActive = LockEvaluator.isScheduleActiveAt(schedule, Calendar.getInstance())
       val prefs = repo.getPreferences()
-      ScreenLockController.syncScheduleAlarms(app, schedules, prefs.lockAtScheduleStart)
-      if (!enabled) {
-        ScreenLockController.cancelScheduleAlarm(app, id)
+      if (!enabled && currentlyActive && prefs.hasDeactivationPassword) {
+        if (!repo.verifyDeactivationPassword(password.orEmpty())) {
+          onResult("Incorrect deactivation password.")
+          return@launch
+        }
       }
-      val active =
-        LockEvaluator.evaluateActiveLock(
-          lockSession = repo.getLockSession(),
-          schedules = schedules,
-          nowMillis = System.currentTimeMillis(),
-          separateAllowlists = prefs.separateAllowlists,
-        )
-      if (active.isAnyLockActive) {
-        LockSessionForegroundService.ensureRunning(app)
-      } else {
-        LockSessionForegroundService.stop(app)
-      }
+      toggleScheduleInternal(schedule.id, enabled)
+      onResult(null)
+    }
+  }
+
+  private suspend fun toggleScheduleInternal(id: Long, enabled: Boolean) {
+    repo.setScheduleEnabled(id, enabled)
+    refreshBoundaryClock()
+    val schedules = repo.getEnabledSchedules()
+    val prefs = repo.getPreferences()
+    ScreenLockController.syncScheduleAlarms(app, schedules, prefs.lockAtScheduleStart)
+    if (!enabled) {
+      ScreenLockController.cancelScheduleAlarm(app, id)
+    }
+    val active =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = repo.getLockSession(),
+        schedules = schedules,
+        nowMillis = System.currentTimeMillis(),
+        separateAllowlists = prefs.separateAllowlists,
+      )
+    if (active.isAnyLockActive) {
+      LockSessionForegroundService.ensureRunning(app)
+    } else {
+      LockSessionForegroundService.stop(app)
     }
   }
 
   fun deleteSchedule(id: Long) {
+    viewModelScope.launch { deleteScheduleInternal(id) }
+  }
+
+  fun verifyAndDeleteSchedule(
+    schedule: ScheduleEntity,
+    password: String?,
+    onResult: (String?) -> Unit,
+  ) {
     viewModelScope.launch {
-      repo.deleteSchedule(id)
-      ScreenLockController.cancelScheduleAlarm(app, id)
-      val schedules = repo.getEnabledSchedules()
+      val currentlyActive = LockEvaluator.isScheduleActiveAt(schedule, Calendar.getInstance())
       val prefs = repo.getPreferences()
-      ScreenLockController.syncScheduleAlarms(app, schedules, prefs.lockAtScheduleStart)
-      _messages.tryEmit("Schedule deleted.")
+      if (currentlyActive && prefs.hasDeactivationPassword) {
+        if (!repo.verifyDeactivationPassword(password.orEmpty())) {
+          onResult("Incorrect deactivation password.")
+          return@launch
+        }
+      }
+      deleteScheduleInternal(schedule.id)
+      onResult(null)
     }
+  }
+
+  private suspend fun deleteScheduleInternal(id: Long) {
+    repo.deleteSchedule(id)
+    ScreenLockController.cancelScheduleAlarm(app, id)
+    refreshBoundaryClock()
+    val schedules = repo.getEnabledSchedules()
+    val prefs = repo.getPreferences()
+    ScreenLockController.syncScheduleAlarms(app, schedules, prefs.lockAtScheduleStart)
+    val active =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = repo.getLockSession(),
+        schedules = schedules,
+        nowMillis = System.currentTimeMillis(),
+        separateAllowlists = prefs.separateAllowlists,
+      )
+    if (!active.isAnyLockActive) {
+      LockSessionForegroundService.stop(app)
+    }
+    _messages.tryEmit("Schedule deleted.")
   }
 
   fun setSeparateAllowlists(enabled: Boolean) {
@@ -371,9 +583,9 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   private data class CoreDataSnapshot(
-    val nowMillis: Long,
     val session: LockSessionEntity?,
     val activeLockState: ActiveLockState,
+    val activeScheduleIds: Set<Long>,
     val schedules: List<ScheduleEntity>,
     val lockNowAllowed: Set<String>,
     val scheduledAllowed: Set<String>,

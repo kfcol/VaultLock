@@ -19,19 +19,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -48,7 +50,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
-import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -67,6 +68,15 @@ import com.example.domain.Weekday
 import com.example.domain.formatMinutesAsTime
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.StatusPill
+import com.example.ui.components.VerifyPasswordDialog
+import kotlin.math.roundToInt
+
+private sealed interface SchedulePasswordGate {
+  data class ToggleOff(val schedule: ScheduleEntity) : SchedulePasswordGate
+  data class Delete(val schedule: ScheduleEntity) : SchedulePasswordGate
+  data class SaveEdit(val updated: ScheduleEntity) : SchedulePasswordGate
+  data object DeactivateAll : SchedulePasswordGate
+}
 
 @Composable
 fun SchedulesScreen(
@@ -74,10 +84,19 @@ fun SchedulesScreen(
   onSaveSchedule: (ScheduleEntity) -> Unit,
   onToggleSchedule: (Long, Boolean) -> Unit,
   onDeleteSchedule: (Long) -> Unit,
+  onVerifyAndToggleSchedule: (ScheduleEntity, Boolean, String?, (String?) -> Unit) -> Unit,
+  onVerifyAndSaveSchedule: (ScheduleEntity, String?, (String?) -> Unit) -> Unit,
+  onVerifyAndDeleteSchedule: (ScheduleEntity, String?, (String?) -> Unit) -> Unit,
+  onVerifyAndDeactivateAll: (String?, (String?) -> Unit) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var editingSchedule by remember { mutableStateOf<ScheduleEntity?>(null) }
   var showEditor by remember { mutableStateOf(false) }
+
+  val hasPassword = uiState.preferences.hasDeactivationPassword
+  var passwordGate by remember { mutableStateOf<SchedulePasswordGate?>(null) }
+  var passwordError by remember { mutableStateOf<String?>(null) }
+  var isVerifying by remember { mutableStateOf(false) }
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
@@ -114,7 +133,7 @@ fun SchedulesScreen(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        item {
+        item(contentType = "header") {
           Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
               text = "Schedules",
@@ -130,8 +149,31 @@ fun SchedulesScreen(
           }
         }
 
+        if (uiState.activeLockState.isAnyLockActive && hasPassword) {
+          item(contentType = "deactivate_banner") {
+            OutlinedButton(
+              onClick = {
+                passwordError = null
+                passwordGate = SchedulePasswordGate.DeactivateAll
+              },
+              colors =
+                ButtonDefaults.outlinedButtonColors(
+                  contentColor = MaterialTheme.colorScheme.error
+                ),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+              shape = RoundedCornerShape(14.dp),
+              modifier =
+                Modifier.fillMaxWidth().height(48.dp).testTag("schedules_deactivate_all_button"),
+            ) {
+              Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.size(8.dp))
+              Text("Deactivate All Active Locks (Password)")
+            }
+          }
+        }
+
         if (uiState.schedules.isEmpty()) {
-          item {
+          item(contentType = "empty") {
             Surface(
               shape = MaterialTheme.shapes.large,
               color = MaterialTheme.colorScheme.surfaceContainer,
@@ -163,8 +205,12 @@ fun SchedulesScreen(
             }
           }
         } else {
-          items(uiState.schedules, key = { it.id }) { schedule ->
-            val isActiveNow = uiState.activeLockState.activeSchedule?.id == schedule.id
+          items(
+            items = uiState.schedules,
+            key = { it.id },
+            contentType = { "schedule_card" },
+          ) { schedule ->
+            val isActiveNow = uiState.activeScheduleIds.contains(schedule.id)
             ScheduleCard(
               schedule = schedule,
               isActiveNow = isActiveNow,
@@ -172,25 +218,114 @@ fun SchedulesScreen(
                 editingSchedule = schedule
                 showEditor = true
               },
-              onToggle = { enabled -> onToggleSchedule(schedule.id, enabled) },
-              onDelete = { onDeleteSchedule(schedule.id) },
+              onToggle = { enabled ->
+                if (!enabled && isActiveNow && hasPassword) {
+                  passwordError = null
+                  passwordGate = SchedulePasswordGate.ToggleOff(schedule)
+                } else {
+                  onToggleSchedule(schedule.id, enabled)
+                }
+              },
+              onDelete = {
+                if (isActiveNow && hasPassword) {
+                  passwordError = null
+                  passwordGate = SchedulePasswordGate.Delete(schedule)
+                } else {
+                  onDeleteSchedule(schedule.id)
+                }
+              },
             )
           }
         }
 
-        item { Spacer(Modifier.height(72.dp)) }
+        item(contentType = "spacer") { Spacer(Modifier.height(72.dp)) }
       }
     }
   }
 
   if (showEditor && editingSchedule != null) {
+    val currentInitial = editingSchedule!!
+    val isEditingActive =
+      currentInitial.id != 0L && uiState.activeScheduleIds.contains(currentInitial.id)
     ScheduleEditorDialog(
-      initial = editingSchedule!!,
+      initial = currentInitial,
       notificationsGranted = uiState.systemStatus.isNotificationsGranted,
+      requiresPasswordToSave = isEditingActive && hasPassword,
       onDismiss = { showEditor = false },
       onSave = { updated ->
-        onSaveSchedule(updated)
-        showEditor = false
+        if (isEditingActive && hasPassword) {
+          showEditor = false
+          passwordError = null
+          passwordGate = SchedulePasswordGate.SaveEdit(updated)
+        } else {
+          onSaveSchedule(updated)
+          showEditor = false
+        }
+      },
+    )
+  }
+
+  val gate = passwordGate
+  if (gate != null) {
+    val (title, subtitle, confirmLabel) =
+      when (gate) {
+        is SchedulePasswordGate.ToggleOff ->
+          Triple(
+            "Turn Off Active Schedule",
+            "\"${gate.schedule.label.ifBlank { "Focus Schedule" }}\" is currently active. Enter your deactivation password to turn it off.",
+            "Turn Off",
+          )
+        is SchedulePasswordGate.Delete ->
+          Triple(
+            "Delete Active Schedule",
+            "\"${gate.schedule.label.ifBlank { "Focus Schedule" }}\" is currently active. Enter your deactivation password to delete it.",
+            "Delete",
+          )
+        is SchedulePasswordGate.SaveEdit ->
+          Triple(
+            "Modify Active Schedule",
+            "\"${gate.updated.label.ifBlank { "Focus Schedule" }}\" is currently active. Enter your deactivation password to save changes.",
+            "Save Changes",
+          )
+        SchedulePasswordGate.DeactivateAll ->
+          Triple(
+            "Deactivate All Locks",
+            "Enter your deactivation password to stop all active Lock Now sessions and disable all active schedules.",
+            "Deactivate All",
+          )
+      }
+
+    VerifyPasswordDialog(
+      title = title,
+      subtitle = subtitle,
+      confirmLabel = confirmLabel,
+      isDestructive = true,
+      errorMessage = passwordError,
+      isVerifying = isVerifying,
+      onDismiss = {
+        passwordGate = null
+        passwordError = null
+      },
+      onConfirm = { candidate ->
+        isVerifying = true
+        val callback: (String?) -> Unit = { error ->
+          isVerifying = false
+          if (error == null) {
+            passwordGate = null
+            passwordError = null
+          } else {
+            passwordError = error
+          }
+        }
+        when (gate) {
+          is SchedulePasswordGate.ToggleOff ->
+            onVerifyAndToggleSchedule(gate.schedule, false, candidate, callback)
+          is SchedulePasswordGate.Delete ->
+            onVerifyAndDeleteSchedule(gate.schedule, candidate, callback)
+          is SchedulePasswordGate.SaveEdit ->
+            onVerifyAndSaveSchedule(gate.updated, candidate, callback)
+          SchedulePasswordGate.DeactivateAll -> onVerifyAndDeactivateAll(candidate, callback)
+        }
       },
     )
   }
@@ -249,7 +384,10 @@ private fun ScheduleCard(
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-          IconButton(onClick = onDelete) {
+          IconButton(
+            onClick = onDelete,
+            modifier = Modifier.testTag("delete_schedule_${schedule.id}"),
+          ) {
             Icon(
               imageVector = Icons.Filled.DeleteOutline,
               contentDescription = "Delete schedule",
@@ -259,6 +397,7 @@ private fun ScheduleCard(
           Switch(
             checked = schedule.enabled,
             onCheckedChange = onToggle,
+            modifier = Modifier.testTag("toggle_schedule_${schedule.id}"),
           )
         }
       }
@@ -358,6 +497,7 @@ private fun ScheduleCard(
 private fun ScheduleEditorDialog(
   initial: ScheduleEntity,
   notificationsGranted: Boolean,
+  requiresPasswordToSave: Boolean,
   onDismiss: () -> Unit,
   onSave: (ScheduleEntity) -> Unit,
 ) {
@@ -384,6 +524,14 @@ private fun ScheduleEditorDialog(
         modifier = Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
+        if (requiresPasswordToSave) {
+          Text(
+            text = "This schedule is currently active — saving edits will require your deactivation password.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.tertiary,
+          )
+        }
+
         OutlinedTextField(
           value = label,
           onValueChange = { label = it },

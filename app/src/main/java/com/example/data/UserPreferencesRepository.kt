@@ -6,9 +6,14 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.DeactivationPasswordHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 private val Context.vaultLockDataStore: DataStore<Preferences> by
   preferencesDataStore(name = "vaultlock_preferences")
@@ -18,6 +23,7 @@ data class VaultLockPreferences(
   val preferDeviceAdminLock: Boolean = false,
   val cooldownMillis: Long = 1500L,
   val lockAtScheduleStart: Boolean = true,
+  val hasDeactivationPassword: Boolean = false,
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -27,15 +33,20 @@ class UserPreferencesRepository(private val context: Context) {
     val PREFER_DEVICE_ADMIN_LOCK = booleanPreferencesKey("prefer_device_admin_lock")
     val COOLDOWN_MILLIS = longPreferencesKey("cooldown_millis")
     val LOCK_AT_SCHEDULE_START = booleanPreferencesKey("lock_at_schedule_start")
+    val DEACTIVATION_PASSWORD_SALT = stringPreferencesKey("deactivation_password_salt")
+    val DEACTIVATION_PASSWORD_HASH = stringPreferencesKey("deactivation_password_hash")
   }
 
   val preferencesFlow: Flow<VaultLockPreferences> =
     context.vaultLockDataStore.data.map { prefs ->
+      val hash = prefs[Keys.DEACTIVATION_PASSWORD_HASH].orEmpty()
+      val salt = prefs[Keys.DEACTIVATION_PASSWORD_SALT].orEmpty()
       VaultLockPreferences(
         separateAllowlists = prefs[Keys.SEPARATE_ALLOWLISTS] ?: true,
         preferDeviceAdminLock = prefs[Keys.PREFER_DEVICE_ADMIN_LOCK] ?: false,
         cooldownMillis = (prefs[Keys.COOLDOWN_MILLIS] ?: 1500L).coerceIn(1000L, 5000L),
         lockAtScheduleStart = prefs[Keys.LOCK_AT_SCHEDULE_START] ?: true,
+        hasDeactivationPassword = hash.isNotBlank() && salt.isNotBlank(),
       )
     }
 
@@ -53,5 +64,31 @@ class UserPreferencesRepository(private val context: Context) {
 
   suspend fun setLockAtScheduleStart(enabled: Boolean) {
     context.vaultLockDataStore.edit { it[Keys.LOCK_AT_SCHEDULE_START] = enabled }
+  }
+
+  suspend fun setDeactivationPassword(password: String) {
+    val (salt, hash) =
+      withContext(Dispatchers.Default) { DeactivationPasswordHelper.hashPassword(password) }
+    context.vaultLockDataStore.edit {
+      it[Keys.DEACTIVATION_PASSWORD_SALT] = salt
+      it[Keys.DEACTIVATION_PASSWORD_HASH] = hash
+    }
+  }
+
+  suspend fun clearDeactivationPassword() {
+    context.vaultLockDataStore.edit {
+      it.remove(Keys.DEACTIVATION_PASSWORD_SALT)
+      it.remove(Keys.DEACTIVATION_PASSWORD_HASH)
+    }
+  }
+
+  suspend fun verifyDeactivationPassword(candidate: String): Boolean {
+    val prefs = context.vaultLockDataStore.data.first()
+    val salt = prefs[Keys.DEACTIVATION_PASSWORD_SALT].orEmpty()
+    val hash = prefs[Keys.DEACTIVATION_PASSWORD_HASH].orEmpty()
+    if (salt.isBlank() || hash.isBlank()) return false
+    return withContext(Dispatchers.Default) {
+      DeactivationPasswordHelper.verifyPassword(candidate, salt, hash)
+    }
   }
 }

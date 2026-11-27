@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "VaultLock"
+rootProject.name = "Allagi"
 
 include(":app")

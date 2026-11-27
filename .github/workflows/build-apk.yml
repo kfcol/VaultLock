@@ -1,4 +1,4 @@
-name: Build VaultLock APK
+name: Build Allagi APK
 
 on:
   push:
@@ -53,7 +53,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v6
         with:
-          name: VaultLock-debug-apk
+          name: Allagi-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 30
