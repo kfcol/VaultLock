@@ -209,6 +209,7 @@ private fun AllowedDrawerContent(
   var allowedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
   var activeState by remember { mutableStateOf(ActiveLockState()) }
   var hasPassword by remember { mutableStateOf(false) }
+  var allowEmergencyAndKeyboards by remember { mutableStateOf(false) }
   var searchQuery by remember { mutableStateOf("") }
   var refreshTrigger by remember { mutableIntStateOf(0) }
 
@@ -232,6 +233,7 @@ private fun AllowedDrawerContent(
         )
       activeState = evaluated
       hasPassword = prefs.hasDeactivationPassword
+      allowEmergencyAndKeyboards = prefs.allowEmergencyAndKeyboards
 
       val allowedSet = app.repository.getAllowedPackages(evaluated.effectiveAllowlistScope)
       allowedApps = allApps.filter { allowedSet.contains(it.packageName) }
@@ -311,15 +313,17 @@ private fun AllowedDrawerContent(
           }
         }
 
-        // Essential Phone / Emergency quick action
-        FilledTonalButton(
-          onClick = onLaunchDialer,
-          modifier = Modifier.fillMaxWidth().height(48.dp),
-          shape = RoundedCornerShape(14.dp),
-        ) {
-          Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(Modifier.size(8.dp))
-          Text("Phone / Emergency")
+        // Optional Emergency / Dialer quick action (only when enabled in Settings)
+        if (allowEmergencyAndKeyboards) {
+          FilledTonalButton(
+            onClick = onLaunchDialer,
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = RoundedCornerShape(14.dp),
+          ) {
+            Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(8.dp))
+            Text("Phone / Emergency")
+          }
         }
 
         if (activeState.isAnyLockActive && hasPassword) {
@@ -367,10 +371,14 @@ private fun AllowedDrawerContent(
               horizontalAlignment = Alignment.CenterHorizontally,
               verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Text("No custom allowed apps", style = MaterialTheme.typography.titleMedium)
+              Text("No allowed apps yet", style = MaterialTheme.typography.titleMedium)
               Text(
                 text =
-                  "Only core system apps (Phone, Emergency, Launcher, Keyboard) are active right now. Add exceptions in the Allowlist tab.",
+                  if (allowEmergencyAndKeyboards) {
+                    "Emergency Calls & Keyboards are enabled in Settings. Add more apps in the Allowlist tab."
+                  } else {
+                    "No apps are pre-allowed. Add exceptions in the Allowlist tab or enable Emergency & Keyboards in Settings."
+                  },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,

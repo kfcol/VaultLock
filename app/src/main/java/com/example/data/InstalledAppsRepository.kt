@@ -45,7 +45,7 @@ class InstalledAppsRepository(private val context: Context) {
             ((appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
               (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0)
 
-        // Keep VaultLock and Settings visible in the main allowlist without needing the System filter
+        // Keep Allagí and Settings visible in the main allowlist without needing the System filter
         val treatAsSystemOnly =
           rawIsSystem && pkg != ownPackage && pkg != settingsPackage && pkg != "com.android.settings"
 

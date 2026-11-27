@@ -104,6 +104,12 @@ class VaultLockRepository(
 
   suspend fun setLockAtScheduleStart(enabled: Boolean) = prefsRepo.setLockAtScheduleStart(enabled)
 
+  suspend fun setAllowEmergencyAndKeyboards(enabled: Boolean) =
+    prefsRepo.setAllowEmergencyAndKeyboards(enabled)
+
+  suspend fun setHasConfirmedFirstLockWarning(confirmed: Boolean) =
+    prefsRepo.setHasConfirmedFirstLockWarning(confirmed)
+
   suspend fun setDeactivationPassword(password: String) =
     prefsRepo.setDeactivationPassword(password)
 

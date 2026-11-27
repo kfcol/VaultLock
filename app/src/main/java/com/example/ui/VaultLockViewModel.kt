@@ -209,10 +209,14 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   fun refreshSystemStatus(context: Context) {
     refreshBoundaryClock()
     viewModelScope.launch {
+      val prefs = repo.getPreferences()
       val (status, alwaysAllowed) =
         withContext(Dispatchers.Default) {
           PermissionStatusHelper.inspect(context) to
-            AlwaysAllowedPackages.resolveAlwaysAllowedPackages(context)
+            AlwaysAllowedPackages.resolveAlwaysAllowedPackages(
+              context = context,
+              includeEmergencyAndKeyboards = prefs.allowEmergencyAndKeyboards,
+            )
         }
       systemStatusFlow.value = status
       alwaysAllowedFlow.value = alwaysAllowed
@@ -263,6 +267,19 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       if (!locked) {
         _messages.tryEmit("Session started, but screen lock permission needs attention.")
       }
+    }
+  }
+
+  fun confirmFirstLockAndStartLockNow() {
+    viewModelScope.launch {
+      repo.setHasConfirmedFirstLockWarning(true)
+      startLockNowSession()
+    }
+  }
+
+  fun markFirstLockConfirmed() {
+    viewModelScope.launch {
+      repo.setHasConfirmedFirstLockWarning(true)
     }
   }
 
@@ -580,6 +597,40 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun setCooldownMillis(millis: Long) {
     viewModelScope.launch { repo.setCooldownMillis(millis) }
+  }
+
+  fun setAllowEmergencyAndKeyboards(enabled: Boolean) {
+    viewModelScope.launch {
+      repo.setAllowEmergencyAndKeyboards(enabled)
+      val resolved =
+        withContext(Dispatchers.Default) {
+          AlwaysAllowedPackages.resolveAlwaysAllowedPackages(app, enabled)
+        }
+      alwaysAllowedFlow.value = resolved
+    }
+  }
+
+  fun verifyAndSetAllowEmergencyAndKeyboards(
+    enabled: Boolean,
+    password: String?,
+    onResult: (String?) -> Unit,
+  ) {
+    viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      if (enabled && isAnyLockCurrentlyActive() && prefs.hasDeactivationPassword) {
+        if (!repo.verifyDeactivationPassword(password.orEmpty())) {
+          onResult("Incorrect deactivation password.")
+          return@launch
+        }
+      }
+      repo.setAllowEmergencyAndKeyboards(enabled)
+      val resolved =
+        withContext(Dispatchers.Default) {
+          AlwaysAllowedPackages.resolveAlwaysAllowedPackages(app, enabled)
+        }
+      alwaysAllowedFlow.value = resolved
+      onResult(null)
+    }
   }
 
   private data class CoreDataSnapshot(

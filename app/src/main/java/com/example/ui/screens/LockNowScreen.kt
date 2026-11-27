@@ -25,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -67,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.formatMinutesAsTime
 import com.example.domain.formatRemainingMillis
 import com.example.ui.VaultLockUiState
+import com.example.ui.components.FirstLockSafetyDialog
 import com.example.ui.components.HoldToActionButton
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
@@ -89,6 +89,7 @@ fun LockNowScreen(
   uiState: VaultLockUiState,
   onDurationChange: (Int) -> Unit,
   onStartLockNow: () -> Unit,
+  onConfirmFirstLockAndStart: () -> Unit,
   onCancelLockNowFree: () -> Unit,
   onVerifyAndCancelLockNow: (String, (String?) -> Unit) -> Unit,
   onVerifyAndDeactivateAll: (String, (String?) -> Unit) -> Unit,
@@ -107,6 +108,7 @@ fun LockNowScreen(
   var pendingPasswordAction by remember { mutableStateOf<LockScreenPasswordAction?>(null) }
   var passwordError by remember { mutableStateOf<String?>(null) }
   var isVerifying by remember { mutableStateOf(false) }
+  var showFirstLockDialog by remember { mutableStateOf(false) }
 
   Box(
     modifier = modifier.fillMaxSize(),
@@ -246,46 +248,6 @@ fun LockNowScreen(
         }
       }
 
-      // First-time / optional deactivation password prompt
-      AnimatedVisibility(visible = !hasPassword && !isLocked) {
-        Surface(
-          shape = MaterialTheme.shapes.medium,
-          color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            Icon(
-              imageVector = Icons.Filled.Key,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.primary,
-            )
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = "Deactivation Password Off",
-                style = MaterialTheme.typography.titleSmall,
-              )
-              Text(
-                text =
-                  "Set a password in Setup to lock quick-stop controls and allow emergency unlock from the notification drawer.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            TextButton(
-              onClick = onOpenSetup,
-              modifier = Modifier.testTag("setup_password_tip_button"),
-            ) {
-              Text("Set Up")
-            }
-          }
-        }
-      }
-
       // Hero Active / Ready Card
       val glowColor =
         when {
@@ -341,7 +303,8 @@ fun LockNowScreen(
 
             Text(
               text =
-                "Unlocks at $endTimeText • ${uiState.lockNowAllowedPackages.size} allowed apps (+ core system)",
+                "Unlocks at $endTimeText • ${uiState.lockNowAllowedPackages.size} allowed apps" +
+                  if (uiState.preferences.allowEmergencyAndKeyboards) " + Emergency/Keyboards" else "",
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -581,7 +544,16 @@ fun LockNowScreen(
             )
 
             Button(
-              onClick = onStartLockNow,
+              onClick = {
+                if (
+                  uiState.systemStatus.canEnforceLock &&
+                    !uiState.preferences.hasConfirmedFirstLockWarning
+                ) {
+                  showFirstLockDialog = true
+                } else {
+                  onStartLockNow()
+                }
+              },
               modifier =
                 Modifier.fillMaxWidth().height(56.dp).testTag("start_lock_now_button"),
               shape = RoundedCornerShape(16.dp),
@@ -712,6 +684,24 @@ fun LockNowScreen(
           LockScreenPasswordAction.DEACTIVATE_ALL -> onVerifyAndDeactivateAll(candidate, callback)
         }
       },
+    )
+  }
+
+  if (showFirstLockDialog) {
+    FirstLockSafetyDialog(
+      actionSummary = "Lock Phone Now for ${formatDurationHuman(uiState.selectedDurationMinutes)}",
+      allowedCount = uiState.lockNowAllowedPackages.size,
+      allowEmergencyAndKeyboards = uiState.preferences.allowEmergencyAndKeyboards,
+      emergencyAndKeyboardCount = uiState.alwaysAllowedPackages.size,
+      hasDeactivationPassword = uiState.preferences.hasDeactivationPassword,
+      separateAllowlists = uiState.preferences.separateAllowlists,
+      lockAtScheduleStart = uiState.preferences.lockAtScheduleStart,
+      preferDeviceAdminLock = uiState.preferences.preferDeviceAdminLock,
+      onConfirmYes = {
+        showFirstLockDialog = false
+        onConfirmFirstLockAndStart()
+      },
+      onDismissNo = { showFirstLockDialog = false },
     )
   }
 }

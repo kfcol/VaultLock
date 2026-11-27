@@ -15,13 +15,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -43,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -59,6 +62,7 @@ import com.example.ui.VaultLockViewModel
 import com.example.ui.screens.AllowlistScreen
 import com.example.ui.screens.LockNowScreen
 import com.example.ui.screens.SchedulesScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SetupScreen
 import com.example.ui.theme.VaultLockTheme
 
@@ -66,6 +70,7 @@ const val ROUTE_LOCK_NOW = "lock_now"
 const val ROUTE_SCHEDULES = "schedules"
 const val ROUTE_ALLOWLIST = "allowlist"
 const val ROUTE_SETUP = "setup"
+const val ROUTE_SETTINGS = "settings"
 
 private data class NavDestinationItem(
   val route: String,
@@ -101,9 +106,16 @@ private val NAV_ITEMS =
     NavDestinationItem(
       route = ROUTE_SETUP,
       label = "Setup",
-      selectedIcon = Icons.Filled.Security,
-      unselectedIcon = Icons.Outlined.Security,
+      selectedIcon = Icons.Filled.Build,
+      unselectedIcon = Icons.Outlined.Build,
       testTag = "nav_setup",
+    ),
+    NavDestinationItem(
+      route = ROUTE_SETTINGS,
+      label = "Settings",
+      selectedIcon = Icons.Filled.Settings,
+      unselectedIcon = Icons.Outlined.Settings,
+      testTag = "nav_settings",
     ),
   )
 
@@ -188,7 +200,13 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
                     )
                   }
                 },
-                label = { Text(item.label) },
+                label = {
+                  Text(
+                    text = item.label,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                },
                 modifier = Modifier.testTag(item.testTag),
               )
             }
@@ -242,6 +260,7 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               uiState = uiState,
               onDurationChange = viewModel::setDurationMinutes,
               onStartLockNow = viewModel::startLockNowSession,
+              onConfirmFirstLockAndStart = viewModel::confirmFirstLockAndStartLockNow,
               onCancelLockNowFree = viewModel::cancelLockNowSession,
               onVerifyAndCancelLockNow = viewModel::verifyAndCancelLockNow,
               onVerifyAndDeactivateAll = viewModel::verifyAndDeactivateAll,
@@ -259,6 +278,7 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onVerifyAndSaveSchedule = viewModel::verifyAndSaveSchedule,
               onVerifyAndDeleteSchedule = viewModel::verifyAndDeleteSchedule,
               onVerifyAndDeactivateAll = viewModel::verifyAndDeactivateAll,
+              onMarkFirstLockConfirmed = viewModel::markFirstLockConfirmed,
             )
           }
           composable(ROUTE_ALLOWLIST) {
@@ -278,13 +298,22 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
             SetupScreen(
               uiState = uiState,
               onRefreshStatus = { viewModel.refreshSystemStatus(context) },
+              onVerifyPassword = viewModel::verifyPassword,
+            )
+          }
+          composable(ROUTE_SETTINGS) {
+            SettingsScreen(
+              uiState = uiState,
               onSetSeparateAllowlists = viewModel::setSeparateAllowlists,
               onSetLockAtScheduleStart = viewModel::setLockAtScheduleStart,
               onSetPreferDeviceAdminLock = viewModel::setPreferDeviceAdminLock,
               onSetCooldownMillis = viewModel::setCooldownMillis,
+              onSetAllowEmergencyAndKeyboards = viewModel::setAllowEmergencyAndKeyboards,
+              onVerifyAndEnableEmergencyAndKeyboards = { pwd, cb ->
+                viewModel.verifyAndSetAllowEmergencyAndKeyboards(true, pwd, cb)
+              },
               onSetOrChangeDeactivationPassword = viewModel::setOrChangeDeactivationPassword,
               onDisableDeactivationPassword = viewModel::disableDeactivationPassword,
-              onVerifyPassword = viewModel::verifyPassword,
             )
           }
         }

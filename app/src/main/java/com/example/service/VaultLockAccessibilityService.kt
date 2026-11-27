@@ -115,7 +115,10 @@ class VaultLockAccessibilityService : AccessibilityService() {
       }
     }
     scope.launch {
-      repo.preferencesFlow.collectLatest { cachedPrefs = it }
+      repo.preferencesFlow.collectLatest { prefs ->
+        cachedPrefs = prefs
+        refreshAlwaysAllowedIfNeeded(force = true)
+      }
     }
   }
 
@@ -292,7 +295,11 @@ class VaultLockAccessibilityService : AccessibilityService() {
   private fun refreshAlwaysAllowedIfNeeded(force: Boolean) {
     val nowElapsed = SystemClock.elapsedRealtime()
     if (force || nowElapsed - lastAlwaysAllowedRefreshMs > 60_000L) {
-      cachedAlwaysAllowed = AlwaysAllowedPackages.resolveAlwaysAllowedPackages(this)
+      cachedAlwaysAllowed =
+        AlwaysAllowedPackages.resolveAlwaysAllowedPackages(
+          context = this,
+          includeEmergencyAndKeyboards = cachedPrefs.allowEmergencyAndKeyboards,
+        )
       lastAlwaysAllowedRefreshMs = nowElapsed
     }
   }

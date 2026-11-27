@@ -8,10 +8,8 @@ import android.view.inputmethod.InputMethodManager
 
 object AlwaysAllowedPackages {
 
-  private val staticSystemPackages =
+  private val emergencyAndDialerPackages =
     setOf(
-      "android",
-      "com.android.systemui",
       "com.android.emergency",
       "com.android.phone",
       "com.android.server.telecom",
@@ -20,33 +18,24 @@ object AlwaysAllowedPackages {
       "com.samsung.android.dialer",
       "com.samsung.android.incallui",
       "com.android.incallui",
-      "com.google.android.permissioncontroller",
-      "com.android.permissioncontroller",
     )
 
-  fun resolveAlwaysAllowedPackages(context: Context): Set<String> {
-    val allowed = HashSet<String>(staticSystemPackages)
+  fun resolveAlwaysAllowedPackages(
+    context: Context,
+    includeEmergencyAndKeyboards: Boolean = false,
+  ): Set<String> {
+    if (!includeEmergencyAndKeyboards) return emptySet()
+
+    val allowed = HashSet<String>(emergencyAndDialerPackages)
     val pm = context.packageManager
 
-    // 1. Installed & default launchers (HOME category)
-    val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-    runCatching { pm.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY) }
-      .getOrNull()
-      ?.activityInfo
-      ?.packageName
-      ?.let { allowed.add(it) }
-
-    runCatching { pm.queryIntentActivities(homeIntent, PackageManager.MATCH_ALL) }
-      .getOrNull()
-      ?.forEach { info -> info.activityInfo?.packageName?.let { allowed.add(it) } }
-
-    // 2. Enabled keyboards (IMEs)
+    // 1. Enabled keyboards (IMEs)
     val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
     runCatching { imm?.enabledInputMethodList }
       .getOrNull()
       ?.forEach { ime -> ime.packageName?.let { allowed.add(it) } }
 
-    // 3. Default dialer & dialer handlers
+    // 2. Default dialer & dialer / emergency handlers
     val telecom = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
     runCatching { telecom?.defaultDialerPackage }
       .getOrNull()
@@ -61,8 +50,13 @@ object AlwaysAllowedPackages {
     return allowed
   }
 
-  fun isAlwaysAllowed(context: Context, packageName: String?): Boolean {
-    if (packageName.isNullOrBlank()) return true
-    return resolveAlwaysAllowedPackages(context).contains(packageName)
+  fun isAlwaysAllowed(
+    context: Context,
+    packageName: String?,
+    includeEmergencyAndKeyboards: Boolean = false,
+  ): Boolean {
+    if (!includeEmergencyAndKeyboards || packageName.isNullOrBlank()) return false
+    return resolveAlwaysAllowedPackages(context, includeEmergencyAndKeyboards = true)
+      .contains(packageName)
   }
 }

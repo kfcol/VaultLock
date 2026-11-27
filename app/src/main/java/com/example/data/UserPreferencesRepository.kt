@@ -24,6 +24,8 @@ data class VaultLockPreferences(
   val cooldownMillis: Long = 1500L,
   val lockAtScheduleStart: Boolean = true,
   val hasDeactivationPassword: Boolean = false,
+  val allowEmergencyAndKeyboards: Boolean = false,
+  val hasConfirmedFirstLockWarning: Boolean = false,
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -35,6 +37,8 @@ class UserPreferencesRepository(private val context: Context) {
     val LOCK_AT_SCHEDULE_START = booleanPreferencesKey("lock_at_schedule_start")
     val DEACTIVATION_PASSWORD_SALT = stringPreferencesKey("deactivation_password_salt")
     val DEACTIVATION_PASSWORD_HASH = stringPreferencesKey("deactivation_password_hash")
+    val ALLOW_EMERGENCY_AND_KEYBOARDS = booleanPreferencesKey("allow_emergency_and_keyboards")
+    val HAS_CONFIRMED_FIRST_LOCK_WARNING = booleanPreferencesKey("has_confirmed_first_lock_warning")
   }
 
   val preferencesFlow: Flow<VaultLockPreferences> =
@@ -47,6 +51,8 @@ class UserPreferencesRepository(private val context: Context) {
         cooldownMillis = (prefs[Keys.COOLDOWN_MILLIS] ?: 1500L).coerceIn(1000L, 5000L),
         lockAtScheduleStart = prefs[Keys.LOCK_AT_SCHEDULE_START] ?: true,
         hasDeactivationPassword = hash.isNotBlank() && salt.isNotBlank(),
+        allowEmergencyAndKeyboards = prefs[Keys.ALLOW_EMERGENCY_AND_KEYBOARDS] ?: false,
+        hasConfirmedFirstLockWarning = prefs[Keys.HAS_CONFIRMED_FIRST_LOCK_WARNING] ?: false,
       )
     }
 
@@ -64,6 +70,14 @@ class UserPreferencesRepository(private val context: Context) {
 
   suspend fun setLockAtScheduleStart(enabled: Boolean) {
     context.vaultLockDataStore.edit { it[Keys.LOCK_AT_SCHEDULE_START] = enabled }
+  }
+
+  suspend fun setAllowEmergencyAndKeyboards(enabled: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.ALLOW_EMERGENCY_AND_KEYBOARDS] = enabled }
+  }
+
+  suspend fun setHasConfirmedFirstLockWarning(confirmed: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.HAS_CONFIRMED_FIRST_LOCK_WARNING] = confirmed }
   }
 
   suspend fun setDeactivationPassword(password: String) {

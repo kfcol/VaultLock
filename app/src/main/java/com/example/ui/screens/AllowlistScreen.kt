@@ -155,8 +155,9 @@ fun AllowlistScreen(
         }
       }
 
-      // Always allowed info card
+      // Optional Emergency Calls & Keyboards exemption info card
       item {
+        val emergencyEnabled = uiState.preferences.allowEmergencyAndKeyboards
         Surface(
           shape = MaterialTheme.shapes.medium,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -175,15 +176,24 @@ fun AllowlistScreen(
               Icon(
                 imageVector = Icons.Filled.Shield,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint =
+                  if (emergencyEnabled) MaterialTheme.colorScheme.secondary
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
               )
               Column(modifier = Modifier.weight(1f)) {
                 Text(
-                  text = "Always Allowed (Core System)",
+                  text =
+                    if (emergencyEnabled) "Emergency Calls & Keyboards Pre-Allowed"
+                    else "Zero Pre-Allowed Apps",
                   style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                  text = "Launcher, System UI, Keyboards, Dialer & Emergency",
+                  text =
+                    if (emergencyEnabled) {
+                      "Optional safety toggle is ON in Settings (${uiState.alwaysAllowedPackages.size} packages)."
+                    } else {
+                      "Only apps you turn on below are allowed. Enable Emergency & Keyboards in Settings if desired."
+                    },
                   style = MaterialTheme.typography.bodyMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -203,7 +213,11 @@ fun AllowlistScreen(
               ) {
                 Text(
                   text =
-                    "Resolved dynamically (${uiState.alwaysAllowedPackages.size} packages) so your keyboard, home launcher, incoming calls, and emergency dialer never lock you out.",
+                    if (emergencyEnabled) {
+                      "Emergency dialer, phone call UI, and enabled keyboards remain accessible while locked. Settings, Launchers, and Allagí stay governed by your selections below."
+                    } else {
+                      "No apps are pre-allowed by default. Use the 'Include System Apps' filter below if you want to manually allow Dialer, Keyboards, Settings, or Launcher."
+                    },
                   style = MaterialTheme.typography.bodyMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -364,7 +378,7 @@ fun AllowlistScreen(
                 )
                 Text(
                   text =
-                    if (isAlwaysAllowed) "Always allowed (core OS)"
+                    if (isAlwaysAllowed) "Pre-allowed (Emergency & Keyboards)"
                     else app.packageName,
                   style = MaterialTheme.typography.bodyMedium,
                   color =

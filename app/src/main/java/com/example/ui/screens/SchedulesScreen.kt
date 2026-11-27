@@ -67,9 +67,15 @@ import com.example.data.ScheduleEntity
 import com.example.domain.Weekday
 import com.example.domain.formatMinutesAsTime
 import com.example.ui.VaultLockUiState
+import com.example.ui.components.FirstLockSafetyDialog
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
 import kotlin.math.roundToInt
+
+private sealed interface PendingFirstScheduleAction {
+  data class Save(val schedule: ScheduleEntity) : PendingFirstScheduleAction
+  data class Enable(val id: Long) : PendingFirstScheduleAction
+}
 
 private sealed interface SchedulePasswordGate {
   data class ToggleOff(val schedule: ScheduleEntity) : SchedulePasswordGate
@@ -88,6 +94,7 @@ fun SchedulesScreen(
   onVerifyAndSaveSchedule: (ScheduleEntity, String?, (String?) -> Unit) -> Unit,
   onVerifyAndDeleteSchedule: (ScheduleEntity, String?, (String?) -> Unit) -> Unit,
   onVerifyAndDeactivateAll: (String?, (String?) -> Unit) -> Unit,
+  onMarkFirstLockConfirmed: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var editingSchedule by remember { mutableStateOf<ScheduleEntity?>(null) }
@@ -97,6 +104,7 @@ fun SchedulesScreen(
   var passwordGate by remember { mutableStateOf<SchedulePasswordGate?>(null) }
   var passwordError by remember { mutableStateOf<String?>(null) }
   var isVerifying by remember { mutableStateOf(false) }
+  var pendingFirstLockAction by remember { mutableStateOf<PendingFirstScheduleAction?>(null) }
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
@@ -222,6 +230,8 @@ fun SchedulesScreen(
                 if (!enabled && isActiveNow && hasPassword) {
                   passwordError = null
                   passwordGate = SchedulePasswordGate.ToggleOff(schedule)
+                } else if (enabled && !uiState.preferences.hasConfirmedFirstLockWarning) {
+                  pendingFirstLockAction = PendingFirstScheduleAction.Enable(schedule.id)
                 } else {
                   onToggleSchedule(schedule.id, enabled)
                 }
@@ -257,6 +267,9 @@ fun SchedulesScreen(
           showEditor = false
           passwordError = null
           passwordGate = SchedulePasswordGate.SaveEdit(updated)
+        } else if (updated.enabled && !uiState.preferences.hasConfirmedFirstLockWarning) {
+          showEditor = false
+          pendingFirstLockAction = PendingFirstScheduleAction.Save(updated)
         } else {
           onSaveSchedule(updated)
           showEditor = false
@@ -327,6 +340,37 @@ fun SchedulesScreen(
           SchedulePasswordGate.DeactivateAll -> onVerifyAndDeactivateAll(candidate, callback)
         }
       },
+    )
+  }
+
+  val firstAction = pendingFirstLockAction
+  if (firstAction != null) {
+    val allowedForScheduleCount =
+      if (uiState.preferences.separateAllowlists) uiState.scheduledAllowedPackages.size
+      else uiState.lockNowAllowedPackages.size
+    FirstLockSafetyDialog(
+      actionSummary =
+        when (firstAction) {
+          is PendingFirstScheduleAction.Save ->
+            "Activate schedule \"${firstAction.schedule.label.ifBlank { "Focus Schedule" }}\""
+          is PendingFirstScheduleAction.Enable -> "Enable Lock Schedule"
+        },
+      allowedCount = allowedForScheduleCount,
+      allowEmergencyAndKeyboards = uiState.preferences.allowEmergencyAndKeyboards,
+      emergencyAndKeyboardCount = uiState.alwaysAllowedPackages.size,
+      hasDeactivationPassword = uiState.preferences.hasDeactivationPassword,
+      separateAllowlists = uiState.preferences.separateAllowlists,
+      lockAtScheduleStart = uiState.preferences.lockAtScheduleStart,
+      preferDeviceAdminLock = uiState.preferences.preferDeviceAdminLock,
+      onConfirmYes = {
+        onMarkFirstLockConfirmed()
+        when (firstAction) {
+          is PendingFirstScheduleAction.Save -> onSaveSchedule(firstAction.schedule)
+          is PendingFirstScheduleAction.Enable -> onToggleSchedule(firstAction.id, true)
+        }
+        pendingFirstLockAction = null
+      },
+      onDismissNo = { pendingFirstLockAction = null },
     )
   }
 }

@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,10 +16,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Lock
@@ -27,6 +30,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -480,4 +484,156 @@ fun ConfigurePasswordDialog(
       TextButton(onClick = onDismiss, enabled = !isSaving) { Text("Cancel") }
     },
   )
+}
+
+@Composable
+fun FirstLockSafetyDialog(
+  actionSummary: String,
+  allowedCount: Int,
+  allowEmergencyAndKeyboards: Boolean,
+  emergencyAndKeyboardCount: Int,
+  hasDeactivationPassword: Boolean,
+  separateAllowlists: Boolean,
+  lockAtScheduleStart: Boolean,
+  preferDeviceAdminLock: Boolean,
+  onConfirmYes: () -> Unit,
+  onDismissNo: () -> Unit,
+) {
+  var understoodChecked by remember { mutableStateOf(false) }
+
+  AlertDialog(
+    onDismissRequest = onDismissNo,
+    icon = {
+      Icon(
+        imageVector = Icons.Filled.Lock,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+      )
+    },
+    title = {
+      Text(
+        text = "Review Rules Before First Lock",
+        style = MaterialTheme.typography.titleLarge,
+      )
+    },
+    text = {
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Text(
+          text = "About to start: $actionSummary",
+          style = MaterialTheme.typography.titleSmall,
+          color = MaterialTheme.colorScheme.primary,
+        )
+
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.surfaceContainerHigh,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            RuleSummaryRow(
+              label = "Pre-Allowed Apps",
+              value =
+                if (allowEmergencyAndKeyboards) {
+                  "Emergency Calls & Keyboards ON ($emergencyAndKeyboardCount)"
+                } else {
+                  "None (0 pre-allowed — Phone, Dialer, Settings & Keyboards blocked unless added)"
+                },
+              highlightWarning = !allowEmergencyAndKeyboards,
+            )
+            RuleSummaryRow(
+              label = "Allowlist",
+              value =
+                if (allowedCount == 0) "0 apps allowed right now"
+                else "$allowedCount allowed apps",
+              highlightWarning = allowedCount == 0 && !allowEmergencyAndKeyboards,
+            )
+            RuleSummaryRow(
+              label = "Deactivation Password",
+              value =
+                if (hasDeactivationPassword) {
+                  "Enabled (can unlock all locks from notification drawer)"
+                } else {
+                  "NOT SET — No emergency password initiated. To add one later, open the Settings tab before locking."
+                },
+              highlightWarning = !hasDeactivationPassword,
+            )
+            RuleSummaryRow(
+              label = "Behavior",
+              value =
+                "Separate allowlists: ${if (separateAllowlists) "ON" else "OFF"} • " +
+                  "Schedule auto-lock: ${if (lockAtScheduleStart) "ON" else "OFF"} • " +
+                  "Method: ${if (preferDeviceAdminLock) "Device Admin" else "Accessibility"}",
+              highlightWarning = false,
+            )
+          }
+        }
+
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          modifier =
+            Modifier.fillMaxWidth()
+              .clip(RoundedCornerShape(10.dp))
+              .clickable { understoodChecked = !understoodChecked }
+              .padding(vertical = 4.dp)
+              .testTag("first_lock_ack_checkbox_row"),
+        ) {
+          Checkbox(
+            checked = understoodChecked,
+            onCheckedChange = { understoodChecked = it },
+            modifier = Modifier.testTag("first_lock_ack_checkbox"),
+          )
+          Text(
+            text = "I have read and understood these rules and settings.",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = onConfirmYes,
+        enabled = understoodChecked,
+        modifier = Modifier.testTag("first_lock_yes_button"),
+      ) {
+        Text("Yes")
+      }
+    },
+    dismissButton = {
+      TextButton(
+        onClick = onDismissNo,
+        modifier = Modifier.testTag("first_lock_no_button"),
+      ) {
+        Text("No")
+      }
+    },
+  )
+}
+
+@Composable
+private fun RuleSummaryRow(
+  label: String,
+  value: String,
+  highlightWarning: Boolean,
+) {
+  Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Text(
+      text = value,
+      style = MaterialTheme.typography.bodySmall,
+      color =
+        if (highlightWarning) MaterialTheme.colorScheme.tertiary
+        else MaterialTheme.colorScheme.onSurface,
+    )
+  }
 }
