@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -19,8 +20,31 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
+private val ALLOW_EMERGENCY_AND_KEYBOARDS_KEY =
+  booleanPreferencesKey("allow_emergency_and_keyboards")
+private val PRE_ALLOWED_DEFAULT_ON_MIGRATED_KEY =
+  booleanPreferencesKey("pre_allowed_default_on_migrated")
+
 private val Context.vaultLockDataStore: DataStore<Preferences> by
-  preferencesDataStore(name = "vaultlock_preferences")
+  preferencesDataStore(
+    name = "vaultlock_preferences",
+    produceMigrations = {
+      listOf(
+        object : DataMigration<Preferences> {
+          override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+            currentData[PRE_ALLOWED_DEFAULT_ON_MIGRATED_KEY] != true
+
+          override suspend fun migrate(currentData: Preferences): Preferences =
+            currentData.toMutablePreferences().apply {
+              this[ALLOW_EMERGENCY_AND_KEYBOARDS_KEY] = true
+              this[PRE_ALLOWED_DEFAULT_ON_MIGRATED_KEY] = true
+            }
+
+          override suspend fun cleanUp() = Unit
+        }
+      )
+    },
+  )
 
 data class VaultLockPreferences(
   val separateAllowlists: Boolean = false,
@@ -50,7 +74,7 @@ class UserPreferencesRepository(private val context: Context) {
     val LOCK_AT_SCHEDULE_START = booleanPreferencesKey("lock_at_schedule_start")
     val DEACTIVATION_PASSWORD_SALT = stringPreferencesKey("deactivation_password_salt")
     val DEACTIVATION_PASSWORD_HASH = stringPreferencesKey("deactivation_password_hash")
-    val ALLOW_EMERGENCY_AND_KEYBOARDS = booleanPreferencesKey("allow_emergency_and_keyboards")
+    val ALLOW_EMERGENCY_AND_KEYBOARDS = ALLOW_EMERGENCY_AND_KEYBOARDS_KEY
     val HAS_CONFIRMED_FIRST_LOCK_WARNING = booleanPreferencesKey("has_confirmed_first_lock_warning")
     val DRAWER_SORT_MODE = stringPreferencesKey("drawer_sort_mode")
     val HAS_SEEN_TUTORIAL_PROMPT = booleanPreferencesKey("has_seen_tutorial_prompt")

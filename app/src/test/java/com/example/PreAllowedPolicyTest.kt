@@ -6,6 +6,7 @@ import com.example.data.VaultLockPreferences
 import com.example.domain.AlwaysAllowedPackages
 import com.example.domain.AppThemeOption
 import com.example.domain.DEFAULT_LOCK_DURATION_PRESETS
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -70,4 +71,16 @@ class PreAllowedPolicyTest {
     assertEquals(activePackages, details.map { it.packageName }.toSet())
     assertTrue(details.all { it.category.isNotBlank() })
   }
+
+  @Test
+  fun `preferences repository defaults allowEmergencyAndKeyboards to true and honors manual toggle off`() =
+    kotlinx.coroutines.runBlocking {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val repo = com.example.data.UserPreferencesRepository(context)
+
+      assertTrue(repo.preferencesFlow.first().allowEmergencyAndKeyboards)
+
+      repo.setAllowEmergencyAndKeyboards(false)
+      assertFalse(repo.preferencesFlow.first().allowEmergencyAndKeyboards)
+    }
 }

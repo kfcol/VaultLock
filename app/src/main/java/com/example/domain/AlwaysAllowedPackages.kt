@@ -22,7 +22,7 @@ object AlwaysAllowedPackages {
 
   fun resolveAlwaysAllowedPackages(
     context: Context,
-    includeEmergencyAndKeyboards: Boolean = false,
+    includeEmergencyAndKeyboards: Boolean = true,
   ): Set<String> {
     if (!includeEmergencyAndKeyboards) return emptySet()
 
@@ -53,7 +53,7 @@ object AlwaysAllowedPackages {
   fun isAlwaysAllowed(
     context: Context,
     packageName: String?,
-    includeEmergencyAndKeyboards: Boolean = false,
+    includeEmergencyAndKeyboards: Boolean = true,
   ): Boolean {
     if (!includeEmergencyAndKeyboards || packageName.isNullOrBlank()) return false
     return resolveAlwaysAllowedPackages(context, includeEmergencyAndKeyboards = true)
