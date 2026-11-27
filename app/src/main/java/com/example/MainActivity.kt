@@ -60,6 +60,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.ui.VaultLockViewModel
 import com.example.ui.screens.AllowlistScreen
+import com.example.ui.screens.ChangelogScreen
 import com.example.ui.screens.DrawerOrganizerScreen
 import com.example.ui.screens.LockNowScreen
 import com.example.ui.screens.SchedulesScreen
@@ -73,6 +74,7 @@ const val ROUTE_ALLOWLIST = "allowlist"
 const val ROUTE_SETUP = "setup"
 const val ROUTE_SETTINGS = "settings"
 const val ROUTE_DRAWER_ORGANIZER = "drawer_organizer"
+const val ROUTE_CHANGELOG = "changelog"
 
 private data class NavDestinationItem(
   val route: String,
@@ -172,7 +174,8 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val useNavRail = maxWidth >= 600.dp
-    val showTopLevelNav = currentDestination?.route != ROUTE_DRAWER_ORGANIZER
+    val showTopLevelNav =
+      currentDestination?.route !in setOf(ROUTE_DRAWER_ORGANIZER, ROUTE_CHANGELOG)
 
     Scaffold(
       containerColor = MaterialTheme.colorScheme.background,
@@ -321,6 +324,9 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onOpenDrawerOrganizer = {
                 navController.navigate(ROUTE_DRAWER_ORGANIZER) { launchSingleTop = true }
               },
+              onOpenChangelog = {
+                navController.navigate(ROUTE_CHANGELOG) { launchSingleTop = true }
+              },
             )
           }
           composable(ROUTE_DRAWER_ORGANIZER) {
@@ -337,6 +343,9 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onSetAppFolder = viewModel::setDrawerAppFolder,
               onMoveApp = viewModel::moveDrawerApp,
             )
+          }
+          composable(ROUTE_CHANGELOG) {
+            ChangelogScreen(onBack = { navController.popBackStack() })
           }
         }
       }

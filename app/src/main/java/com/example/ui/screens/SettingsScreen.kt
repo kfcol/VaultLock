@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.Tune
@@ -39,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.DrawerSortMode
+import com.example.domain.ChangelogCatalog
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.ConfigurePasswordDialog
 import com.example.ui.components.StatusPill
@@ -62,6 +64,7 @@ fun SettingsScreen(
   onDisableDeactivationPassword: (String, (String?) -> Unit) -> Unit,
   onSetDrawerSortMode: (DrawerSortMode) -> Unit,
   onOpenDrawerOrganizer: () -> Unit,
+  onOpenChangelog: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val isAnyLockActive = uiState.activeLockState.isAnyLockActive
@@ -439,6 +442,69 @@ fun SettingsScreen(
                   )
                 }
               }
+            }
+          }
+        }
+      }
+
+      // 5. Change Log Card
+      item(contentType = "changelog_card") {
+        val latest = ChangelogCatalog.entries.firstOrNull()
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.History,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                  text = "Updates & Change Log",
+                  style = MaterialTheme.typography.titleMedium,
+                )
+              }
+              if (latest != null) {
+                StatusPill(
+                  text = latest.versionLabel.uppercase(),
+                  containerColor = MaterialTheme.colorScheme.primaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+              }
+            }
+
+            if (latest != null) {
+              Text(
+                text = "Latest: ${latest.title}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+
+            OutlinedButton(
+              onClick = onOpenChangelog,
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth().testTag("open_changelog_button"),
+            ) {
+              Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.size(8.dp))
+              Text("View Change Log")
             }
           }
         }
