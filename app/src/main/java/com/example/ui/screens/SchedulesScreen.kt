@@ -367,6 +367,9 @@ fun SchedulesScreen(
         if (uiState.activeLockState.isAnyLockActive) uiState.activeLockState.activeListId else null,
       hasDeactivationPassword = hasPassword,
       notificationsGranted = uiState.systemStatus.isNotificationsGranted,
+      usageMillisByPackage = uiState.appUsageMillisByPackage,
+      drawerAppConfigs = uiState.drawerAppConfigs,
+      hasUsageAccess = uiState.systemStatus.isUsageAccessGranted,
       requiresPasswordToSave = isEditingActive && hasPassword,
       onCreateAppList = onCreateAppList,
       onRequestListUpdate = { listId, name, isBlocklistMode, packages, setAsDefault, needsPassword ->
@@ -833,6 +836,9 @@ private fun ScheduleEditorDialog(
   activeEnforcingListId: Long?,
   hasDeactivationPassword: Boolean,
   notificationsGranted: Boolean,
+  usageMillisByPackage: Map<String, Long>,
+  drawerAppConfigs: Map<String, com.example.data.DrawerAppConfigEntity>,
+  hasUsageAccess: Boolean,
   requiresPasswordToSave: Boolean,
   onCreateAppList: (String, Boolean, Set<String>, Boolean, (Long) -> Unit) -> Unit,
   onRequestListUpdate: (Long, String, Boolean, Set<String>, Boolean, Boolean) -> Unit,
@@ -1221,6 +1227,9 @@ private fun ScheduleEditorDialog(
       alwaysAllowedPackages = alwaysAllowedPackages,
       guardAndroidSettings = guardAndroidSettings,
       requiresPasswordToSave = false,
+      usageMillisByPackage = usageMillisByPackage,
+      drawerAppConfigs = drawerAppConfigs,
+      hasUsageAccess = hasUsageAccess,
       onDismiss = { showCreateListEditor = false },
       onSave = { name, isBlocklistMode, packages, setAsDefault ->
         showCreateListEditor = false
@@ -1245,6 +1254,9 @@ private fun ScheduleEditorDialog(
       alwaysAllowedPackages = alwaysAllowedPackages,
       guardAndroidSettings = guardAndroidSettings,
       requiresPasswordToSave = isEnforcing && hasDeactivationPassword,
+      usageMillisByPackage = usageMillisByPackage,
+      drawerAppConfigs = drawerAppConfigs,
+      hasUsageAccess = hasUsageAccess,
       onDismiss = { editingList = null },
       onSave = { name, isBlocklistMode, packages, setAsDefault ->
         editingList = null

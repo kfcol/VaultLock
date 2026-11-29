@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -8,11 +10,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -20,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.Block
@@ -29,6 +35,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -54,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,7 +70,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.AllowlistScope
 import com.example.data.AppListEntity
+import com.example.data.DrawerAppConfigEntity
 import com.example.data.InstalledAppInfo
+import com.example.domain.formatDurationCompact
 
 private val SETTINGS_GUARD_PACKAGES =
   setOf(
@@ -71,6 +81,38 @@ private val SETTINGS_GUARD_PACKAGES =
     "com.oneplus.settings",
     "com.oplus.settings",
   )
+
+enum class AppListSortMode {
+  ALPHABETICAL,
+  MOST_USED,
+}
+
+fun sortAppsForListEditor(
+  apps: List<InstalledAppInfo>,
+  sortMode: AppListSortMode,
+  usageMillisByPackage: Map<String, Long> = emptyMap(),
+  drawerAppConfigs: Map<String, DrawerAppConfigEntity> = emptyMap(),
+): List<InstalledAppInfo> {
+  if (apps.isEmpty()) return emptyList()
+  return when (sortMode) {
+    AppListSortMode.ALPHABETICAL -> apps.sortedBy { it.label.lowercase() }
+    AppListSortMode.MOST_USED ->
+      apps.sortedWith(
+        compareByDescending<InstalledAppInfo> { usageMillisByPackage[it.packageName] ?: 0L }
+          .thenByDescending { drawerAppConfigs[it.packageName]?.launchCount ?: 0 }
+          .thenByDescending { drawerAppConfigs[it.packageName]?.lastLaunchedAtMillis ?: 0L }
+          .thenBy { it.label.lowercase() }
+      )
+  }
+}
+
+private fun formatAppUsageLabel(usageMillis: Long, launchCount: Int): String? =
+  when {
+    usageMillis >= 60_000L -> "${formatDurationCompact((usageMillis / 60_000L).toInt())} used"
+    usageMillis >= 1_000L -> "<1m used"
+    launchCount > 0 -> "$launchCount ${if (launchCount == 1) "launch" else "launches"}"
+    else -> null
+  }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -83,6 +125,9 @@ fun AppListEditorDialog(
   alwaysAllowedPackages: Set<String>,
   guardAndroidSettings: Boolean,
   requiresPasswordToSave: Boolean = false,
+  usageMillisByPackage: Map<String, Long> = emptyMap(),
+  drawerAppConfigs: Map<String, DrawerAppConfigEntity> = emptyMap(),
+  hasUsageAccess: Boolean = false,
   onDismiss: () -> Unit,
   onSave: (
     name: String,
@@ -91,6 +136,7 @@ fun AppListEditorDialog(
     setAsDefault: Boolean,
   ) -> Unit,
 ) {
+  val context = LocalContext.current
   var name by remember(initialList?.id) { mutableStateOf(initialList?.name ?: "") }
   var isBlocklistMode by remember(initialList?.id) {
     mutableStateOf(initialList?.isBlocklistMode ?: false)
@@ -104,6 +150,7 @@ fun AppListEditorDialog(
   var searchQuery by remember { mutableStateOf("") }
   var showSystemApps by remember { mutableStateOf(false) }
   var showSelectedOnly by remember { mutableStateOf(false) }
+  var sortMode by remember { mutableStateOf(AppListSortMode.ALPHABETICAL) }
 
   val accentColor by
     animateColorAsState(
@@ -116,16 +163,32 @@ fun AppListEditorDialog(
 
   val queryLower = searchQuery.trim().lowercase()
   val filteredApps =
-    remember(installedApps, queryLower, showSystemApps, showSelectedOnly, selectedPackages) {
-      installedApps.filter { app ->
-        val matchesSystem = showSystemApps || !app.isSystemApp
-        val matchesSelected = !showSelectedOnly || selectedPackages.contains(app.packageName)
-        val matchesQuery =
-          queryLower.isEmpty() ||
-            app.label.lowercase().contains(queryLower) ||
-            app.packageName.lowercase().contains(queryLower)
-        matchesSystem && matchesSelected && matchesQuery
-      }
+    remember(
+      installedApps,
+      queryLower,
+      showSystemApps,
+      showSelectedOnly,
+      selectedPackages,
+      sortMode,
+      usageMillisByPackage,
+      drawerAppConfigs,
+    ) {
+      val matching =
+        installedApps.filter { app ->
+          val matchesSystem = showSystemApps || !app.isSystemApp
+          val matchesSelected = !showSelectedOnly || selectedPackages.contains(app.packageName)
+          val matchesQuery =
+            queryLower.isEmpty() ||
+              app.label.lowercase().contains(queryLower) ||
+              app.packageName.lowercase().contains(queryLower)
+          matchesSystem && matchesSelected && matchesQuery
+        }
+      sortAppsForListEditor(
+        apps = matching,
+        sortMode = sortMode,
+        usageMillisByPackage = usageMillisByPackage,
+        drawerAppConfigs = drawerAppConfigs,
+      )
     }
 
   val effectiveSelectedCount =
@@ -148,17 +211,15 @@ fun AppListEditorDialog(
       tonalElevation = 8.dp,
       modifier =
         Modifier.fillMaxWidth()
-          .padding(horizontal = 16.dp, vertical = 20.dp)
-          .widthIn(max = 560.dp)
-          .heightIn(max = 740.dp),
+          .fillMaxHeight(0.92f)
+          .padding(horizontal = 12.dp, vertical = 14.dp)
+          .widthIn(max = 600.dp)
+          .imePadding(),
     ) {
-      Column(
-        modifier = Modifier.fillMaxWidth().padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        // Header
+      Column(modifier = Modifier.fillMaxSize()) {
+        // Pinned Compact Header
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -192,263 +253,381 @@ fun AppListEditorDialog(
           }
         }
 
-        if (requiresPasswordToSave) {
-          Text(
-            text = "This list is currently enforcing an active lock — saving changes will require your deactivation password.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.tertiary,
-          )
-        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-        // List Name
-        OutlinedTextField(
-          value = name,
-          onValueChange = { name = it },
-          label = { Text("List Name") },
-          placeholder = {
-            Text(if (isBlocklistMode) "e.g. Social Media Block" else "e.g. Work Focus")
-          },
-          singleLine = true,
-          shape = RoundedCornerShape(14.dp),
-          modifier = Modifier.fillMaxWidth().testTag("list_editor_name_input"),
-        )
-
-        // Allowlist <-> Blocklist Toggle
-        Surface(
-          shape = RoundedCornerShape(14.dp),
-          color =
-            if (isBlocklistMode) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
-          border = BorderStroke(1.dp, accentColor.copy(alpha = 0.65f)),
-          modifier =
-            Modifier.fillMaxWidth()
-              .clip(RoundedCornerShape(14.dp))
-              .clickable { isBlocklistMode = !isBlocklistMode }
-              .testTag("list_editor_type_toggle_card"),
+        // Unified Full-Window Scrollable Body
+        LazyColumn(
+          modifier = Modifier.weight(1f).fillMaxWidth(),
+          contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                Text(
-                  text = if (isBlocklistMode) "Blocklist Mode" else "Allowlist Mode",
-                  style = MaterialTheme.typography.titleSmall,
-                  fontWeight = FontWeight.SemiBold,
-                )
-                StatusPill(
-                  text = if (isBlocklistMode) "BLOCKLIST" else "ALLOWLIST",
-                  containerColor =
-                    if (isBlocklistMode) MaterialTheme.colorScheme.errorContainer
-                    else MaterialTheme.colorScheme.secondaryContainer,
-                  contentColor =
-                    if (isBlocklistMode) MaterialTheme.colorScheme.onErrorContainer
-                    else MaterialTheme.colorScheme.onSecondaryContainer,
-                  dotColor = accentColor,
-                )
-              }
+          if (requiresPasswordToSave) {
+            item(key = "password_notice") {
               Text(
                 text =
-                  if (isBlocklistMode) {
-                    "Only switched-on apps are blocked; all others stay usable."
-                  } else {
-                    "Only switched-on apps are allowed; all others lock the screen."
-                  },
+                  "This list is currently enforcing an active lock — saving changes will require your deactivation password.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.tertiary,
               )
             }
-            Switch(
-              checked = isBlocklistMode,
-              onCheckedChange = { isBlocklistMode = it },
-              colors =
-                SwitchDefaults.colors(
-                  checkedThumbColor = MaterialTheme.colorScheme.onError,
-                  checkedTrackColor = MaterialTheme.colorScheme.error,
-                  uncheckedThumbColor = MaterialTheme.colorScheme.onSecondary,
-                  uncheckedTrackColor = MaterialTheme.colorScheme.secondary,
-                ),
-              modifier = Modifier.testTag("list_editor_type_switch"),
+          }
+
+          // List Name
+          item(key = "list_name") {
+            OutlinedTextField(
+              value = name,
+              onValueChange = { name = it },
+              label = { Text("List Name") },
+              placeholder = {
+                Text(if (isBlocklistMode) "e.g. Social Media Block" else "e.g. Work Focus")
+              },
+              singleLine = true,
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier.fillMaxWidth().testTag("list_editor_name_input"),
             )
           }
-        }
 
-        // Default List Toggle
-        Surface(
-          shape = RoundedCornerShape(14.dp),
-          color = MaterialTheme.colorScheme.surfaceContainerHigh,
-          modifier =
-            Modifier.fillMaxWidth()
-              .clip(RoundedCornerShape(14.dp))
-              .clickable { setAsDefault = !setAsDefault },
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
+          // Allowlist <-> Blocklist Toggle
+          item(key = "list_type_toggle") {
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color =
+                if (isBlocklistMode) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+              border = BorderStroke(1.dp, accentColor.copy(alpha = 0.65f)),
+              modifier =
+                Modifier.fillMaxWidth()
+                  .clip(RoundedCornerShape(14.dp))
+                  .clickable { isBlocklistMode = !isBlocklistMode }
+                  .testTag("list_editor_type_toggle_card"),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    Text(
+                      text = if (isBlocklistMode) "Blocklist Mode" else "Allowlist Mode",
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.SemiBold,
+                    )
+                    StatusPill(
+                      text = if (isBlocklistMode) "BLOCKLIST" else "ALLOWLIST",
+                      containerColor =
+                        if (isBlocklistMode) MaterialTheme.colorScheme.errorContainer
+                        else MaterialTheme.colorScheme.secondaryContainer,
+                      contentColor =
+                        if (isBlocklistMode) MaterialTheme.colorScheme.onErrorContainer
+                        else MaterialTheme.colorScheme.onSecondaryContainer,
+                      dotColor = accentColor,
+                    )
+                  }
+                  Text(
+                    text =
+                      if (isBlocklistMode) {
+                        "Only switched-on apps are blocked; all others stay usable."
+                      } else {
+                        "Only switched-on apps are allowed; all others lock the screen."
+                      },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                Switch(
+                  checked = isBlocklistMode,
+                  onCheckedChange = { isBlocklistMode = it },
+                  colors =
+                    SwitchDefaults.colors(
+                      checkedThumbColor = MaterialTheme.colorScheme.onError,
+                      checkedTrackColor = MaterialTheme.colorScheme.error,
+                      uncheckedThumbColor = MaterialTheme.colorScheme.onSecondary,
+                      uncheckedTrackColor = MaterialTheme.colorScheme.secondary,
+                    ),
+                  modifier = Modifier.testTag("list_editor_type_switch"),
+                )
+              }
+            }
+          }
+
+          // Default List Toggle
+          item(key = "default_list_toggle") {
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color = MaterialTheme.colorScheme.surfaceContainerHigh,
+              modifier =
+                Modifier.fillMaxWidth()
+                  .clip(RoundedCornerShape(14.dp))
+                  .clickable { setAsDefault = !setAsDefault },
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  modifier = Modifier.weight(1f).padding(end = 8.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.Star,
+                    contentDescription = null,
+                    tint =
+                      if (setAsDefault) MaterialTheme.colorScheme.primary
+                      else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Column {
+                    Text(
+                      text = "Default List",
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                      text = "Used automatically when Lock Now or a schedule relies on your default.",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+                Switch(
+                  checked = setAsDefault,
+                  onCheckedChange = { setAsDefault = it },
+                  modifier = Modifier.testTag("list_editor_default_switch"),
+                )
+              }
+            }
+          }
+
+          // Search + Sort Toggle Row
+          item(key = "search_and_sort") {
             Row(
+              modifier = Modifier.fillMaxWidth(),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(8.dp),
-              modifier = Modifier.weight(1f).padding(end = 8.dp),
             ) {
-              Icon(
-                imageVector = Icons.Filled.Star,
-                contentDescription = null,
-                tint =
-                  if (setAsDefault) MaterialTheme.colorScheme.primary
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
+              OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search apps...") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                  if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { searchQuery = "" }) {
+                      Icon(Icons.Filled.Clear, contentDescription = "Clear search")
+                    }
+                  }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f).testTag("list_editor_search_input"),
               )
-              Column {
-                Text(
-                  text = "Default List",
-                  style = MaterialTheme.typography.titleSmall,
-                  fontWeight = FontWeight.Medium,
-                )
-                Text(
-                  text = "Used automatically when Lock Now or a schedule relies on your default.",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+
+              val isMostUsed = sortMode == AppListSortMode.MOST_USED
+              Surface(
+                onClick = {
+                  sortMode =
+                    if (isMostUsed) AppListSortMode.ALPHABETICAL else AppListSortMode.MOST_USED
+                },
+                shape = RoundedCornerShape(14.dp),
+                color =
+                  if (isMostUsed) MaterialTheme.colorScheme.primaryContainer
+                  else MaterialTheme.colorScheme.surfaceContainerHigh,
+                border =
+                  BorderStroke(
+                    width = if (isMostUsed) 1.5.dp else 1.dp,
+                    color =
+                      if (isMostUsed) MaterialTheme.colorScheme.primary
+                      else MaterialTheme.colorScheme.outlineVariant,
+                  ),
+                modifier =
+                  Modifier.heightIn(min = 56.dp).testTag("list_editor_sort_toggle"),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Icon(
+                    imageVector =
+                      if (isMostUsed) Icons.AutoMirrored.Filled.TrendingUp
+                      else Icons.Filled.SortByAlpha,
+                    contentDescription =
+                      if (isMostUsed) "Sorted by most used, tap to sort A to Z"
+                      else "Sorted A to Z, tap to sort by most used",
+                    tint =
+                      if (isMostUsed) MaterialTheme.colorScheme.onPrimaryContainer
+                      else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  SingleLineFitText(
+                    text = if (isMostUsed) "Most Used" else "A–Z",
+                    style = MaterialTheme.typography.labelLarge,
+                    color =
+                      if (isMostUsed) MaterialTheme.colorScheme.onPrimaryContainer
+                      else MaterialTheme.colorScheme.onSurface,
+                  )
+                }
               }
             }
-            Switch(
-              checked = setAsDefault,
-              onCheckedChange = { setAsDefault = it },
-              modifier = Modifier.testTag("list_editor_default_switch"),
+          }
+
+          // Filter Chips & Usage Access Note
+          item(key = "filter_chips") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                FilterChip(
+                  selected = showSelectedOnly,
+                  onClick = { showSelectedOnly = !showSelectedOnly },
+                  label = {
+                    SingleLineFitText(
+                      if (isBlocklistMode) "Blocked Only ($effectiveSelectedCount)"
+                      else "Allowed Only ($effectiveSelectedCount)"
+                    )
+                  },
+                )
+                FilterChip(
+                  selected = showSystemApps,
+                  onClick = { showSystemApps = !showSystemApps },
+                  label = { SingleLineFitText("System Apps") },
+                )
+              }
+
+              if (sortMode == AppListSortMode.MOST_USED && !hasUsageAccess) {
+                Surface(
+                  onClick = {
+                    runCatching {
+                      context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                    }
+                  },
+                  shape = RoundedCornerShape(10.dp),
+                  color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                  modifier = Modifier.fillMaxWidth().testTag("list_editor_usage_access_prompt"),
+                ) {
+                  Text(
+                    text = "Grant Usage Access to sort by device screen time • Tap to enable",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                  )
+                }
+              }
+            }
+          }
+
+          // Bulk Selection Actions
+          item(key = "bulk_actions") {
+            AdaptiveButtonRow(
+              horizontalSpacing = 8.dp,
+              first = { btnMod ->
+                OutlinedButton(
+                  onClick = {
+                    selectedPackages = selectedPackages + filteredApps.map { it.packageName }
+                  },
+                  shape = RoundedCornerShape(10.dp),
+                  modifier = btnMod.testTag("list_editor_select_all_button"),
+                ) {
+                  Icon(
+                    Icons.Filled.AllInclusive,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                  )
+                  Spacer(Modifier.size(4.dp))
+                  SingleLineFitText("Select All (${filteredApps.size})")
+                }
+              },
+              second = { btnMod ->
+                OutlinedButton(
+                  onClick = {
+                    val visibleSet = filteredApps.map { it.packageName }.toSet()
+                    selectedPackages =
+                      if (queryLower.isEmpty() && !showSystemApps && !showSelectedOnly) {
+                        emptySet()
+                      } else {
+                        selectedPackages - visibleSet
+                      }
+                  },
+                  shape = RoundedCornerShape(10.dp),
+                  modifier = btnMod.testTag("list_editor_select_none_button"),
+                ) {
+                  SingleLineFitText("Select None")
+                }
+              },
             )
           }
-        }
 
-        // App Search & Filter Bar
-        OutlinedTextField(
-          value = searchQuery,
-          onValueChange = { searchQuery = it },
-          placeholder = { Text("Search apps...") },
-          leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-          trailingIcon = {
-            if (searchQuery.isNotEmpty()) {
-              IconButton(onClick = { searchQuery = "" }) {
-                Icon(Icons.Filled.Clear, contentDescription = "Clear search")
+          // Installed Apps Items (full-window scrollable)
+          if (filteredApps.isEmpty()) {
+            item(key = "empty_apps") {
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Column(
+                  modifier = Modifier.fillMaxWidth().padding(24.dp),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  Text("No matching apps", style = MaterialTheme.typography.titleSmall)
+                  Text(
+                    text = "Try clearing search or toggling System Apps.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
               }
             }
-          },
-          singleLine = true,
-          shape = RoundedCornerShape(14.dp),
-          modifier = Modifier.fillMaxWidth().testTag("list_editor_search_input"),
-        )
-
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          FilterChip(
-            selected = showSelectedOnly,
-            onClick = { showSelectedOnly = !showSelectedOnly },
-            label = {
-              SingleLineFitText(
-                if (isBlocklistMode) "Blocked Only ($effectiveSelectedCount)"
-                else "Allowed Only ($effectiveSelectedCount)"
-              )
-            },
-          )
-          FilterChip(
-            selected = showSystemApps,
-            onClick = { showSystemApps = !showSystemApps },
-            label = { SingleLineFitText("System Apps") },
-          )
-        }
-
-        AdaptiveButtonRow(
-          horizontalSpacing = 8.dp,
-          first = { btnMod ->
-            OutlinedButton(
-              onClick = {
-                selectedPackages = selectedPackages + filteredApps.map { it.packageName }
-              },
-              shape = RoundedCornerShape(10.dp),
-              modifier = btnMod.testTag("list_editor_select_all_button"),
-            ) {
-              Icon(Icons.Filled.AllInclusive, contentDescription = null, modifier = Modifier.size(15.dp))
-              Spacer(Modifier.size(4.dp))
-              SingleLineFitText("Select All (${filteredApps.size})")
-            }
-          },
-          second = { btnMod ->
-            OutlinedButton(
-              onClick = {
-                val visibleSet = filteredApps.map { it.packageName }.toSet()
-                selectedPackages =
-                  if (queryLower.isEmpty() && !showSystemApps && !showSelectedOnly) {
-                    emptySet()
-                  } else {
-                    selectedPackages - visibleSet
-                  }
-              },
-              shape = RoundedCornerShape(10.dp),
-              modifier = btnMod.testTag("list_editor_select_none_button"),
-            ) {
-              SingleLineFitText("Select None")
-            }
-          },
-        )
-
-        // Installed Apps List
-        Surface(
-          shape = RoundedCornerShape(14.dp),
-          color = MaterialTheme.colorScheme.surfaceContainerLow,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 160.dp, max = 280.dp),
-        ) {
-          if (filteredApps.isEmpty()) {
-            Column(
-              modifier = Modifier.fillMaxWidth().padding(24.dp),
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              Text("No matching apps", style = MaterialTheme.typography.titleSmall)
-              Text(
-                text = "Try clearing search or toggling System Apps.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
           } else {
-            LazyColumn(
-              verticalArrangement = Arrangement.spacedBy(2.dp),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              items(
-                items = filteredApps,
-                key = { it.packageName },
-                contentType = { "editor_app_row" },
-              ) { appInfo ->
-                val isAlwaysAllowed = alwaysAllowedPackages.contains(appInfo.packageName)
-                val isChecked =
-                  if (isBlocklistMode) {
-                    !isAlwaysAllowed && selectedPackages.contains(appInfo.packageName)
-                  } else {
-                    isAlwaysAllowed || selectedPackages.contains(appInfo.packageName)
-                  }
-                val isSettingsGuarded =
-                  guardAndroidSettings && SETTINGS_GUARD_PACKAGES.contains(appInfo.packageName)
+            items(
+              items = filteredApps,
+              key = { it.packageName },
+              contentType = { "editor_app_row" },
+            ) { appInfo ->
+              val isAlwaysAllowed = alwaysAllowedPackages.contains(appInfo.packageName)
+              val isChecked =
+                if (isBlocklistMode) {
+                  !isAlwaysAllowed && selectedPackages.contains(appInfo.packageName)
+                } else {
+                  isAlwaysAllowed || selectedPackages.contains(appInfo.packageName)
+                }
+              val isSettingsGuarded =
+                guardAndroidSettings && SETTINGS_GUARD_PACKAGES.contains(appInfo.packageName)
+              val usageMs = usageMillisByPackage[appInfo.packageName] ?: 0L
+              val launchCount = drawerAppConfigs[appInfo.packageName]?.launchCount ?: 0
+              val usageHint =
+                if (sortMode == AppListSortMode.MOST_USED) {
+                  formatAppUsageLabel(usageMs, launchCount)
+                } else {
+                  null
+                }
 
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = !isAlwaysAllowed) {
+                      selectedPackages =
+                        if (isChecked) selectedPackages - appInfo.packageName
+                        else selectedPackages + appInfo.packageName
+                    }
+                    .testTag("editor_app_row_${appInfo.packageName}"),
+              ) {
                 Row(
-                  modifier =
-                    Modifier.fillMaxWidth()
-                      .clickable(enabled = !isAlwaysAllowed) {
-                        selectedPackages =
-                          if (isChecked) selectedPackages - appInfo.packageName
-                          else selectedPackages + appInfo.packageName
-                      }
-                      .padding(horizontal = 12.dp, vertical = 8.dp)
-                      .testTag("editor_app_row_${appInfo.packageName}"),
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -469,7 +648,9 @@ fun AppListEditorDialog(
                         when {
                           isSettingsGuarded -> "Guarded while locked"
                           isAlwaysAllowed -> "Pre-allowed exemption"
-                          isBlocklistMode && isChecked -> "Blocked"
+                          isBlocklistMode && isChecked ->
+                            if (usageHint != null) "$usageHint • Blocked" else "Blocked"
+                          usageHint != null -> "$usageHint • ${appInfo.packageName}"
                           else -> appInfo.packageName
                         },
                       style = MaterialTheme.typography.bodySmall,
@@ -478,6 +659,7 @@ fun AppListEditorDialog(
                           isSettingsGuarded || (isBlocklistMode && isChecked) ->
                             MaterialTheme.colorScheme.error
                           isAlwaysAllowed -> MaterialTheme.colorScheme.primary
+                          usageHint != null -> MaterialTheme.colorScheme.secondary
                           else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
                       maxLines = 1,
@@ -494,15 +676,16 @@ fun AppListEditorDialog(
                     },
                   )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
               }
             }
           }
         }
 
-        // Bottom Buttons
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+        // Pinned Compact Bottom Footer
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
           horizontalArrangement = Arrangement.End,
           verticalAlignment = Alignment.CenterVertically,
         ) {

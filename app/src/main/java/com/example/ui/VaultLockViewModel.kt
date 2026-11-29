@@ -77,6 +77,7 @@ data class VaultLockUiState(
   val drawerAppConfigs: Map<String, DrawerAppConfigEntity> = emptyMap(),
   val lockDayStats: List<LockDayStatEntity> = emptyList(),
   val usageComparisonReport: UsageComparisonReport = UsageComparisonReport(),
+  val appUsageMillisByPackage: Map<String, Long> = emptyMap(),
   val isLoadingUsageStats: Boolean = false,
 )
 
@@ -98,6 +99,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   private val boundaryClockFlow = MutableStateFlow(System.currentTimeMillis())
   private val preLockCountdownFlow = MutableStateFlow<Int?>(null)
   private val usageReportFlow = MutableStateFlow(UsageComparisonReport())
+  private val appUsageMillisFlow = MutableStateFlow<Map<String, Long>>(emptyMap())
   private val isLoadingUsageFlow = MutableStateFlow(false)
   private val usageRangeDaysFlow = MutableStateFlow(7)
   private var preLockCountdownJob: Job? = null
@@ -185,7 +187,9 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
   private val statsFlow =
-    combine(usageReportFlow, isLoadingUsageFlow) { report, loading -> report to loading }
+    combine(usageReportFlow, appUsageMillisFlow, isLoadingUsageFlow) { report, pkgUsage, loading ->
+      Triple(report, pkgUsage, loading)
+    }
 
   val uiState: StateFlow<VaultLockUiState> =
     combine(
@@ -237,7 +241,8 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         drawerAppConfigs = drawer.second,
         lockDayStats = drawer.third,
         usageComparisonReport = stats.first,
-        isLoadingUsageStats = stats.second,
+        appUsageMillisByPackage = stats.second,
+        isLoadingUsageStats = stats.third,
       )
     }.stateIn(
       scope = viewModelScope,
@@ -344,6 +349,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         refreshUsageStats(usageRangeDaysFlow.value)
       } else {
         usageReportFlow.value = UsageComparisonReport(selectedRangeDays = usageRangeDaysFlow.value)
+        appUsageMillisFlow.value = emptyMap()
       }
     }
   }
@@ -362,7 +368,9 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
             repo.setUsageBaseline(dailyMs, recordedAt)
           },
         )
+      val packageUsage = UsageStatsTracker.loadPackageUsageMillis(context = app, rangeDays = 30)
       usageReportFlow.value = report
+      appUsageMillisFlow.value = packageUsage
       isLoadingUsageFlow.value = false
     }
   }

@@ -6,6 +6,8 @@ import com.example.data.DrawerSortMode
 import com.example.data.InstalledAppInfo
 import com.example.domain.DrawerOrganizer
 import com.example.domain.DrawerTopItem
+import com.example.ui.components.AppListSortMode
+import com.example.ui.components.sortAppsForListEditor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -190,6 +192,31 @@ class DrawerOrganizerTest {
     assertEquals(
       listOf("A_com.charlie", "F_1", "A_com.delta", "F_2"),
       layout.visibleTopItems.map { it.stableKey },
+    )
+  }
+
+  @Test
+  fun `list editor sort toggles cleanly between alphabetical and most used`() {
+    val shuffled = sampleApps.reversed()
+    val alpha = sortAppsForListEditor(shuffled, AppListSortMode.ALPHABETICAL)
+    assertEquals(
+      listOf("com.alpha", "com.bravo", "com.charlie", "com.delta"),
+      alpha.map { it.packageName },
+    )
+
+    val usageMillis = mapOf("com.delta" to 3_600_000L, "com.bravo" to 600_000L)
+    val configs =
+      mapOf("com.charlie" to DrawerAppConfigEntity(packageName = "com.charlie", launchCount = 4))
+    val mostUsed =
+      sortAppsForListEditor(
+        apps = shuffled,
+        sortMode = AppListSortMode.MOST_USED,
+        usageMillisByPackage = usageMillis,
+        drawerAppConfigs = configs,
+      )
+    assertEquals(
+      listOf("com.delta", "com.bravo", "com.charlie", "com.alpha"),
+      mostUsed.map { it.packageName },
     )
   }
 }

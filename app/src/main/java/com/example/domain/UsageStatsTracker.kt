@@ -38,6 +38,30 @@ object UsageStatsTracker {
 
   private const val ONE_DAY_MILLIS = 86_400_000L
 
+  suspend fun loadPackageUsageMillis(
+    context: Context,
+    rangeDays: Int = 30,
+  ): Map<String, Long> =
+    withContext(Dispatchers.IO) {
+      if (!PermissionStatusHelper.hasUsageAccess(context)) {
+        return@withContext emptyMap()
+      }
+      val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+        ?: return@withContext emptyMap()
+      val now = System.currentTimeMillis()
+      val start = now - rangeDays.coerceAtLeast(1) * ONE_DAY_MILLIS
+      val aggregatedMap =
+        runCatching { usm.queryAndAggregateUsageStats(start, now) }.getOrNull().orEmpty()
+      buildMap(aggregatedMap.size) {
+        for ((pkg, stat) in aggregatedMap) {
+          val fg = stat.totalTimeInForeground
+          if (fg > 0L) {
+            put(pkg, fg)
+          }
+        }
+      }
+    }
+
   suspend fun loadReport(
     context: Context,
     rangeDays: Int,

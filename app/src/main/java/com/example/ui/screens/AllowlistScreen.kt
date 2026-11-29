@@ -387,6 +387,9 @@ fun AllowlistScreen(
       alwaysAllowedPackages = uiState.alwaysAllowedPackages,
       guardAndroidSettings = uiState.preferences.guardAndroidSettings,
       requiresPasswordToSave = false,
+      usageMillisByPackage = uiState.appUsageMillisByPackage,
+      drawerAppConfigs = uiState.drawerAppConfigs,
+      hasUsageAccess = uiState.systemStatus.isUsageAccessGranted,
       onDismiss = { showCreateDialog = false },
       onSave = { name, isBlocklistMode, selectedPackages, setAsDefault ->
         onCreateList(name, isBlocklistMode, selectedPackages, setAsDefault)
@@ -411,6 +414,9 @@ fun AllowlistScreen(
       alwaysAllowedPackages = uiState.alwaysAllowedPackages,
       guardAndroidSettings = uiState.preferences.guardAndroidSettings,
       requiresPasswordToSave = isEnforcing && hasPassword,
+      usageMillisByPackage = uiState.appUsageMillisByPackage,
+      drawerAppConfigs = uiState.drawerAppConfigs,
+      hasUsageAccess = uiState.systemStatus.isUsageAccessGranted,
       onDismiss = { editingList = null },
       onSave = { name, isBlocklistMode, selectedPackages, setAsDefault ->
         editingList = null

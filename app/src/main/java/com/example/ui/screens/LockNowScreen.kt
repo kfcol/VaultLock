@@ -1259,6 +1259,9 @@ fun LockNowScreen(
       alwaysAllowedPackages = uiState.alwaysAllowedPackages,
       guardAndroidSettings = uiState.preferences.guardAndroidSettings,
       requiresPasswordToSave = false,
+      usageMillisByPackage = uiState.appUsageMillisByPackage,
+      drawerAppConfigs = uiState.drawerAppConfigs,
+      hasUsageAccess = uiState.systemStatus.isUsageAccessGranted,
       onDismiss = { showCreateListDialog = false },
       onSave = { name, blocklistMode, packages, setAsDefault ->
         showCreateListDialog = false
@@ -1283,6 +1286,9 @@ fun LockNowScreen(
       alwaysAllowedPackages = uiState.alwaysAllowedPackages,
       guardAndroidSettings = uiState.preferences.guardAndroidSettings,
       requiresPasswordToSave = isEnforcing && hasPassword,
+      usageMillisByPackage = uiState.appUsageMillisByPackage,
+      drawerAppConfigs = uiState.drawerAppConfigs,
+      hasUsageAccess = uiState.systemStatus.isUsageAccessGranted,
       onDismiss = { editingList = null },
       onSave = { name, blocklistMode, packages, setAsDefault ->
         editingList = null
