@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.LockOpen
@@ -53,6 +55,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -79,6 +84,7 @@ import com.example.domain.Weekday
 import com.example.domain.formatMinutesAsTime
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.FirstLockSafetyDialog
+import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
 import com.example.ui.components.ZeroAllowedAppsWarningDialog
@@ -99,6 +105,10 @@ private sealed interface SchedulePasswordGate {
 
   data object DeactivateAll : SchedulePasswordGate
 }
+
+private fun effectiveScheduleScopeKey(schedule: ScheduleEntity): String =
+  if (schedule.isBlocklistMode) AllowlistScope.scheduleBlockedScopeKey(schedule.id)
+  else AllowlistScope.scheduleScopeKey(schedule.id)
 
 @Composable
 fun SchedulesScreen(
@@ -142,6 +152,7 @@ fun SchedulesScreen(
               lockAtStart = true,
               reminderMinutesBefore = 10,
               useCustomAllowlist = false,
+              isBlocklistMode = false,
             )
           showEditor = true
         },
@@ -171,7 +182,7 @@ fun SchedulesScreen(
             )
             Text(
               text =
-                "Recurring windows evaluated live by the Accessibility Service. Overnight windows (e.g. 10 PM – 7 AM) wrap cleanly across midnight.",
+                "Recurring windows evaluated live by the Accessibility Service. Choose Allowlist or Specific App Blocking per schedule.",
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -197,7 +208,7 @@ fun SchedulesScreen(
                 )
                 Text(
                   text =
-                    "Enable the required Accessibility Service in Setup so your active schedules can block non-allowed apps.",
+                    "Enable the required Accessibility Service in Setup so your active schedules can enforce locks.",
                   style = MaterialTheme.typography.bodyMedium,
                   color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f),
                 )
@@ -214,7 +225,7 @@ fun SchedulesScreen(
                 ) {
                   Icon(Icons.Filled.Build, contentDescription = null, modifier = Modifier.size(18.dp))
                   Spacer(Modifier.size(8.dp))
-                  Text("Complete Setup Settings")
+                  SingleLineFitText(text = "Complete Setup Settings")
                 }
               }
             }
@@ -239,7 +250,7 @@ fun SchedulesScreen(
             ) {
               Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(Modifier.size(8.dp))
-              Text("Deactivate All Active Locks (Password)")
+              SingleLineFitText(text = "Deactivate All Active Locks (Password)")
             }
           }
         }
@@ -269,7 +280,7 @@ fun SchedulesScreen(
                 )
                 Text(
                   text =
-                    "Tap + to add a daily bedtime lock, deep work block, or weekend focus window.",
+                    "Tap + to add a daily bedtime lock, deep work block, or specific app blocking window.",
                   style = MaterialTheme.typography.bodyMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -283,8 +294,8 @@ fun SchedulesScreen(
             contentType = { "schedule_card" },
           ) { schedule ->
             val isActiveNow = uiState.activeScheduleIds.contains(schedule.id)
-            val customAppCount =
-              uiState.allowedPackagesByScope[AllowlistScope.scheduleScopeKey(schedule.id)]?.size ?: 0
+            val customKey = effectiveScheduleScopeKey(schedule)
+            val customAppCount = uiState.allowedPackagesByScope[customKey]?.size ?: 0
             ScheduleCard(
               schedule = schedule,
               isActiveNow = isActiveNow,
@@ -294,7 +305,7 @@ fun SchedulesScreen(
                 showEditor = true
               },
               onOpenCustomAllowlist = {
-                onOpenScheduleAllowlist(AllowlistScope.scheduleScopeKey(schedule.id))
+                onOpenScheduleAllowlist(customKey)
               },
               onToggle = { enabled ->
                 if (!enabled && isActiveNow && hasPassword) {
@@ -302,7 +313,7 @@ fun SchedulesScreen(
                   passwordGate = SchedulePasswordGate.ToggleOff(schedule)
                 } else if (enabled &&
                   uiState.preferences.warnZeroAllowedApps &&
-                  resolveScheduleAllowedCount(schedule, copyAllowlist = false, uiState = uiState) == 0
+                  resolveScheduleAppCount(schedule, copyAllowlist = false, uiState = uiState) == 0
                 ) {
                   pendingZeroWarningAction = PendingFirstScheduleAction.Enable(schedule.id)
                 } else if (enabled && !uiState.preferences.hasConfirmedFirstLockWarning) {
@@ -333,23 +344,34 @@ fun SchedulesScreen(
     val currentInitial = editingSchedule!!
     val isEditingActive =
       currentInitial.id != 0L && uiState.activeScheduleIds.contains(currentInitial.id)
-    val customCount =
+    val customAllowedCount =
       if (currentInitial.id != 0L) {
         uiState.allowedPackagesByScope[AllowlistScope.scheduleScopeKey(currentInitial.id)]?.size ?: 0
+      } else {
+        0
+      }
+    val customBlockedCount =
+      if (currentInitial.id != 0L) {
+        uiState.allowedPackagesByScope[AllowlistScope.scheduleBlockedScopeKey(currentInitial.id)]?.size
+          ?: 0
       } else {
         0
       }
 
     ScheduleEditorDialog(
       initial = currentInitial,
-      customAllowlistCount = customCount,
+      customAllowedCount = customAllowedCount,
+      customBlockedCount = customBlockedCount,
       notificationsGranted = uiState.systemStatus.isNotificationsGranted,
       requiresPasswordToSave = isEditingActive && hasPassword,
       onOpenCustomAllowlist =
         if (currentInitial.id != 0L) {
-          {
+          { blocklistMode ->
             showEditor = false
-            onOpenScheduleAllowlist(AllowlistScope.scheduleScopeKey(currentInitial.id))
+            val targetKey =
+              if (blocklistMode) AllowlistScope.scheduleBlockedScopeKey(currentInitial.id)
+              else AllowlistScope.scheduleScopeKey(currentInitial.id)
+            onOpenScheduleAllowlist(targetKey)
           }
         } else {
           null
@@ -362,7 +384,7 @@ fun SchedulesScreen(
           passwordGate = SchedulePasswordGate.SaveEdit(updated, copyAllowlist)
         } else if (updated.enabled &&
           uiState.preferences.warnZeroAllowedApps &&
-          resolveScheduleAllowedCount(updated, copyAllowlist = copyAllowlist, uiState = uiState) == 0
+          resolveScheduleAppCount(updated, copyAllowlist = copyAllowlist, uiState = uiState) == 0
         ) {
           showEditor = false
           pendingZeroWarningAction = PendingFirstScheduleAction.Save(updated, copyAllowlist)
@@ -444,8 +466,15 @@ fun SchedulesScreen(
 
   val zeroWarningAction = pendingZeroWarningAction
   if (zeroWarningAction != null) {
+    val targetIsBlocklist =
+      when (zeroWarningAction) {
+        is PendingFirstScheduleAction.Save -> zeroWarningAction.schedule.isBlocklistMode
+        is PendingFirstScheduleAction.Enable ->
+          uiState.schedules.find { it.id == zeroWarningAction.id }?.isBlocklistMode == true
+      }
     ZeroAllowedAppsWarningDialog(
       allowEmergencyAndKeyboards = uiState.preferences.allowEmergencyAndKeyboards,
+      isBlocklistMode = targetIsBlocklist,
       onProceed = { doNotShowAgain ->
         pendingZeroWarningAction = null
         if (doNotShowAgain) {
@@ -468,15 +497,21 @@ fun SchedulesScreen(
 
   val firstAction = pendingFirstLockAction
   if (firstAction != null) {
-    val allowedForScheduleCount =
+    val (allowedForScheduleCount, isBlocklist) =
       when (firstAction) {
         is PendingFirstScheduleAction.Save ->
-          resolveScheduleAllowedCount(firstAction.schedule, firstAction.copyAllowlist, uiState)
+          resolveScheduleAppCount(firstAction.schedule, firstAction.copyAllowlist, uiState) to
+            firstAction.schedule.isBlocklistMode
         is PendingFirstScheduleAction.Enable -> {
           val target = uiState.schedules.find { it.id == firstAction.id }
-          if (target != null) resolveScheduleAllowedCount(target, false, uiState)
-          else if (uiState.preferences.separateAllowlists) uiState.scheduledAllowedPackages.size
-          else uiState.lockNowAllowedPackages.size
+          if (target != null) {
+            resolveScheduleAppCount(target, false, uiState) to target.isBlocklistMode
+          } else {
+            val count =
+              if (uiState.preferences.separateAllowlists) uiState.scheduledAllowedPackages.size
+              else uiState.lockNowAllowedPackages.size
+            count to false
+          }
         }
       }
     FirstLockSafetyDialog(
@@ -493,6 +528,7 @@ fun SchedulesScreen(
       separateAllowlists = uiState.preferences.separateAllowlists,
       lockAtScheduleStart = uiState.preferences.lockAtScheduleStart,
       preferDeviceAdminLock = uiState.preferences.preferDeviceAdminLock,
+      isBlocklistMode = isBlocklist,
       onConfirmYes = {
         onMarkFirstLockConfirmed()
         when (firstAction) {
@@ -549,7 +585,7 @@ private fun ScheduleCard(
       ) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
           modifier = Modifier.weight(1f),
         ) {
           Text(
@@ -557,6 +593,7 @@ private fun ScheduleCard(
             style = MaterialTheme.typography.titleMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
           )
           if (isActiveNow) {
             StatusPill(
@@ -564,6 +601,14 @@ private fun ScheduleCard(
               containerColor = MaterialTheme.colorScheme.tertiaryContainer,
               contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
               dotColor = MaterialTheme.colorScheme.tertiary,
+            )
+          }
+          if (schedule.isBlocklistMode) {
+            StatusPill(
+              text = "BLOCKLIST",
+              containerColor = MaterialTheme.colorScheme.errorContainer,
+              contentColor = MaterialTheme.colorScheme.onErrorContainer,
+              dotColor = MaterialTheme.colorScheme.error,
             )
           }
         }
@@ -591,7 +636,7 @@ private fun ScheduleCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Text(
+        SingleLineFitText(
           text =
             "${formatMinutesAsTime(schedule.startMinutes)} → ${formatMinutesAsTime(schedule.endMinutes)}",
           style = MaterialTheme.typography.titleLarge,
@@ -615,7 +660,7 @@ private fun ScheduleCard(
                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier.size(13.dp),
               )
-              Text(
+              SingleLineFitText(
                 text = "Next day",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -625,7 +670,7 @@ private fun ScheduleCard(
         }
       }
 
-      // 7-day pill row
+      // Responsive 7-day pill row
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -634,23 +679,30 @@ private fun ScheduleCard(
           val selected = Weekday.isDaySelected(schedule.daysMask, day)
           Box(
             contentAlignment = Alignment.Center,
-            modifier =
-              Modifier.size(30.dp)
-                .clip(CircleShape)
-                .background(
-                  if (selected && schedule.enabled) MaterialTheme.colorScheme.primary
-                  else if (selected) MaterialTheme.colorScheme.surfaceContainerHigh
-                  else MaterialTheme.colorScheme.surface
-                ),
+            modifier = Modifier.weight(1f),
           ) {
-            Text(
-              text = day.singleChar,
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.Bold,
-              color =
-                if (selected && schedule.enabled) MaterialTheme.colorScheme.onPrimary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier =
+                Modifier.widthIn(max = 32.dp)
+                  .fillMaxWidth()
+                  .aspectRatio(1f)
+                  .clip(CircleShape)
+                  .background(
+                    if (selected && schedule.enabled) MaterialTheme.colorScheme.primary
+                    else if (selected) MaterialTheme.colorScheme.surfaceContainerHigh
+                    else MaterialTheme.colorScheme.surface
+                  ),
+            ) {
+              SingleLineFitText(
+                text = day.singleChar,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color =
+                  if (selected && schedule.enabled) MaterialTheme.colorScheme.onPrimary
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
           }
         }
       }
@@ -659,7 +711,9 @@ private fun ScheduleCard(
         Surface(
           onClick = onOpenCustomAllowlist,
           shape = RoundedCornerShape(10.dp),
-          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+          color =
+            if (schedule.isBlocklistMode) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
           modifier = Modifier.testTag("schedule_custom_profile_chip_${schedule.id}"),
         ) {
           Row(
@@ -668,15 +722,24 @@ private fun ScheduleCard(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
           ) {
             Icon(
-              imageVector = Icons.Filled.Apps,
+              imageVector = if (schedule.isBlocklistMode) Icons.Filled.Block else Icons.Filled.Apps,
               contentDescription = null,
-              tint = MaterialTheme.colorScheme.onPrimaryContainer,
+              tint =
+                if (schedule.isBlocklistMode) MaterialTheme.colorScheme.onErrorContainer
+                else MaterialTheme.colorScheme.onPrimaryContainer,
               modifier = Modifier.size(15.dp),
             )
-            Text(
-              text = "Custom App Profile ($customProfileAppCount apps) • Tap to edit",
+            SingleLineFitText(
+              text =
+                if (schedule.isBlocklistMode) {
+                  "Blocked Apps Profile ($customProfileAppCount) • Edit"
+                } else {
+                  "Custom App Profile ($customProfileAppCount apps) • Edit"
+                },
               style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.onPrimaryContainer,
+              color =
+                if (schedule.isBlocklistMode) MaterialTheme.colorScheme.onErrorContainer
+                else MaterialTheme.colorScheme.onPrimaryContainer,
             )
           }
         }
@@ -708,10 +771,11 @@ private fun ScheduleCard(
 @Composable
 private fun ScheduleEditorDialog(
   initial: ScheduleEntity,
-  customAllowlistCount: Int,
+  customAllowedCount: Int,
+  customBlockedCount: Int,
   notificationsGranted: Boolean,
   requiresPasswordToSave: Boolean,
-  onOpenCustomAllowlist: (() -> Unit)?,
+  onOpenCustomAllowlist: ((isBlocklistMode: Boolean) -> Unit)?,
   onDismiss: () -> Unit,
   onSave: (ScheduleEntity, Boolean) -> Unit,
 ) {
@@ -721,8 +785,10 @@ private fun ScheduleEditorDialog(
   var endMinutes by remember { mutableIntStateOf(initial.endMinutes) }
   var lockAtStart by remember { mutableStateOf(initial.lockAtStart) }
   var reminderMinutesBefore by remember { mutableIntStateOf(initial.reminderMinutesBefore.coerceIn(0, 120)) }
+  var isBlocklistMode by remember { mutableStateOf(initial.isBlocklistMode) }
   var useCustomAllowlist by remember { mutableStateOf(initial.useCustomAllowlist) }
-  var copyCurrentOnEnable by remember { mutableStateOf(customAllowlistCount == 0) }
+  val activeCustomCount = if (isBlocklistMode) customBlockedCount else customAllowedCount
+  var copyCurrentOnEnable by remember(isBlocklistMode) { mutableStateOf(activeCustomCount == 0) }
   var pickingStart by remember { mutableStateOf<Boolean?>(null) }
 
   val reminderPresets = listOf(0, 5, 10, 15, 30, 60)
@@ -766,8 +832,11 @@ private fun ScheduleEditorDialog(
             shape = RoundedCornerShape(12.dp),
           ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-              Text("Start", style = MaterialTheme.typography.labelSmall)
-              Text(formatMinutesAsTime(startMinutes), style = MaterialTheme.typography.titleMedium)
+              SingleLineFitText("Start", style = MaterialTheme.typography.labelSmall)
+              SingleLineFitText(
+                formatMinutesAsTime(startMinutes),
+                style = MaterialTheme.typography.titleMedium,
+              )
             }
           }
           OutlinedButton(
@@ -776,8 +845,11 @@ private fun ScheduleEditorDialog(
             shape = RoundedCornerShape(12.dp),
           ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-              Text("End", style = MaterialTheme.typography.labelSmall)
-              Text(formatMinutesAsTime(endMinutes), style = MaterialTheme.typography.titleMedium)
+              SingleLineFitText("End", style = MaterialTheme.typography.labelSmall)
+              SingleLineFitText(
+                formatMinutesAsTime(endMinutes),
+                style = MaterialTheme.typography.titleMedium,
+              )
             }
           }
         }
@@ -791,13 +863,19 @@ private fun ScheduleEditorDialog(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Row(
+          FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            TextButton(onClick = { daysMask = Weekday.ALL_DAYS_MASK }) { Text("Every day") }
-            TextButton(onClick = { daysMask = Weekday.WEEKDAYS_MASK }) { Text("Weekdays") }
-            TextButton(onClick = { daysMask = Weekday.WEEKENDS_MASK }) { Text("Weekends") }
+            TextButton(onClick = { daysMask = Weekday.ALL_DAYS_MASK }) {
+              SingleLineFitText("Every day")
+            }
+            TextButton(onClick = { daysMask = Weekday.WEEKDAYS_MASK }) {
+              SingleLineFitText("Weekdays")
+            }
+            TextButton(onClick = { daysMask = Weekday.WEEKENDS_MASK }) {
+              SingleLineFitText("Weekends")
+            }
           }
 
           FlowRow(
@@ -809,9 +887,49 @@ private fun ScheduleEditorDialog(
               FilterChip(
                 selected = selected,
                 onClick = { daysMask = Weekday.toggleDay(daysMask, day) },
-                label = { Text(day.shortName) },
+                label = { SingleLineFitText(day.shortName) },
               )
             }
+          }
+        }
+
+        // Locking Mode Selector (Allowlist vs Specific App Blocking)
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = MaterialTheme.colorScheme.surfaceContainerHigh,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text("Locking Mode", style = MaterialTheme.typography.titleMedium)
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+              SegmentedButton(
+                selected = !isBlocklistMode,
+                onClick = { isBlocklistMode = false },
+                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                label = { SingleLineFitText("Allowlist") },
+                modifier = Modifier.testTag("schedule_mode_allowlist"),
+              )
+              SegmentedButton(
+                selected = isBlocklistMode,
+                onClick = { isBlocklistMode = true },
+                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                label = { SingleLineFitText("Block Specific") },
+                modifier = Modifier.testTag("schedule_mode_blocklist"),
+              )
+            }
+            Text(
+              text =
+                if (isBlocklistMode) {
+                  "Specific App Blocking: use your entire phone like normal except the specific apps on this schedule's blocklist."
+                } else {
+                  "Allowlist: only allowed apps work during this schedule; all others lock the screen."
+                },
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
           }
         }
 
@@ -836,19 +954,26 @@ private fun ScheduleEditorDialog(
                   horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                   Icon(
-                    imageVector = Icons.Filled.Apps,
+                    imageVector = if (isBlocklistMode) Icons.Filled.Block else Icons.Filled.Apps,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint =
+                      if (isBlocklistMode) MaterialTheme.colorScheme.error
+                      else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp),
                   )
                   Text("Custom App Profile", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
                   text =
-                    if (useCustomAllowlist) {
-                      "This schedule uses its own dedicated allowlist."
-                    } else {
-                      "Uses your shared or global Scheduled allowlist."
+                    when {
+                      useCustomAllowlist && isBlocklistMode ->
+                        "This schedule uses its own dedicated blocked apps list."
+                      useCustomAllowlist ->
+                        "This schedule uses its own dedicated allowlist."
+                      isBlocklistMode ->
+                        "Uses your shared Scheduled Blocked list."
+                      else ->
+                        "Uses your shared or global Scheduled allowlist."
                     },
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -867,7 +992,7 @@ private fun ScheduleEditorDialog(
               exit = fadeOut() + shrinkVertically(),
             ) {
               Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (customAllowlistCount == 0) {
+                if (activeCustomCount == 0) {
                   Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier =
@@ -880,24 +1005,37 @@ private fun ScheduleEditorDialog(
                       onCheckedChange = { copyCurrentOnEnable = it },
                     )
                     Text(
-                      text = "Copy currently allowed apps into this profile",
+                      text =
+                        if (isBlocklistMode) "Copy currently blocked apps into this profile"
+                        else "Copy currently allowed apps into this profile",
                       style = MaterialTheme.typography.bodySmall,
                     )
                   }
                 }
-                if (onOpenCustomAllowlist != null && initial.useCustomAllowlist) {
+                if (onOpenCustomAllowlist != null &&
+                  initial.useCustomAllowlist &&
+                  initial.isBlocklistMode == isBlocklistMode
+                ) {
                   OutlinedButton(
-                    onClick = onOpenCustomAllowlist,
+                    onClick = { onOpenCustomAllowlist(isBlocklistMode) },
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth().testTag("schedule_edit_custom_apps_button"),
                   ) {
-                    Icon(Icons.Filled.Apps, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(
+                      imageVector = if (isBlocklistMode) Icons.Filled.Block else Icons.Filled.Apps,
+                      contentDescription = null,
+                      modifier = Modifier.size(16.dp),
+                    )
                     Spacer(Modifier.size(6.dp))
-                    Text("Edit Custom Apps ($customAllowlistCount)")
+                    SingleLineFitText(
+                      text =
+                        if (isBlocklistMode) "Edit Blocked Apps ($activeCustomCount)"
+                        else "Edit Custom Apps ($activeCustomCount)"
+                    )
                   }
                 } else {
                   Text(
-                    text = "After saving, pick apps for this schedule in the Allowlist tab.",
+                    text = "After saving, configure this schedule's apps in the Apps tab.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                   )
@@ -1022,13 +1160,14 @@ private fun ScheduleEditorDialog(
               lockAtStart = lockAtStart,
               reminderMinutesBefore = reminderMinutesBefore.coerceIn(0, 120),
               useCustomAllowlist = useCustomAllowlist,
+              isBlocklistMode = isBlocklistMode,
             ),
-            useCustomAllowlist && customAllowlistCount == 0 && copyCurrentOnEnable,
+            useCustomAllowlist && activeCustomCount == 0 && copyCurrentOnEnable,
           )
         },
         modifier = Modifier.testTag("save_schedule_button"),
       ) {
-        Text("Save")
+        SingleLineFitText(text = "Save")
       }
     },
     dismissButton = {
@@ -1077,18 +1216,24 @@ private fun formatReminderLabel(minutes: Int): String {
   }
 }
 
-private fun resolveScheduleAllowedCount(
+private fun resolveScheduleAppCount(
   schedule: ScheduleEntity,
   copyAllowlist: Boolean,
   uiState: VaultLockUiState,
 ): Int {
   val sharedOrScheduledCount =
-    if (uiState.preferences.separateAllowlists) uiState.scheduledAllowedPackages.size
-    else uiState.lockNowAllowedPackages.size
+    when {
+      schedule.isBlocklistMode && uiState.preferences.separateAllowlists ->
+        uiState.scheduledBlockedPackages.size
+      schedule.isBlocklistMode -> uiState.lockNowBlockedPackages.size
+      uiState.preferences.separateAllowlists -> uiState.scheduledAllowedPackages.size
+      else -> uiState.lockNowAllowedPackages.size
+    }
+  val customKey = effectiveScheduleScopeKey(schedule)
   return when {
     schedule.useCustomAllowlist && copyAllowlist -> sharedOrScheduledCount
     schedule.useCustomAllowlist && schedule.id != 0L ->
-      uiState.allowedPackagesByScope[AllowlistScope.scheduleScopeKey(schedule.id)]?.size ?: 0
+      uiState.allowedPackagesByScope[customKey]?.size ?: 0
     schedule.useCustomAllowlist -> 0
     else -> sharedOrScheduledCount
   }

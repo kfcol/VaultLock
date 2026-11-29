@@ -3,6 +3,7 @@ package com.example.domain
 import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.AlarmManager
+import android.app.AppOpsManager
 import android.app.KeyguardManager
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
@@ -10,6 +11,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
+import android.os.Process
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 import androidx.core.app.NotificationManagerCompat
@@ -24,6 +26,7 @@ data class SystemStatusSnapshot(
   val isIgnoringBatteryOptimizations: Boolean = false,
   val canScheduleExactAlarms: Boolean = true,
   val isDeviceLockSecure: Boolean = true,
+  val isUsageAccessGranted: Boolean = false,
   val supportsGlobalLockAction: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P,
 ) {
   val canEnforceLock: Boolean
@@ -42,6 +45,7 @@ object PermissionStatusHelper {
       isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations(context),
       canScheduleExactAlarms = canScheduleExactAlarms(context),
       isDeviceLockSecure = isDeviceSecure(context),
+      isUsageAccessGranted = hasUsageAccess(context),
       supportsGlobalLockAction = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P,
     )
   }
@@ -100,5 +104,33 @@ object PermissionStatusHelper {
   fun isDeviceSecure(context: Context): Boolean {
     val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return true
     return km.isDeviceSecure
+  }
+
+  fun hasUsageAccess(context: Context): Boolean {
+    return runCatching {
+      val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
+        ?: return@runCatching false
+      val mode =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          appOps.unsafeCheckOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            context.packageName,
+          )
+        } else {
+          @Suppress("DEPRECATION")
+          appOps.checkOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            context.packageName,
+          )
+        }
+      if (mode == AppOpsManager.MODE_DEFAULT) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.PACKAGE_USAGE_STATS) ==
+          PackageManager.PERMISSION_GRANTED
+      } else {
+        mode == AppOpsManager.MODE_ALLOWED
+      }
+    }.getOrDefault(false)
   }
 }

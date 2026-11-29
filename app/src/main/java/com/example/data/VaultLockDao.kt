@@ -62,10 +62,10 @@ interface VaultLockDao {
   @Query("DELETE FROM schedules")
   suspend fun deleteAllSchedules()
 
-  @Query("UPDATE schedules SET enabled = :enabled WHERE id = :id")
-  suspend fun setScheduleEnabled(id: Long, enabled: Boolean)
+  @Query("UPDATE schedules SET enabled = :enabled, enabledSinceMillis = :enabledSinceMillis WHERE id = :id")
+  suspend fun setScheduleEnabled(id: Long, enabled: Boolean, enabledSinceMillis: Long)
 
-  @Query("UPDATE schedules SET enabled = 0 WHERE enabled = 1")
+  @Query("UPDATE schedules SET enabled = 0, enabledSinceMillis = 0 WHERE enabled = 1")
   suspend fun disableAllSchedules()
 
   @Query("SELECT * FROM lock_session WHERE id = 1 LIMIT 1")
@@ -96,6 +96,9 @@ interface VaultLockDao {
   @Query("UPDATE drawer_folders SET name = :name WHERE id = :folderId")
   suspend fun renameDrawerFolder(folderId: Long, name: String)
 
+  @Query("UPDATE drawer_folders SET isHidden = :hidden WHERE id = :folderId")
+  suspend fun setDrawerFolderHidden(folderId: Long, hidden: Boolean)
+
   @Query("DELETE FROM drawer_folders WHERE id = :folderId")
   suspend fun deleteDrawerFolderById(folderId: Long)
 
@@ -123,17 +126,38 @@ interface VaultLockDao {
   @Query("DELETE FROM drawer_app_configs")
   suspend fun deleteAllDrawerAppConfigs()
 
+  // Lock Stats & Consistency
+  @Query("SELECT * FROM lock_day_stats ORDER BY dayKey ASC")
+  fun observeLockDayStats(): Flow<List<LockDayStatEntity>>
+
+  @Query("SELECT * FROM lock_day_stats ORDER BY dayKey ASC")
+  suspend fun getLockDayStats(): List<LockDayStatEntity>
+
+  @Query("SELECT * FROM lock_day_stats WHERE dayKey = :dayKey LIMIT 1")
+  suspend fun getLockDayStat(dayKey: String): LockDayStatEntity?
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertLockDayStat(stat: LockDayStatEntity)
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertAllLockDayStats(stats: List<LockDayStatEntity>)
+
+  @Query("DELETE FROM lock_day_stats")
+  suspend fun deleteAllLockDayStats()
+
   @Transaction
   suspend fun restoreBackupTransaction(
     schedules: List<ScheduleEntity>,
     allowedApps: List<AllowedAppEntity>,
     drawerFolders: List<DrawerFolderEntity>,
     drawerAppConfigs: List<DrawerAppConfigEntity>,
+    lockDayStats: List<LockDayStatEntity>,
   ) {
     deleteAllDrawerAppConfigs()
     deleteAllDrawerFolders()
     deleteAllAllowedAppsEverywhere()
     deleteAllSchedules()
+    deleteAllLockDayStats()
 
     val folderIdMap = HashMap<Long, Long>()
     for (folder in drawerFolders) {
@@ -157,16 +181,26 @@ interface VaultLockDao {
 
     val remappedAllowedApps =
       allowedApps.mapNotNull { entry ->
-        val parsedScheduleId = AllowlistScope.parseScheduleId(entry.scope)
-        if (parsedScheduleId != null) {
-          val newScheduleId = scheduleIdMap[parsedScheduleId] ?: return@mapNotNull null
-          entry.copy(scope = AllowlistScope.scheduleScopeKey(newScheduleId))
-        } else {
-          entry
+        val parsedAllowedId = AllowlistScope.parseScheduleId(entry.scope)
+        val parsedBlockedId = AllowlistScope.parseBlockedScheduleId(entry.scope)
+        when {
+          parsedAllowedId != null -> {
+            val newScheduleId = scheduleIdMap[parsedAllowedId] ?: return@mapNotNull null
+            entry.copy(scope = AllowlistScope.scheduleScopeKey(newScheduleId))
+          }
+          parsedBlockedId != null -> {
+            val newScheduleId = scheduleIdMap[parsedBlockedId] ?: return@mapNotNull null
+            entry.copy(scope = AllowlistScope.scheduleBlockedScopeKey(newScheduleId))
+          }
+          else -> entry
         }
       }
     if (remappedAllowedApps.isNotEmpty()) {
       insertAllowedApps(remappedAllowedApps)
+    }
+
+    if (lockDayStats.isNotEmpty()) {
+      insertAllLockDayStats(lockDayStats)
     }
   }
 }

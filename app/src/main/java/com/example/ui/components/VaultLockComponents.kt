@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -34,6 +35,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -49,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -56,17 +59,101 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+
+/**
+ * Single-line auto-fitting text that prevents wrapping or awkward truncation on narrow
+ * displays (320–360dp) and enlarged system font sizes by scaling down cleanly to [minFontSizeRatio].
+ */
+@Composable
+fun SingleLineFitText(
+  text: String,
+  modifier: Modifier = Modifier,
+  style: TextStyle = LocalTextStyle.current,
+  color: Color = Color.Unspecified,
+  fontWeight: FontWeight? = null,
+  textAlign: TextAlign? = null,
+  minFontSizeRatio: Float = 0.72f,
+) {
+  var multiplier by remember(text, style) { mutableFloatStateOf(1f) }
+  var readyToDraw by remember(text, style) { mutableStateOf(false) }
+
+  val baseFontSize = if (style.fontSize.isSpecified) style.fontSize else MaterialTheme.typography.labelLarge.fontSize
+  val scaledStyle = style.copy(fontSize = baseFontSize * multiplier)
+
+  Text(
+    text = text,
+    style = scaledStyle,
+    color = color,
+    fontWeight = fontWeight,
+    textAlign = textAlign,
+    maxLines = 1,
+    softWrap = false,
+    overflow = TextOverflow.Ellipsis,
+    onTextLayout = { result ->
+      if (result.didOverflowWidth && multiplier > minFontSizeRatio) {
+        multiplier = (multiplier * 0.91f).coerceAtLeast(minFontSizeRatio)
+      } else {
+        readyToDraw = true
+      }
+    },
+    modifier =
+      modifier.drawWithContent {
+        if (readyToDraw || multiplier <= minFontSizeRatio) {
+          drawContent()
+        }
+      },
+  )
+}
+
+/**
+ * Places two actions side by side when horizontal space allows, or stacks them cleanly
+ * on narrow phones (< 350.dp) so button labels never wrap awkwardly.
+ */
+@Composable
+fun AdaptiveButtonRow(
+  modifier: Modifier = Modifier,
+  horizontalSpacing: Dp = 10.dp,
+  verticalSpacing: Dp = 8.dp,
+  stackBreakpoint: Dp = 330.dp,
+  first: @Composable (Modifier) -> Unit,
+  second: @Composable (Modifier) -> Unit,
+) {
+  BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+    if (maxWidth < stackBreakpoint) {
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(verticalSpacing),
+      ) {
+        first(Modifier.fillMaxWidth())
+        second(Modifier.fillMaxWidth())
+      }
+    } else {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        first(Modifier.weight(1f))
+        second(Modifier.weight(1f))
+      }
+    }
+  }
+}
 
 private object AppIconCache {
   private val cache = LruCache<String, ImageBitmap>(250)
@@ -156,7 +243,7 @@ fun StatusPill(
       if (dotColor != null) {
         Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
       }
-      Text(
+      SingleLineFitText(
         text = text,
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.SemiBold,
@@ -226,7 +313,7 @@ fun HoldToActionButton(
         contentAlignment = Alignment.Center,
         modifier = Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 16.dp),
       ) {
-        Text(
+        SingleLineFitText(
           text = if (isPressed) holdingText else idleText,
           style = MaterialTheme.typography.labelLarge,
           color =
@@ -497,6 +584,7 @@ fun FirstLockSafetyDialog(
   separateAllowlists: Boolean,
   lockAtScheduleStart: Boolean,
   preferDeviceAdminLock: Boolean,
+  isBlocklistMode: Boolean = false,
   onConfirmYes: () -> Unit,
   onDismissNo: () -> Unit,
 ) {
@@ -543,16 +631,21 @@ fun FirstLockSafetyDialog(
                 if (allowEmergencyAndKeyboards) {
                   "Emergency Calls & Keyboards ON ($emergencyAndKeyboardCount)"
                 } else {
-                  "None (0 pre-allowed — Phone, Dialer, Settings & Keyboards blocked unless added)"
+                  "None (0 pre-allowed — Phone, Dialer, Settings & Keyboards blocked unless allowed)"
                 },
-              highlightWarning = !allowEmergencyAndKeyboards,
+              highlightWarning = !allowEmergencyAndKeyboards && !isBlocklistMode,
             )
             RuleSummaryRow(
-              label = "Allowlist",
+              label = if (isBlocklistMode) "Specific App Blocking" else "Allowlist",
               value =
-                if (allowedCount == 0) "0 apps allowed right now"
-                else "$allowedCount allowed apps",
-              highlightWarning = allowedCount == 0 && !allowEmergencyAndKeyboards,
+                if (isBlocklistMode) {
+                  if (allowedCount == 0) "0 blocked apps selected (all normal apps stay open)"
+                  else "$allowedCount blocked apps — everything else remains usable"
+                } else {
+                  if (allowedCount == 0) "0 apps allowed right now"
+                  else "$allowedCount allowed apps"
+                },
+              highlightWarning = !isBlocklistMode && allowedCount == 0 && !allowEmergencyAndKeyboards,
             )
             RuleSummaryRow(
               label = "Deactivation Password",
@@ -560,14 +653,14 @@ fun FirstLockSafetyDialog(
                 if (hasDeactivationPassword) {
                   "Enabled (can unlock all locks from notification drawer)"
                 } else {
-                  "NOT SET — No emergency password initiated. To add one later, open the Settings tab before locking."
+                  "NOT SET — No deactivation password enabled. To add one later, open Settings → Advanced Settings before locking."
                 },
               highlightWarning = !hasDeactivationPassword,
             )
             RuleSummaryRow(
               label = "Behavior",
               value =
-                "Separate allowlists: ${if (separateAllowlists) "ON" else "OFF"} • " +
+                "Separate lists: ${if (separateAllowlists) "ON" else "OFF"} • " +
                   "Schedule auto-lock: ${if (lockAtScheduleStart) "ON" else "OFF"} • " +
                   "Method: ${if (preferDeviceAdminLock) "Device Admin" else "Accessibility"}",
               highlightWarning = false,
@@ -642,6 +735,7 @@ private fun RuleSummaryRow(
 @Composable
 fun ZeroAllowedAppsWarningDialog(
   allowEmergencyAndKeyboards: Boolean,
+  isBlocklistMode: Boolean = false,
   onProceed: (doNotShowAgain: Boolean) -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -658,19 +752,31 @@ fun ZeroAllowedAppsWarningDialog(
     },
     title = {
       Text(
-        text = "Zero Allowed Apps",
+        text = if (isBlocklistMode) "Zero Blocked Apps" else "Zero Allowed Apps",
         style = MaterialTheme.typography.titleLarge,
       )
     },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-          text = "Warning: You have zero allowed apps. Do you want to proceed?",
+          text =
+            if (isBlocklistMode) {
+              "Warning: You have zero blocked apps selected. Do you want to proceed?"
+            } else {
+              "Warning: You have zero allowed apps. Do you want to proceed?"
+            },
           style = MaterialTheme.typography.bodyLarge,
           fontWeight = FontWeight.SemiBold,
           color = MaterialTheme.colorScheme.onSurface,
         )
-        if (!allowEmergencyAndKeyboards) {
+        if (isBlocklistMode) {
+          Text(
+            text =
+              "Specific App Blocking is ON. With 0 apps on your blocklist, your phone's regular apps will remain usable until you add apps to block in Apps → Blocked List.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        } else if (!allowEmergencyAndKeyboards) {
           Surface(
             shape = RoundedCornerShape(10.dp),
             color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
@@ -739,4 +845,3 @@ fun ZeroAllowedAppsWarningDialog(
     },
   )
 }
-

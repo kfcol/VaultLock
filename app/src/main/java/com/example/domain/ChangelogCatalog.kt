@@ -12,10 +12,36 @@ object ChangelogCatalog {
   val entries: List<ChangelogEntry> =
     listOf(
       ChangelogEntry(
+        versionLabel = "Update 10",
+        dateLabel = "Nov 28, 2026",
+        title = "Seamless Updates & Deferred Schedule Lock",
+        isLatest = true,
+        highlights =
+          listOf(
+            "Added \"Wait to lock until app closes\" in Advanced Settings (off by default) so activating a schedule whose window is already active keeps Allagí open until you leave or close it.",
+            "Preserved existing settings, lock stats, schedules, folders, and allowlists across app updates without triggering reconfiguration prompts.",
+            "Enforced consistent APK signing and incremented app versionCode so GitHub Actions updates install cleanly in place.",
+          ),
+      ),
+      ChangelogEntry(
+        versionLabel = "Update 9",
+        dateLabel = "Nov 28, 2026",
+        title = "Stats Tracker, Specific App Blocking & Face Unlock Guard",
+        isLatest = false,
+        highlights =
+          listOf(
+            "Added the new Stats tab with daily lock streaks, weekly focus charts, unbroken schedule consistency milestones, real Usage Stats app breakdowns, and Before-vs-After daily usage comparisons.",
+            "Added Specific App Blocking (negative lock mode) to both Lock Now and Schedules so everything works except specifically blocked apps.",
+            "Upgraded Notification Drawer Layout with hidden folders, unified ordering of folders above/between/under apps, and moved drawer unhiding strictly into app Settings.",
+            "Reorganized Settings with dedicated Cosmetics (Drawer Layout, Themes, Widgets/Tile) and Advanced Settings sub-pages instead of inline dropdowns.",
+            "Added Disable Face Unlock while locked (via Device Admin), automatic persistence across phone shutdowns/reboots, and adaptive text & button sizing across narrow and wide screens.",
+          ),
+      ),
+      ChangelogEntry(
         versionLabel = "Update 8",
         dateLabel = "Nov 27, 2026",
         title = "Widgets, Quick Tile, Safety Warnings & Backups",
-        isLatest = true,
+        isLatest = false,
         highlights =
           listOf(
             "Added Android Quick Settings tile and 1×1 Compact & 3×1 Bar Home Screen Widgets that support either one-tap preset durations or a quick popup menu.",

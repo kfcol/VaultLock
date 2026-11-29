@@ -1,0 +1,723 @@
+package com.example.ui.screens
+
+import android.app.StatusBarManager
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.graphics.drawable.Icon
+import android.os.Build
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.DrawerSortMode
+import com.example.domain.AppThemeOption
+import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
+import com.example.domain.STANDARD_MAX_DURATION_MINUTES
+import com.example.domain.formatDurationCompact
+import com.example.domain.formatDurationHuman
+import com.example.service.VaultLockTileService
+import com.example.ui.VaultLockUiState
+import com.example.ui.components.AdaptiveButtonRow
+import com.example.ui.components.SingleLineFitText
+import com.example.ui.components.StatusPill
+import com.example.ui.theme.AmoledBg
+import com.example.ui.theme.ClassicDarkBg
+import com.example.ui.theme.ClassicLightBg
+import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.ElectricBlueDark
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.WarmBedtimeAmber
+import com.example.ui.theme.WarmBedtimeBg
+import com.example.ui.widget.CompactLockWidgetProvider
+import com.example.ui.widget.WideLockWidgetProvider
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CosmeticsSettingsScreen(
+  uiState: VaultLockUiState,
+  onBack: () -> Unit,
+  onSetDrawerSortMode: (DrawerSortMode) -> Unit,
+  onOpenDrawerOrganizer: () -> Unit,
+  onSetAppTheme: (AppThemeOption) -> Unit,
+  onSetFollowSystemTheme: (Boolean) -> Unit,
+  onAddCustomDurationPreset: (Int) -> Unit,
+  onRemoveCustomDurationPreset: (Int) -> Unit,
+  onResetCustomDurationPresets: () -> Unit,
+  onSetSeparateAllowlists: (Boolean) -> Unit,
+  onShowMessage: (String) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val context = LocalContext.current
+  val appTheme = uiState.preferences.appTheme
+  val followSystemTheme = uiState.preferences.followSystemTheme
+  val systemInDark = isSystemInDarkTheme()
+  val sortMode = uiState.preferences.drawerSortMode
+  val folderCount = uiState.drawerFolders.size
+  val hiddenFolderCount = uiState.drawerFolders.count { it.isHidden }
+  val hiddenAppCount = uiState.drawerAppConfigs.values.count { it.isHidden }
+  val customPresets = uiState.preferences.customDurationPresets
+  val allowExtendedDuration = uiState.preferences.allowExtendedLockDuration
+
+  var showAddPresetDialog by remember { mutableStateOf(false) }
+
+  Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    LazyColumn(
+      modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
+      contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      item(contentType = "top_bar") {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          IconButton(
+            onClick = onBack,
+            modifier = Modifier.testTag("cosmetics_back_button"),
+          ) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+              contentDescription = "Back to Settings",
+            )
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Cosmetics",
+              style = MaterialTheme.typography.headlineMedium,
+              color = MaterialTheme.colorScheme.onBackground,
+            )
+            Text(
+              text = "Customize drawer layout, themes, quick lock presets, Quick Tile & widgets.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+
+      // 1. Notification Drawer Layout
+      item(contentType = "drawer_customization_card") {
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Tune,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                  text = "Notification Drawer Layout",
+                  style = MaterialTheme.typography.titleMedium,
+                )
+              }
+
+              StatusPill(
+                text = sortMode.displayLabel.uppercase(),
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+            }
+
+            SettingsToggleRow(
+              title = "Auto-sort by most used",
+              subtitle =
+                "Rank your most frequently launched apps first inside the notification drawer.",
+              checked = sortMode == DrawerSortMode.MOST_USED,
+              testTag = "settings_auto_sort_drawer_switch",
+              onCheckedChange = { enabled ->
+                onSetDrawerSortMode(if (enabled) DrawerSortMode.MOST_USED else DrawerSortMode.CUSTOM)
+              },
+            )
+
+            Text(
+              text =
+                "$folderCount ${if (folderCount == 1) "folder" else "folders"} ($hiddenFolderCount hidden) • $hiddenAppCount hidden ${if (hiddenAppCount == 1) "app" else "apps"}",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            FilledTonalButton(
+              onClick = onOpenDrawerOrganizer,
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth().testTag("open_drawer_organizer_button"),
+            ) {
+              Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.size(8.dp))
+              SingleLineFitText(text = "Customize Order, Folders & Hidden Items")
+            }
+          }
+        }
+      }
+
+      // 2. App Theme
+      item(contentType = "app_theme_card") {
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Palette,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                  text = "App Theme",
+                  style = MaterialTheme.typography.titleMedium,
+                )
+              }
+
+              StatusPill(
+                text =
+                  if (followSystemTheme) "AUTO (${if (systemInDark) "DARK" else "LIGHT"})"
+                  else appTheme.displayLabel.uppercase(),
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+            }
+
+            SettingsToggleRow(
+              title = "Auto-switch Light / Dark",
+              subtitle =
+                if (followSystemTheme) {
+                  "Following your phone's system settings (currently ${if (systemInDark) "Dark" else "Light"})."
+                } else {
+                  "Off — using the selected theme below regardless of system dark mode."
+                },
+              checked = followSystemTheme,
+              testTag = "toggle_follow_system_theme",
+              onCheckedChange = onSetFollowSystemTheme,
+            )
+
+            FlowRow(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              AppThemeOption.entries.forEach { option ->
+                val isSelected = !followSystemTheme && appTheme == option
+                val (bgColor, accentColor) =
+                  when (option) {
+                    AppThemeOption.DEFAULT -> ObsidianBg to ElectricBlue
+                    AppThemeOption.LIGHT -> ClassicLightBg to ElectricBlueDark
+                    AppThemeOption.DARK -> ClassicDarkBg to Color(0xFF60A5FA)
+                    AppThemeOption.WARM_BEDTIME -> WarmBedtimeBg to WarmBedtimeAmber
+                    AppThemeOption.AMOLED -> AmoledBg to ElectricBlue
+                  }
+                Surface(
+                  onClick = { onSetAppTheme(option) },
+                  shape = RoundedCornerShape(14.dp),
+                  color =
+                    if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerLow,
+                  border =
+                    BorderStroke(
+                      width = if (isSelected) 2.dp else 1.dp,
+                      color =
+                        if (isSelected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                  modifier =
+                    Modifier.widthIn(min = 98.dp).testTag("theme_option_${option.storageKey}"),
+                ) {
+                  Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    Box(
+                      contentAlignment = Alignment.Center,
+                      modifier =
+                        Modifier.size(28.dp)
+                          .clip(CircleShape)
+                          .background(bgColor),
+                    ) {
+                      Box(
+                        modifier =
+                          Modifier.size(13.dp)
+                            .clip(CircleShape)
+                            .background(accentColor)
+                      )
+                      if (isSelected) {
+                        Icon(
+                          imageVector = Icons.Filled.Check,
+                          contentDescription = null,
+                          tint = Color.White,
+                          modifier = Modifier.size(13.dp),
+                        )
+                      }
+                    }
+                    SingleLineFitText(
+                      text = option.displayLabel,
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                      color =
+                        if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurface,
+                    )
+                    SingleLineFitText(
+                      text = option.subtitle,
+                      style = MaterialTheme.typography.labelSmall,
+                      color =
+                        if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // 3. Quick Settings Tile & Home Screen Widgets
+      item(contentType = "shortcuts_widgets_card") {
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Widgets,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.secondary,
+              )
+              Text(
+                text = "Quick Tile & Home Widgets",
+                style = MaterialTheme.typography.titleMedium,
+              )
+            }
+
+            Text(
+              text =
+                "Add the Allagí Quick Settings tile or place 1×1 Compact and 3×1 Bar widgets on your home screen. Each widget can trigger a preset duration or open a quick menu.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+              FilledTonalButton(
+                onClick = {
+                  val sbm = context.getSystemService(StatusBarManager::class.java)
+                  if (sbm == null) {
+                    onShowMessage("Edit your Quick Settings shade manually to add Allagí Lock.")
+                  } else {
+                    sbm.requestAddTileService(
+                      ComponentName(context, VaultLockTileService::class.java),
+                      context.getString(R.string.qs_tile_label),
+                      Icon.createWithResource(context, R.drawable.ic_tile_lock),
+                      context.mainExecutor,
+                    ) { result ->
+                      val msg =
+                        when (result) {
+                          StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
+                            "Quick Settings tile added!"
+                          StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
+                            "Allagí Quick Settings tile is already added."
+                          else -> "Quick Settings tile request closed."
+                        }
+                      onShowMessage(msg)
+                    }
+                  }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().testTag("add_qs_tile_button"),
+              ) {
+                SingleLineFitText(text = "Add Quick Settings Tile")
+              }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+              val awm = remember { AppWidgetManager.getInstance(context) }
+              if (awm.isRequestPinAppWidgetSupported) {
+                AdaptiveButtonRow(
+                  first = { btnMod ->
+                    OutlinedButton(
+                      onClick = {
+                        awm.requestPinAppWidget(
+                          ComponentName(context, CompactLockWidgetProvider::class.java),
+                          null,
+                          null,
+                        )
+                      },
+                      shape = RoundedCornerShape(12.dp),
+                      modifier = btnMod.testTag("pin_compact_widget_button"),
+                    ) {
+                      SingleLineFitText(text = "Pin 1×1 Widget")
+                    }
+                  },
+                  second = { btnMod ->
+                    OutlinedButton(
+                      onClick = {
+                        awm.requestPinAppWidget(
+                          ComponentName(context, WideLockWidgetProvider::class.java),
+                          null,
+                          null,
+                        )
+                      },
+                      shape = RoundedCornerShape(12.dp),
+                      modifier = btnMod.testTag("pin_wide_widget_button"),
+                    ) {
+                      SingleLineFitText(text = "Pin 3×1 Widget")
+                    }
+                  },
+                )
+              }
+            }
+          }
+        }
+      }
+
+      // 4. Quick Lock Presets
+      item(contentType = "quick_presets_card") {
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Timer,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                  text = "Quick Lock Presets",
+                  style = MaterialTheme.typography.titleMedium,
+                )
+              }
+              TextButton(
+                onClick = onResetCustomDurationPresets,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                modifier = Modifier.testTag("reset_presets_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Refresh,
+                  contentDescription = null,
+                  modifier = Modifier.size(15.dp),
+                )
+                Spacer(Modifier.size(4.dp))
+                SingleLineFitText(
+                  text = "Reset Defaults",
+                  style = MaterialTheme.typography.labelMedium,
+                )
+              }
+            }
+
+            Text(
+              text =
+                "Add or remove quick-select duration buttons shown on the Lock screen and Quick Menu.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              customPresets.forEach { presetMins ->
+                InputChip(
+                  selected = false,
+                  onClick = { onRemoveCustomDurationPreset(presetMins) },
+                  label = { Text(formatDurationCompact(presetMins)) },
+                  trailingIcon = {
+                    Icon(
+                      imageVector = Icons.Filled.Close,
+                      contentDescription = "Remove ${formatDurationCompact(presetMins)}",
+                      modifier = Modifier.size(15.dp),
+                    )
+                  },
+                  modifier = Modifier.testTag("settings_preset_chip_${presetMins}m"),
+                )
+              }
+
+              FilledTonalButton(
+                onClick = { showAddPresetDialog = true },
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.testTag("add_custom_preset_button"),
+              ) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.size(4.dp))
+                SingleLineFitText(
+                  text = "Add Preset",
+                  style = MaterialTheme.typography.labelMedium,
+                )
+              }
+            }
+          }
+        }
+      }
+
+      // 5. Lock Now & Scheduled Lists
+      item(contentType = "separate_lists_card") {
+        val separate = uiState.preferences.separateAllowlists
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Apps,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                  text = "Lock Now & Scheduled Lists",
+                  style = MaterialTheme.typography.titleMedium,
+                )
+              }
+              StatusPill(
+                text = if (separate) "SEPARATE" else "SHARED",
+                containerColor =
+                  if (separate) MaterialTheme.colorScheme.primaryContainer
+                  else MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor =
+                  if (separate) MaterialTheme.colorScheme.onPrimaryContainer
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+
+            SettingsToggleRow(
+              title = "Separate Lock Now & Scheduled allowlists",
+              subtitle = "Keep different allowed or blocked app lists for instant locks vs recurring schedules.",
+              checked = separate,
+              testTag = "toggle_separate_allowlists",
+              onCheckedChange = onSetSeparateAllowlists,
+            )
+          }
+        }
+      }
+
+      item(contentType = "bottom_spacer") { Spacer(Modifier.height(16.dp)) }
+    }
+  }
+
+  if (showAddPresetDialog) {
+    AddPresetDurationDialog(
+      allowExtendedDays = allowExtendedDuration,
+      onDismiss = { showAddPresetDialog = false },
+      onAdd = { mins ->
+        onAddCustomDurationPreset(mins)
+        showAddPresetDialog = false
+      },
+    )
+  }
+}
+
+@Composable
+private fun AddPresetDurationDialog(
+  allowExtendedDays: Boolean,
+  onDismiss: () -> Unit,
+  onAdd: (Int) -> Unit,
+) {
+  val maxDuration =
+    if (allowExtendedDays) EXTENDED_MAX_DURATION_MINUTES else STANDARD_MAX_DURATION_MINUTES
+  var days by remember { mutableIntStateOf(0) }
+  var hours by remember { mutableIntStateOf(0) }
+  var minutes by remember { mutableIntStateOf(25) }
+
+  val rawTotal =
+    (if (allowExtendedDays) days * STANDARD_MAX_DURATION_MINUTES else 0) + hours * 60 + minutes
+  val clampedTotal = rawTotal.coerceIn(0, maxDuration)
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Add Quick Lock Preset") },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+          text = "Create a custom quick-select button for the Lock screen.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          if (allowExtendedDays) {
+            DurationUnitStepper(
+              label = "Days",
+              value = days,
+              maxValue = 30,
+              onValueChange = { days = it },
+              testTagPrefix = "preset_add_days",
+              modifier = Modifier.weight(1f),
+            )
+          }
+          DurationUnitStepper(
+            label = "Hours",
+            value = hours,
+            maxValue = if (allowExtendedDays) 23 else 24,
+            onValueChange = { hours = it },
+            testTagPrefix = "preset_add_hours",
+            modifier = Modifier.weight(1f),
+          )
+          DurationUnitStepper(
+            label = "Minutes",
+            value = minutes,
+            maxValue = 59,
+            onValueChange = { minutes = it },
+            testTagPrefix = "preset_add_minutes",
+            modifier = Modifier.weight(1f),
+          )
+        }
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color =
+            if (clampedTotal == 0) MaterialTheme.colorScheme.errorContainer
+            else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text(
+            text =
+              if (clampedTotal == 0) "Enter at least 1 minute"
+              else "Preset button: ${formatDurationHuman(clampedTotal)}",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color =
+              if (clampedTotal == 0) MaterialTheme.colorScheme.onErrorContainer
+              else MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.padding(12.dp),
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { onAdd(clampedTotal.coerceAtLeast(1)) },
+        enabled = clampedTotal >= 1,
+        modifier = Modifier.testTag("confirm_add_preset_button"),
+      ) {
+        SingleLineFitText(text = "Add Button")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text("Cancel") }
+    },
+  )
+}

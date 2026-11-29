@@ -22,8 +22,20 @@ import kotlinx.coroutines.withContext
 
 private val ALLOW_EMERGENCY_AND_KEYBOARDS_KEY =
   booleanPreferencesKey("allow_emergency_and_keyboards")
+private val HAS_SEEN_TUTORIAL_PROMPT_KEY =
+  booleanPreferencesKey("has_seen_tutorial_prompt")
+private val HAS_CONFIGURED_INITIAL_ENFORCEMENT_KEY =
+  booleanPreferencesKey("has_configured_initial_enforcement")
 private val PRE_ALLOWED_DEFAULT_ON_MIGRATED_KEY =
   booleanPreferencesKey("pre_allowed_default_on_migrated")
+private val UPGRADE_ONBOARDING_PRESERVED_KEY =
+  booleanPreferencesKey("upgrade_onboarding_preserved")
+
+private val INTERNAL_MIGRATION_KEY_NAMES =
+  setOf(
+    PRE_ALLOWED_DEFAULT_ON_MIGRATED_KEY.name,
+    UPGRADE_ONBOARDING_PRESERVED_KEY.name,
+  )
 
 private val Context.vaultLockDataStore: DataStore<Preferences> by
   preferencesDataStore(
@@ -32,13 +44,32 @@ private val Context.vaultLockDataStore: DataStore<Preferences> by
       listOf(
         object : DataMigration<Preferences> {
           override suspend fun shouldMigrate(currentData: Preferences): Boolean =
-            currentData[PRE_ALLOWED_DEFAULT_ON_MIGRATED_KEY] != true
+            currentData[PRE_ALLOWED_DEFAULT_ON_MIGRATED_KEY] != true ||
+              currentData[UPGRADE_ONBOARDING_PRESERVED_KEY] != true
 
-          override suspend fun migrate(currentData: Preferences): Preferences =
-            currentData.toMutablePreferences().apply {
-              this[ALLOW_EMERGENCY_AND_KEYBOARDS_KEY] = true
-              this[PRE_ALLOWED_DEFAULT_ON_MIGRATED_KEY] = true
+          override suspend fun migrate(currentData: Preferences): Preferences {
+            val hasExistingUserPreferences =
+              currentData.asMap().keys.any { it.name !in INTERNAL_MIGRATION_KEY_NAMES }
+            return currentData.toMutablePreferences().apply {
+              if (currentData[PRE_ALLOWED_DEFAULT_ON_MIGRATED_KEY] != true) {
+                if (!contains(ALLOW_EMERGENCY_AND_KEYBOARDS_KEY)) {
+                  this[ALLOW_EMERGENCY_AND_KEYBOARDS_KEY] = true
+                }
+                this[PRE_ALLOWED_DEFAULT_ON_MIGRATED_KEY] = true
+              }
+              if (currentData[UPGRADE_ONBOARDING_PRESERVED_KEY] != true) {
+                if (hasExistingUserPreferences) {
+                  if (!contains(HAS_SEEN_TUTORIAL_PROMPT_KEY)) {
+                    this[HAS_SEEN_TUTORIAL_PROMPT_KEY] = true
+                  }
+                  if (!contains(HAS_CONFIGURED_INITIAL_ENFORCEMENT_KEY)) {
+                    this[HAS_CONFIGURED_INITIAL_ENFORCEMENT_KEY] = true
+                  }
+                }
+                this[UPGRADE_ONBOARDING_PRESERVED_KEY] = true
+              }
             }
+          }
 
           override suspend fun cleanUp() = Unit
         }
@@ -63,6 +94,13 @@ data class VaultLockPreferences(
   val preLockDelaySeconds: Int = 10,
   val customDurationPresets: List<Int> = DEFAULT_LOCK_DURATION_PRESETS,
   val warnZeroAllowedApps: Boolean = true,
+  val lockNowFilterMode: AppFilterMode = AppFilterMode.ALLOWLIST,
+  val disableFaceUnlockWhileLocked: Boolean = true,
+  val baselineDailyUsageMillis: Long = -1L,
+  val baselineRecordedAtMillis: Long = 0L,
+  val hasDismissedNoPasswordNotice: Boolean = false,
+  val hasConfiguredInitialEnforcement: Boolean = false,
+  val delayScheduleLockUntilAppCloses: Boolean = false,
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -77,7 +115,7 @@ class UserPreferencesRepository(private val context: Context) {
     val ALLOW_EMERGENCY_AND_KEYBOARDS = ALLOW_EMERGENCY_AND_KEYBOARDS_KEY
     val HAS_CONFIRMED_FIRST_LOCK_WARNING = booleanPreferencesKey("has_confirmed_first_lock_warning")
     val DRAWER_SORT_MODE = stringPreferencesKey("drawer_sort_mode")
-    val HAS_SEEN_TUTORIAL_PROMPT = booleanPreferencesKey("has_seen_tutorial_prompt")
+    val HAS_SEEN_TUTORIAL_PROMPT = HAS_SEEN_TUTORIAL_PROMPT_KEY
     val ALLOW_EXTENDED_LOCK_DURATION = booleanPreferencesKey("allow_extended_lock_duration")
     val APP_THEME = stringPreferencesKey("app_theme")
     val FOLLOW_SYSTEM_THEME = booleanPreferencesKey("follow_system_theme")
@@ -85,6 +123,14 @@ class UserPreferencesRepository(private val context: Context) {
     val PRE_LOCK_DELAY_SECONDS = intPreferencesKey("pre_lock_delay_seconds")
     val CUSTOM_DURATION_PRESETS = stringPreferencesKey("custom_duration_presets")
     val WARN_ZERO_ALLOWED_APPS = booleanPreferencesKey("warn_zero_allowed_apps")
+    val LOCK_NOW_FILTER_MODE = stringPreferencesKey("lock_now_filter_mode")
+    val DISABLE_FACE_UNLOCK_WHILE_LOCKED = booleanPreferencesKey("disable_face_unlock_while_locked")
+    val BASELINE_DAILY_USAGE_MILLIS = longPreferencesKey("baseline_daily_usage_millis")
+    val BASELINE_RECORDED_AT_MILLIS = longPreferencesKey("baseline_recorded_at_millis")
+    val HAS_DISMISSED_NO_PASSWORD_NOTICE = booleanPreferencesKey("has_dismissed_no_password_notice")
+    val HAS_CONFIGURED_INITIAL_ENFORCEMENT = HAS_CONFIGURED_INITIAL_ENFORCEMENT_KEY
+    val DELAY_SCHEDULE_LOCK_UNTIL_APP_CLOSES =
+      booleanPreferencesKey("delay_schedule_lock_until_app_closes")
   }
 
   val preferencesFlow: Flow<VaultLockPreferences> =
@@ -115,6 +161,13 @@ class UserPreferencesRepository(private val context: Context) {
         preLockDelaySeconds = (prefs[Keys.PRE_LOCK_DELAY_SECONDS] ?: 10).coerceIn(0, 60),
         customDurationPresets = parsedPresets,
         warnZeroAllowedApps = prefs[Keys.WARN_ZERO_ALLOWED_APPS] ?: true,
+        lockNowFilterMode = AppFilterMode.fromStorageKey(prefs[Keys.LOCK_NOW_FILTER_MODE]),
+        disableFaceUnlockWhileLocked = prefs[Keys.DISABLE_FACE_UNLOCK_WHILE_LOCKED] ?: true,
+        baselineDailyUsageMillis = prefs[Keys.BASELINE_DAILY_USAGE_MILLIS] ?: -1L,
+        baselineRecordedAtMillis = prefs[Keys.BASELINE_RECORDED_AT_MILLIS] ?: 0L,
+        hasDismissedNoPasswordNotice = prefs[Keys.HAS_DISMISSED_NO_PASSWORD_NOTICE] ?: false,
+        hasConfiguredInitialEnforcement = prefs[Keys.HAS_CONFIGURED_INITIAL_ENFORCEMENT] ?: false,
+        delayScheduleLockUntilAppCloses = prefs[Keys.DELAY_SCHEDULE_LOCK_UNTIL_APP_CLOSES] ?: false,
       )
     }
 
@@ -181,6 +234,52 @@ class UserPreferencesRepository(private val context: Context) {
     context.vaultLockDataStore.edit { it[Keys.WARN_ZERO_ALLOWED_APPS] = enabled }
   }
 
+  suspend fun setLockNowFilterMode(mode: AppFilterMode) {
+    context.vaultLockDataStore.edit { it[Keys.LOCK_NOW_FILTER_MODE] = mode.storageKey }
+  }
+
+  suspend fun setDisableFaceUnlockWhileLocked(enabled: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.DISABLE_FACE_UNLOCK_WHILE_LOCKED] = enabled }
+  }
+
+  suspend fun setUsageBaseline(dailyUsageMillis: Long, recordedAtMillis: Long) {
+    context.vaultLockDataStore.edit {
+      it[Keys.BASELINE_DAILY_USAGE_MILLIS] = dailyUsageMillis
+      it[Keys.BASELINE_RECORDED_AT_MILLIS] = recordedAtMillis
+    }
+  }
+
+  suspend fun setHasDismissedNoPasswordNotice(dismissed: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.HAS_DISMISSED_NO_PASSWORD_NOTICE] = dismissed }
+  }
+
+  suspend fun setHasConfiguredInitialEnforcement(configured: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.HAS_CONFIGURED_INITIAL_ENFORCEMENT] = configured }
+  }
+
+  suspend fun setDelayScheduleLockUntilAppCloses(enabled: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.DELAY_SCHEDULE_LOCK_UNTIL_APP_CLOSES] = enabled }
+  }
+
+  suspend fun markUpgradeOnboardingPreserved(
+    markTutorialSeen: Boolean = true,
+    markEnforcementConfigured: Boolean = true,
+    markFirstLockConfirmed: Boolean = false,
+  ) {
+    context.vaultLockDataStore.edit { prefs ->
+      if (markTutorialSeen && prefs[Keys.HAS_SEEN_TUTORIAL_PROMPT] != true) {
+        prefs[Keys.HAS_SEEN_TUTORIAL_PROMPT] = true
+      }
+      if (markEnforcementConfigured && prefs[Keys.HAS_CONFIGURED_INITIAL_ENFORCEMENT] != true) {
+        prefs[Keys.HAS_CONFIGURED_INITIAL_ENFORCEMENT] = true
+      }
+      if (markFirstLockConfirmed && prefs[Keys.HAS_CONFIRMED_FIRST_LOCK_WARNING] != true) {
+        prefs[Keys.HAS_CONFIRMED_FIRST_LOCK_WARNING] = true
+      }
+      prefs[UPGRADE_ONBOARDING_PRESERVED_KEY] = true
+    }
+  }
+
   suspend fun applyRestoredPreferences(restored: VaultLockPreferences) {
     val sanitized = sanitizePresets(restored.customDurationPresets)
     context.vaultLockDataStore.edit { prefs ->
@@ -197,6 +296,16 @@ class UserPreferencesRepository(private val context: Context) {
       prefs[Keys.PRE_LOCK_DELAY_SECONDS] = restored.preLockDelaySeconds.coerceIn(0, 60)
       prefs[Keys.CUSTOM_DURATION_PRESETS] = sanitized.joinToString(",")
       prefs[Keys.WARN_ZERO_ALLOWED_APPS] = restored.warnZeroAllowedApps
+      prefs[Keys.LOCK_NOW_FILTER_MODE] = restored.lockNowFilterMode.storageKey
+      prefs[Keys.DISABLE_FACE_UNLOCK_WHILE_LOCKED] = restored.disableFaceUnlockWhileLocked
+      prefs[Keys.DELAY_SCHEDULE_LOCK_UNTIL_APP_CLOSES] = restored.delayScheduleLockUntilAppCloses
+      prefs[Keys.HAS_SEEN_TUTORIAL_PROMPT] = true
+      prefs[Keys.HAS_CONFIGURED_INITIAL_ENFORCEMENT] = true
+      prefs[Keys.HAS_CONFIRMED_FIRST_LOCK_WARNING] = true
+      if (restored.baselineDailyUsageMillis >= 0L) {
+        prefs[Keys.BASELINE_DAILY_USAGE_MILLIS] = restored.baselineDailyUsageMillis
+        prefs[Keys.BASELINE_RECORDED_AT_MILLIS] = restored.baselineRecordedAtMillis
+      }
     }
   }
 
@@ -206,6 +315,7 @@ class UserPreferencesRepository(private val context: Context) {
     context.vaultLockDataStore.edit {
       it[Keys.DEACTIVATION_PASSWORD_SALT] = salt
       it[Keys.DEACTIVATION_PASSWORD_HASH] = hash
+      it[Keys.HAS_DISMISSED_NO_PASSWORD_NOTICE] = true
     }
   }
 

@@ -1,0 +1,911 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.FaceRetouchingOff
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.LocalHospital
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.domain.AlwaysAllowedPackages
+import com.example.domain.EnforcementLevel
+import com.example.ui.VaultLockUiState
+import com.example.ui.components.AdaptiveButtonRow
+import com.example.ui.components.ConfigurePasswordDialog
+import com.example.ui.components.SingleLineFitText
+import com.example.ui.components.StatusPill
+import com.example.ui.components.VerifyPasswordDialog
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AdvancedSettingsScreen(
+  uiState: VaultLockUiState,
+  onBack: () -> Unit,
+  onOpenSetup: () -> Unit,
+  onSetAllowExtendedLockDuration: (Boolean) -> Unit,
+  onSetAllowEmergencyAndKeyboards: (Boolean) -> Unit,
+  onVerifyAndEnableEmergencyAndKeyboards: (String, (String?) -> Unit) -> Unit,
+  onSetDisableFaceUnlockWhileLocked: (Boolean) -> Unit,
+  onSetGuardAndroidSettings: (Boolean) -> Unit,
+  onSetPreLockDelaySeconds: (Int) -> Unit,
+  onSetWarnZeroAllowedApps: (Boolean) -> Unit,
+  onApplyEnforcementLevel: (EnforcementLevel) -> Unit,
+  onSetLockAtScheduleStart: (Boolean) -> Unit,
+  onSetDelayScheduleLockUntilAppCloses: (Boolean) -> Unit,
+  onSetPreferDeviceAdminLock: (Boolean) -> Unit,
+  onSetCooldownMillis: (Long) -> Unit,
+  onSetOrChangeDeactivationPassword: (String?, String, (String?) -> Unit) -> Unit,
+  onDisableDeactivationPassword: (String, (String?) -> Unit) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val isAnyLockActive = uiState.activeLockState.isAnyLockActive
+  val hasPassword = uiState.preferences.hasDeactivationPassword
+  val allowExtendedDuration = uiState.preferences.allowExtendedLockDuration
+  val allowEmergency = uiState.preferences.allowEmergencyAndKeyboards
+  val disableFaceUnlock = uiState.preferences.disableFaceUnlockWhileLocked
+  val guardSettings = uiState.preferences.guardAndroidSettings
+  val preLockDelaySeconds = uiState.preferences.preLockDelaySeconds
+  val warnZeroAllowed = uiState.preferences.warnZeroAllowedApps
+
+  var showConfigurePasswordDialog by remember { mutableStateOf(false) }
+  var configurePasswordError by remember { mutableStateOf<String?>(null) }
+  var isSavingPassword by remember { mutableStateOf(false) }
+  var showDisablePasswordDialog by remember { mutableStateOf(false) }
+  var showPreAllowedPackagesDialog by remember { mutableStateOf(false) }
+  var showVerifyEmergencyEnable by remember { mutableStateOf(false) }
+  var verifyPasswordError by remember { mutableStateOf<String?>(null) }
+  var isVerifying by remember { mutableStateOf(false) }
+
+  Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    LazyColumn(
+      modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
+      contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      item(contentType = "top_bar") {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          IconButton(
+            onClick = onBack,
+            modifier = Modifier.testTag("advanced_back_button"),
+          ) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+              contentDescription = "Back to Settings",
+            )
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Advanced Settings",
+              style = MaterialTheme.typography.headlineMedium,
+              color = MaterialTheme.colorScheme.onBackground,
+            )
+            Text(
+              text = "Deactivation password, multi-day caps, exemptions, Face Unlock & rules.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+
+      // 0. Deactivation Password
+      item(contentType = "deactivation_password_card") {
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border =
+            BorderStroke(
+              1.dp,
+              if (hasPassword) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+              else MaterialTheme.colorScheme.outlineVariant,
+            ),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Key,
+                  contentDescription = null,
+                  tint =
+                    if (hasPassword) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                  text = "Deactivation Password",
+                  style = MaterialTheme.typography.titleMedium,
+                )
+              }
+
+              StatusPill(
+                text =
+                  when {
+                    isAnyLockActive && hasPassword -> "LOCKED"
+                    hasPassword -> "ENABLED"
+                    else -> "OFF"
+                  },
+                containerColor =
+                  when {
+                    isAnyLockActive && hasPassword -> MaterialTheme.colorScheme.errorContainer
+                    hasPassword -> MaterialTheme.colorScheme.secondaryContainer
+                    else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                  },
+                contentColor =
+                  when {
+                    isAnyLockActive && hasPassword -> MaterialTheme.colorScheme.onErrorContainer
+                    hasPassword -> MaterialTheme.colorScheme.onSecondaryContainer
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                  },
+                dotColor =
+                  when {
+                    isAnyLockActive && hasPassword -> MaterialTheme.colorScheme.error
+                    hasPassword -> MaterialTheme.colorScheme.secondary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                  },
+              )
+            }
+
+            Text(
+              text =
+                "Allows deactivating all active locks and schedules from the notification drawer or inside Allagí, and blocks turning off active locks or schedules without the password.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (isAnyLockActive) {
+              Text(
+                text =
+                  "Locked while an active lock session or schedule is running. You cannot set, change, or turn off the password right now.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("password_locked_notice"),
+              )
+            }
+
+            if (hasPassword) {
+              AdaptiveButtonRow(
+                first = { btnMod ->
+                  OutlinedButton(
+                    onClick = {
+                      configurePasswordError = null
+                      showConfigurePasswordDialog = true
+                    },
+                    enabled = !isAnyLockActive,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = btnMod.testTag("change_password_button"),
+                  ) {
+                    SingleLineFitText(text = "Change Password")
+                  }
+                },
+                second = { btnMod ->
+                  OutlinedButton(
+                    onClick = {
+                      verifyPasswordError = null
+                      showDisablePasswordDialog = true
+                    },
+                    enabled = !isAnyLockActive,
+                    colors =
+                      ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                      ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = btnMod.testTag("disable_password_button"),
+                  ) {
+                    SingleLineFitText(text = "Turn Off")
+                  }
+                },
+              )
+            } else {
+              Button(
+                onClick = {
+                  configurePasswordError = null
+                  showConfigurePasswordDialog = true
+                },
+                enabled = !isAnyLockActive,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().testTag("set_password_button"),
+              ) {
+                SingleLineFitText(text = "Enable & Set Password")
+              }
+            }
+          }
+        }
+      }
+
+      // A. Extended Lock Duration
+      item(contentType = "extended_duration_card") {
+        val borderColor by
+          animateColorAsState(
+            targetValue =
+              if (allowExtendedDuration) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+              else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(220),
+            label = "extended_border_color",
+          )
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(1.dp, borderColor),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "Extended Lock Duration",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+              )
+              StatusPill(
+                text = if (allowExtendedDuration) "EXTENDED" else "24H CAP",
+                containerColor =
+                  if (allowExtendedDuration) MaterialTheme.colorScheme.tertiaryContainer
+                  else MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor =
+                  if (allowExtendedDuration) MaterialTheme.colorScheme.onTertiaryContainer
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+                dotColor =
+                  if (allowExtendedDuration) MaterialTheme.colorScheme.tertiary
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+
+            SettingsToggleRow(
+              title = "Allow multi-day locks (over 24 hours)",
+              subtitle =
+                if (allowExtendedDuration) {
+                  "Unlocked up to 30 days. Allows setting Days, Hours, and Minutes inside Custom on the Lock screen."
+                } else {
+                  "Safety cap active: one-time Lock Now sessions are capped at 24 hours max. Turn on to allow multi-day locks."
+                },
+              checked = allowExtendedDuration,
+              testTag = "toggle_extended_lock_duration",
+              onCheckedChange = onSetAllowExtendedLockDuration,
+            )
+
+            if (allowExtendedDuration) {
+              Text(
+                text =
+                  "Double-check your allowed apps and Deactivation Password before starting a multi-day lock.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.tertiary,
+              )
+            }
+          }
+        }
+      }
+
+      // B. Pre-Allowed Exemptions
+      item(contentType = "pre_allowed_card") {
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "Pre-Allowed Exemptions",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+              )
+              StatusPill(
+                text = if (allowEmergency) "ON" else "NONE",
+                containerColor =
+                  if (allowEmergency) MaterialTheme.colorScheme.secondaryContainer
+                  else MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor =
+                  if (allowEmergency) MaterialTheme.colorScheme.onSecondaryContainer
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+                dotColor =
+                  if (allowEmergency) MaterialTheme.colorScheme.secondary
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+
+            SettingsToggleRow(
+              title = "Allow Emergency Calls & Keyboards",
+              subtitle =
+                if (allowEmergency) {
+                  "On by default — emergency calls, dialer apps, and enabled keyboards are automatically allowed."
+                } else {
+                  "Off — zero system packages are pre-allowed. Turn on to exempt Emergency Calls, Dialer, and Keyboards."
+                },
+              checked = allowEmergency,
+              testTag = "toggle_emergency_keyboards",
+              onCheckedChange = { enable ->
+                if (enable && isAnyLockActive && hasPassword) {
+                  verifyPasswordError = null
+                  showVerifyEmergencyEnable = true
+                } else {
+                  onSetAllowEmergencyAndKeyboards(enable)
+                }
+              },
+            )
+
+            Surface(
+              onClick = { showPreAllowedPackagesDialog = true },
+              shape = RoundedCornerShape(10.dp),
+              color =
+                if (allowEmergency) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                else MaterialTheme.colorScheme.surfaceContainerHigh,
+              border =
+                BorderStroke(
+                  1.dp,
+                  if (allowEmergency) MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
+                  else MaterialTheme.colorScheme.outlineVariant,
+                ),
+              modifier = Modifier.fillMaxWidth().testTag("view_pre_allowed_packages_button"),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  modifier = Modifier.weight(1f),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.Visibility,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint =
+                      if (allowEmergency) MaterialTheme.colorScheme.onSecondaryContainer
+                      else MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                  Text(
+                    text =
+                      if (allowEmergency) {
+                        "(${uiState.alwaysAllowedPackages.size} packages) • Tap to view list"
+                      } else {
+                        "(0 active) • Tap to preview packages"
+                      },
+                    style = MaterialTheme.typography.labelLarge,
+                    color =
+                      if (allowEmergency) MaterialTheme.colorScheme.onSecondaryContainer
+                      else MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                Text(
+                  text = "Inspect",
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+            }
+          }
+        }
+      }
+
+      // C. Enforcement Behavior & Biometric Protection
+      item(contentType = "enforcement_behavior_card") {
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            val activeLevel = EnforcementLevel.matchingOrNull(uiState.preferences)
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "Enforcement Behavior",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+              )
+              StatusPill(
+                text = activeLevel?.title?.uppercase() ?: "CUSTOM",
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Text(
+                text = "Enforcement Level Preset",
+                style = MaterialTheme.typography.titleMedium,
+              )
+              Text(
+                text = "Quickly apply a preset enforcement profile, or adjust any individual rule below.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                EnforcementLevel.entries.forEach { level ->
+                  FilterChip(
+                    selected = activeLevel == level,
+                    onClick = { onApplyEnforcementLevel(level) },
+                    label = { Text(level.title) },
+                    colors =
+                      FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                      ),
+                    modifier = Modifier.testTag("enforcement_preset_${level.name.lowercase()}"),
+                  )
+                }
+              }
+            }
+
+            // Disable Face Unlock while locked
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.FaceRetouchingOff,
+                  contentDescription = null,
+                  tint =
+                    if (disableFaceUnlock) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text = "Lockscreen Biometric Guard",
+                  style = MaterialTheme.typography.labelLarge,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+
+              SettingsToggleRow(
+                title = "Disable Face Unlock while locked",
+                subtitle =
+                  "Blocks Face Unlock on the lock screen during active locks so your face doesn't auto-unlock into an immediate re-lock loop before you can tap the notification drawer.",
+                checked = disableFaceUnlock,
+                testTag = "toggle_disable_face_unlock",
+                onCheckedChange = onSetDisableFaceUnlockWhileLocked,
+              )
+
+              if (disableFaceUnlock && !uiState.systemStatus.isDeviceAdminEnabled) {
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    Text(
+                      text = "Android requires Device Admin enabled for Allagí to disable Face Unlock on the lock screen.",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onTertiaryContainer,
+                      modifier = Modifier.weight(1f),
+                    )
+                    OutlinedButton(
+                      onClick = onOpenSetup,
+                      shape = RoundedCornerShape(8.dp),
+                      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                      SingleLineFitText(text = "Setup", style = MaterialTheme.typography.labelMedium)
+                    }
+                  }
+                }
+              }
+            }
+
+            SettingsToggleRow(
+              title = "Guard Android Settings during lock",
+              subtitle =
+                "Strictly blocks Android System Settings during active locks to prevent tampering.",
+              checked = guardSettings,
+              testTag = "toggle_guard_android_settings",
+              onCheckedChange = onSetGuardAndroidSettings,
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Text(
+                text = "Pre-Lock Countdown Delay",
+                style = MaterialTheme.typography.titleMedium,
+              )
+              Text(
+                text =
+                  "Brief grace window before Lock Now engages, giving you time to cancel if tapped accidentally.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                listOf(0, 5, 10, 15, 30).forEach { seconds ->
+                  FilterChip(
+                    selected = preLockDelaySeconds == seconds,
+                    onClick = { onSetPreLockDelaySeconds(seconds) },
+                    label = { Text(if (seconds == 0) "Off" else "${seconds}s") },
+                    colors =
+                      FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                      ),
+                    modifier = Modifier.testTag("pre_lock_delay_${seconds}s_chip"),
+                  )
+                }
+              }
+            }
+
+            SettingsToggleRow(
+              title = "Warn on zero allowed apps",
+              subtitle =
+                "Ask before starting a lock or schedule with 0 user-selected apps (pre-allowed exemptions aren't counted).",
+              checked = warnZeroAllowed,
+              testTag = "toggle_warn_zero_allowed_apps",
+              onCheckedChange = onSetWarnZeroAllowedApps,
+            )
+
+            SettingsToggleRow(
+              title = "Lock right at schedule start time",
+              subtitle = "Trigger an immediate screen lock when a schedule window opens.",
+              checked = uiState.preferences.lockAtScheduleStart,
+              onCheckedChange = onSetLockAtScheduleStart,
+            )
+
+            SettingsToggleRow(
+              title = "Wait to lock until app closes",
+              subtitle =
+                "Off by default — if you enable or save a schedule whose window is active right now, keep Allagí open and wait to lock until you leave or close the app.",
+              checked = uiState.preferences.delayScheduleLockUntilAppCloses,
+              testTag = "toggle_delay_schedule_lock_until_close",
+              onCheckedChange = onSetDelayScheduleLockUntilAppCloses,
+            )
+
+            SettingsToggleRow(
+              title = "Prefer Device Admin lockNow()",
+              subtitle = "Use DevicePolicyManager instead of Accessibility lock action when Admin is enabled.",
+              checked = uiState.preferences.preferDeviceAdminLock,
+              onCheckedChange = onSetPreferDeviceAdminLock,
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Text(
+                text = "Lock Event Cooldown",
+                style = MaterialTheme.typography.titleMedium,
+              )
+              Text(
+                text = "Prevents duplicate locks from rapid window transitions.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                listOf(1000L to "1.0s", 1500L to "1.5s", 2000L to "2.0s").forEach { (ms, label) ->
+                  FilterChip(
+                    selected = uiState.preferences.cooldownMillis == ms,
+                    onClick = { onSetCooldownMillis(ms) },
+                    label = { Text(label) },
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+
+      item(contentType = "bottom_spacer") { Spacer(Modifier.height(16.dp)) }
+    }
+  }
+
+  if (showVerifyEmergencyEnable) {
+    VerifyPasswordDialog(
+      title = "Allow Emergency & Keyboards",
+      subtitle =
+        "A lock is currently active. Enter your deactivation password to pre-allow Emergency Calls and Keyboards.",
+      confirmLabel = "Enable",
+      isDestructive = false,
+      errorMessage = verifyPasswordError,
+      isVerifying = isVerifying,
+      onDismiss = {
+        showVerifyEmergencyEnable = false
+        verifyPasswordError = null
+      },
+      onConfirm = { candidate ->
+        isVerifying = true
+        onVerifyAndEnableEmergencyAndKeyboards(candidate) { error ->
+          isVerifying = false
+          if (error == null) {
+            showVerifyEmergencyEnable = false
+            verifyPasswordError = null
+          } else {
+            verifyPasswordError = error
+          }
+        }
+      },
+    )
+  }
+
+  if (showPreAllowedPackagesDialog) {
+    PreAllowedPackagesDialog(
+      isEnabled = allowEmergency,
+      activePackageCount = uiState.alwaysAllowedPackages.size,
+      onDismiss = { showPreAllowedPackagesDialog = false },
+    )
+  }
+
+  if (showConfigurePasswordDialog) {
+    ConfigurePasswordDialog(
+      hasExistingPassword = hasPassword,
+      externalError = configurePasswordError,
+      isSaving = isSavingPassword,
+      onDismiss = {
+        showConfigurePasswordDialog = false
+        configurePasswordError = null
+      },
+      onSubmit = { currentPwd, newPwd ->
+        isSavingPassword = true
+        onSetOrChangeDeactivationPassword(
+          if (hasPassword) currentPwd else null,
+          newPwd,
+        ) { error ->
+          isSavingPassword = false
+          if (error == null) {
+            showConfigurePasswordDialog = false
+            configurePasswordError = null
+          } else {
+            configurePasswordError = error
+          }
+        }
+      },
+    )
+  }
+
+  if (showDisablePasswordDialog) {
+    VerifyPasswordDialog(
+      title = "Turn Off Deactivation Password",
+      subtitle = "Enter your current deactivation password to remove password protection.",
+      confirmLabel = "Turn Off",
+      isDestructive = true,
+      errorMessage = verifyPasswordError,
+      isVerifying = isVerifying,
+      onDismiss = {
+        showDisablePasswordDialog = false
+        verifyPasswordError = null
+      },
+      onConfirm = { candidate ->
+        isVerifying = true
+        onDisableDeactivationPassword(candidate) { error ->
+          isVerifying = false
+          if (error == null) {
+            showDisablePasswordDialog = false
+            verifyPasswordError = null
+          } else {
+            verifyPasswordError = error
+          }
+        }
+      },
+    )
+  }
+}
+
+@Composable
+internal fun SettingsToggleRow(
+  title: String,
+  subtitle: String,
+  checked: Boolean,
+  onCheckedChange: (Boolean) -> Unit,
+  testTag: String? = null,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+      Text(text = title, style = MaterialTheme.typography.titleMedium)
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+    Switch(
+      checked = checked,
+      onCheckedChange = onCheckedChange,
+      modifier = if (testTag != null) Modifier.testTag(testTag) else Modifier,
+    )
+  }
+}
+
+@Composable
+private fun PreAllowedPackagesDialog(
+  isEnabled: Boolean,
+  activePackageCount: Int,
+  onDismiss: () -> Unit,
+) {
+  val context = LocalContext.current
+  val packageDetails = remember(activePackageCount, isEnabled) {
+    AlwaysAllowedPackages.resolvePackageDetails(context)
+  }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    icon = {
+      Icon(
+        imageVector = Icons.Filled.LocalHospital,
+        contentDescription = null,
+        tint = if (isEnabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+      )
+    },
+    title = {
+      Text(
+        text = "Pre-Allowed Packages",
+        style = MaterialTheme.typography.headlineSmall,
+      )
+    },
+    text = {
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Text(
+          text =
+            if (isEnabled) {
+              "Currently ON — $activePackageCount packages are automatically allowed during active locks:"
+            } else {
+              "Currently OFF (0 active). Turning on Emergency Calls & Keyboards would automatically allow these ${packageDetails.size} packages:"
+            },
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        LazyColumn(
+          modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          items(packageDetails, key = { it.packageName }) { detail ->
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              color = MaterialTheme.colorScheme.surfaceContainerLow,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Text(
+                    text = detail.appLabel ?: detail.packageName,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                  )
+                  Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color =
+                      if (detail.isInstalled) MaterialTheme.colorScheme.secondaryContainer
+                      else MaterialTheme.colorScheme.surfaceContainerHigh,
+                  ) {
+                    Text(
+                      text = if (detail.isInstalled) "Installed" else "Standby Rule",
+                      style = MaterialTheme.typography.labelSmall,
+                      color =
+                        if (detail.isInstalled) MaterialTheme.colorScheme.onSecondaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                      modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                  }
+                }
+                Text(
+                  text = detail.packageName,
+                  style = MaterialTheme.typography.bodySmall,
+                  fontFamily = FontFamily.Monospace,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                  text = detail.category,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.testTag("close_pre_allowed_packages_dialog"),
+      ) {
+        Text("Close")
+      }
+    },
+  )
+}

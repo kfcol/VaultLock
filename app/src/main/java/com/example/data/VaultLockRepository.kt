@@ -1,6 +1,8 @@
 package com.example.data
 
+import android.content.Context
 import com.example.domain.AppThemeOption
+import com.example.domain.FocusStatsCalculator
 import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import com.example.domain.VaultLockBackupData
 import kotlinx.coroutines.flow.Flow
@@ -26,6 +28,8 @@ class VaultLockRepository(
 
   fun observeDrawerAppConfigs(): Flow<List<DrawerAppConfigEntity>> = dao.observeDrawerAppConfigs()
 
+  fun observeLockDayStats(): Flow<List<LockDayStatEntity>> = dao.observeLockDayStats()
+
   suspend fun getLockSession(): LockSessionEntity? = dao.getLockSession()
 
   suspend fun getEnabledSchedules(): List<ScheduleEntity> = dao.getEnabledSchedules()
@@ -41,6 +45,8 @@ class VaultLockRepository(
   suspend fun getDrawerFolders(): List<DrawerFolderEntity> = dao.getDrawerFolders()
 
   suspend fun getDrawerAppConfigs(): List<DrawerAppConfigEntity> = dao.getDrawerAppConfigs()
+
+  suspend fun getLockDayStats(): List<LockDayStatEntity> = dao.getLockDayStats()
 
   suspend fun getPreferences(): VaultLockPreferences = prefsRepo.preferencesFlow.first()
 
@@ -135,22 +141,87 @@ class VaultLockRepository(
     dao.clearLockSession()
   }
 
+  suspend fun completeExpiredLockNowSessionIfNeeded(
+    nowMillis: Long = System.currentTimeMillis()
+  ): Boolean {
+    val existing = dao.getLockSession() ?: return false
+    if (existing.endTimeMillis > nowMillis) return false
+    dao.clearLockSession()
+    val dayKey = FocusStatsCalculator.dayKeyForMillis(existing.endTimeMillis)
+    val prev = dao.getLockDayStat(dayKey) ?: LockDayStatEntity(dayKey = dayKey)
+    dao.upsertLockDayStat(
+      prev.copy(
+        completedSessions = prev.completedSessions + 1,
+        hadLockSuccess = true,
+      )
+    )
+    return true
+  }
+
+  suspend fun recordActiveLockMillis(deltaMillis: Long, nowMillis: Long = System.currentTimeMillis()) {
+    if (deltaMillis <= 0L) return
+    val dayKey = FocusStatsCalculator.dayKeyForMillis(nowMillis)
+    val prev = dao.getLockDayStat(dayKey) ?: LockDayStatEntity(dayKey = dayKey)
+    val updatedLocked = prev.lockedMillis + deltaMillis
+    dao.upsertLockDayStat(
+      prev.copy(
+        lockedMillis = updatedLocked,
+        hadLockSuccess = prev.hadLockSuccess || updatedLocked >= 60_000L,
+      )
+    )
+  }
+
+  suspend fun recordBlockedAttempt(nowMillis: Long = System.currentTimeMillis()) {
+    val dayKey = FocusStatsCalculator.dayKeyForMillis(nowMillis)
+    val prev = dao.getLockDayStat(dayKey) ?: LockDayStatEntity(dayKey = dayKey)
+    dao.upsertLockDayStat(
+      prev.copy(blockedAttempts = prev.blockedAttempts + 1)
+    )
+  }
+
   suspend fun upsertSchedule(schedule: ScheduleEntity): Long {
-    return if (schedule.id == 0L) {
-      dao.insertSchedule(schedule)
+    val now = System.currentTimeMillis()
+    val normalized =
+      if (schedule.id == 0L) {
+        schedule.copy(enabledSinceMillis = if (schedule.enabled) now else 0L)
+      } else {
+        val existing = dao.getScheduleById(schedule.id)
+        val newSince =
+          when {
+            !schedule.enabled -> 0L
+            existing != null && existing.enabled && existing.enabledSinceMillis > 0L ->
+              existing.enabledSinceMillis
+            else -> now
+          }
+        schedule.copy(enabledSinceMillis = newSince)
+      }
+    return if (normalized.id == 0L) {
+      dao.insertSchedule(normalized)
     } else {
-      dao.updateSchedule(schedule)
-      schedule.id
+      dao.updateSchedule(normalized)
+      normalized.id
     }
   }
 
   suspend fun deleteSchedule(id: Long) {
     dao.deleteScheduleById(id)
     dao.deleteAllAllowedApps(AllowlistScope.scheduleScopeKey(id))
+    dao.deleteAllAllowedApps(AllowlistScope.scheduleBlockedScopeKey(id))
   }
 
   suspend fun setScheduleEnabled(id: Long, enabled: Boolean) {
-    dao.setScheduleEnabled(id, enabled)
+    val existing = dao.getScheduleById(id)
+    val since =
+      if (enabled) {
+        if (existing != null && existing.enabled && existing.enabledSinceMillis > 0L) {
+          existing.enabledSinceMillis
+        } else {
+          System.currentTimeMillis()
+        }
+      } else {
+        0L
+      }
+    dao.setScheduleEnabled(id, enabled, since)
   }
 
   suspend fun deactivateAllLocksAndSchedules() {
@@ -168,6 +239,7 @@ class VaultLockRepository(
       allowedApps = dao.getAllAllowedApps(),
       drawerFolders = dao.getDrawerFolders(),
       drawerAppConfigs = dao.getDrawerAppConfigs(),
+      lockDayStats = dao.getLockDayStats(),
     )
   }
 
@@ -177,6 +249,7 @@ class VaultLockRepository(
       allowedApps = backup.allowedApps,
       drawerFolders = backup.drawerFolders,
       drawerAppConfigs = backup.drawerAppConfigs,
+      lockDayStats = backup.lockDayStats,
     )
     prefsRepo.applyRestoredPreferences(backup.preferences)
   }
@@ -184,8 +257,14 @@ class VaultLockRepository(
   // Drawer customization operations
   suspend fun createDrawerFolder(name: String): Long {
     val trimmed = name.trim().ifBlank { "Folder" }
-    val existing = dao.getDrawerFolders()
-    val nextSort = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1
+    val existingFolders = dao.getDrawerFolders()
+    val existingConfigs = dao.getDrawerAppConfigs()
+    val maxFolderSort = existingFolders.maxOfOrNull { it.sortOrder } ?: -1
+    val maxAppSort =
+      existingConfigs
+        .filter { it.sortOrder != Int.MAX_VALUE }
+        .maxOfOrNull { it.sortOrder } ?: -1
+    val nextSort = maxOf(maxFolderSort, maxAppSort) + 1
     return dao.insertDrawerFolder(DrawerFolderEntity(name = trimmed, sortOrder = nextSort))
   }
 
@@ -194,6 +273,10 @@ class VaultLockRepository(
     if (trimmed.isNotEmpty()) {
       dao.renameDrawerFolder(folderId, trimmed)
     }
+  }
+
+  suspend fun setDrawerFolderHidden(folderId: Long, hidden: Boolean) {
+    dao.setDrawerFolderHidden(folderId, hidden)
   }
 
   suspend fun deleteDrawerFolder(folderId: Long) {
@@ -209,6 +292,48 @@ class VaultLockRepository(
     val item = folders.removeAt(idx)
     folders.add(targetIdx, item)
     dao.updateDrawerFolders(folders.mapIndexed { index, f -> f.copy(sortOrder = index) })
+  }
+
+  suspend fun moveTopLevelDrawerItem(
+    orderedTopItemKeys: List<String>,
+    itemKey: String,
+    delta: Int,
+  ) {
+    val mutable = orderedTopItemKeys.toMutableList()
+    val idx = mutable.indexOf(itemKey)
+    val targetIdx = idx + delta
+    if (idx < 0 || targetIdx !in mutable.indices) return
+    val moved = mutable.removeAt(idx)
+    mutable.add(targetIdx, moved)
+
+    val existingFolders = dao.getDrawerFolders().associateBy { it.id }
+    val existingConfigs = dao.getDrawerAppConfigs().associateBy { it.packageName }
+
+    val updatedFolders = ArrayList<DrawerFolderEntity>()
+    val updatedApps = ArrayList<DrawerAppConfigEntity>()
+
+    mutable.forEachIndexed { index, key ->
+      when {
+        key.startsWith(TOP_KEY_FOLDER_PREFIX) -> {
+          val folderId = key.removePrefix(TOP_KEY_FOLDER_PREFIX).toLongOrNull() ?: return@forEachIndexed
+          existingFolders[folderId]?.let { folder ->
+            updatedFolders.add(folder.copy(sortOrder = index))
+          }
+        }
+        key.startsWith(TOP_KEY_APP_PREFIX) -> {
+          val pkg = key.removePrefix(TOP_KEY_APP_PREFIX)
+          val base = existingConfigs[pkg] ?: DrawerAppConfigEntity(packageName = pkg)
+          updatedApps.add(base.copy(sortOrder = index))
+        }
+      }
+    }
+
+    if (updatedFolders.isNotEmpty()) {
+      dao.updateDrawerFolders(updatedFolders)
+    }
+    if (updatedApps.isNotEmpty()) {
+      dao.upsertDrawerAppConfigs(updatedApps)
+    }
   }
 
   suspend fun setDrawerAppHidden(packageName: String, hidden: Boolean) {
@@ -283,11 +408,75 @@ class VaultLockRepository(
   suspend fun setWarnZeroAllowedApps(enabled: Boolean) =
     prefsRepo.setWarnZeroAllowedApps(enabled)
 
+  suspend fun setLockNowFilterMode(mode: AppFilterMode) = prefsRepo.setLockNowFilterMode(mode)
+
+  suspend fun setDisableFaceUnlockWhileLocked(enabled: Boolean) =
+    prefsRepo.setDisableFaceUnlockWhileLocked(enabled)
+
+  suspend fun setUsageBaseline(dailyUsageMillis: Long, recordedAtMillis: Long) =
+    prefsRepo.setUsageBaseline(dailyUsageMillis, recordedAtMillis)
+
+  suspend fun setHasDismissedNoPasswordNotice(dismissed: Boolean) =
+    prefsRepo.setHasDismissedNoPasswordNotice(dismissed)
+
+  suspend fun setHasConfiguredInitialEnforcement(configured: Boolean) =
+    prefsRepo.setHasConfiguredInitialEnforcement(configured)
+
+  suspend fun setDelayScheduleLockUntilAppCloses(enabled: Boolean) =
+    prefsRepo.setDelayScheduleLockUntilAppCloses(enabled)
+
   suspend fun setDeactivationPassword(password: String) =
     prefsRepo.setDeactivationPassword(password)
 
   suspend fun clearDeactivationPassword() = prefsRepo.clearDeactivationPassword()
 
+  suspend fun preserveUpgradeOnboardingIfNeeded(
+    context: Context,
+    isPackageUpdatedBroadcast: Boolean = false,
+  ) {
+    val prefs = getPreferences()
+    if (
+      prefs.hasSeenTutorialPrompt &&
+        prefs.hasConfiguredInitialEnforcement &&
+        prefs.hasConfirmedFirstLockWarning
+    ) {
+      return
+    }
+    val packageUpdated =
+      isPackageUpdatedBroadcast ||
+        runCatching {
+          val info = context.packageManager.getPackageInfo(context.packageName, 0)
+          info.lastUpdateTime > info.firstInstallTime
+        }.getOrDefault(false)
+
+    val schedules = dao.getAllSchedules()
+    val allowedApps = dao.getAllAllowedApps()
+    val stats = dao.getLockDayStats()
+    val session = dao.getLockSession()
+    val hasDbHistory =
+      schedules.isNotEmpty() ||
+        allowedApps.isNotEmpty() ||
+        stats.isNotEmpty() ||
+        session != null ||
+        dao.getDrawerFolders().isNotEmpty() ||
+        dao.getDrawerAppConfigs().isNotEmpty()
+
+    if (packageUpdated || hasDbHistory || prefs.hasDeactivationPassword) {
+      val hasPriorLockUsage =
+        session != null || stats.isNotEmpty() || schedules.any { it.enabled } || prefs.hasDeactivationPassword
+      prefsRepo.markUpgradeOnboardingPreserved(
+        markTutorialSeen = true,
+        markEnforcementConfigured = true,
+        markFirstLockConfirmed = hasPriorLockUsage,
+      )
+    }
+  }
+
   suspend fun verifyDeactivationPassword(candidate: String): Boolean =
     prefsRepo.verifyDeactivationPassword(candidate)
+
+  companion object {
+    const val TOP_KEY_FOLDER_PREFIX = "F_"
+    const val TOP_KEY_APP_PREFIX = "A_"
+  }
 }

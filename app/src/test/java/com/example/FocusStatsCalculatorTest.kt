@@ -1,0 +1,142 @@
+package com.example
+
+import com.example.data.LockDayStatEntity
+import com.example.data.ScheduleEntity
+import com.example.domain.FocusStatsCalculator
+import com.example.domain.Weekday
+import java.util.Calendar
+import java.util.TimeZone
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class FocusStatsCalculatorTest {
+
+  private fun utcMillis(year: Int, month: Int, day: Int, hour: Int = 12): Long =
+    Calendar.getInstance(TimeZone.getTimeZone("UTC")).run {
+      clear()
+      set(Calendar.YEAR, year)
+      set(Calendar.MONTH, month)
+      set(Calendar.DAY_OF_MONTH, day)
+      set(Calendar.HOUR_OF_DAY, hour)
+      timeInMillis
+    }
+
+  @Test
+  fun `computeSummary calculates current streak, best streak, totals, and bars accurately`() {
+    val utc = TimeZone.getTimeZone("UTC")
+    val now = utcMillis(2026, Calendar.NOVEMBER, 28)
+
+    val stats =
+      listOf(
+        // Historical 4-day streak (Nov 10..13)
+        LockDayStatEntity("2026-11-10", lockedMillis = 1_800_000L, completedSessions = 1, blockedAttempts = 2, hadLockSuccess = true),
+        LockDayStatEntity("2026-11-11", lockedMillis = 1_800_000L, completedSessions = 1, blockedAttempts = 1, hadLockSuccess = true),
+        LockDayStatEntity("2026-11-12", lockedMillis = 1_800_000L, completedSessions = 1, blockedAttempts = 0, hadLockSuccess = true),
+        LockDayStatEntity("2026-11-13", lockedMillis = 1_800_000L, completedSessions = 1, blockedAttempts = 4, hadLockSuccess = true),
+        // Gap on Nov 14..25, then active 3-day streak ending today (Nov 26..28)
+        LockDayStatEntity("2026-11-26", lockedMillis = 3_600_000L, completedSessions = 1, blockedAttempts = 3, hadLockSuccess = true),
+        LockDayStatEntity("2026-11-27", lockedMillis = 3_600_000L, completedSessions = 1, blockedAttempts = 5, hadLockSuccess = true),
+        LockDayStatEntity("2026-11-28", lockedMillis = 1_200_000L, completedSessions = 0, blockedAttempts = 1, hadLockSuccess = true),
+      )
+
+    val summary =
+      FocusStatsCalculator.computeSummary(
+        dayStats = stats,
+        schedules = emptyList(),
+        nowMillis = now,
+        timeZone = utc,
+        chartDays = 7,
+      )
+
+    assertEquals(3, summary.currentStreakDays)
+    assertEquals(4, summary.bestStreakDays)
+    assertEquals(7, summary.totalLockDays)
+    assertEquals(15_600_000L, summary.totalLockedMillis)
+    assertEquals(6, summary.totalCompletedSessions)
+    assertEquals(16, summary.totalBlockedAttempts)
+    assertEquals(7, summary.recentBars.size)
+    assertEquals("2026-11-28", summary.recentBars.last().dayKey)
+    assertNotNull(summary.headlineCongratulation)
+  }
+
+  @Test
+  fun `computeSummary resets current streak when both today and yesterday missed`() {
+    val utc = TimeZone.getTimeZone("UTC")
+    val now = utcMillis(2026, Calendar.NOVEMBER, 28)
+    val stats =
+      listOf(
+        LockDayStatEntity("2026-11-25", lockedMillis = 1_800_000L, hadLockSuccess = true),
+        LockDayStatEntity("2026-11-26", lockedMillis = 1_800_000L, hadLockSuccess = true),
+      )
+
+    val summary =
+      FocusStatsCalculator.computeSummary(
+        dayStats = stats,
+        schedules = emptyList(),
+        nowMillis = now,
+        timeZone = utc,
+      )
+
+    assertEquals(0, summary.currentStreakDays)
+    assertEquals(2, summary.bestStreakDays)
+    assertNull(summary.headlineCongratulation)
+  }
+
+  @Test
+  fun `schedule consistency produces congratulatory milestones for long unbroken schedules`() {
+    val utc = TimeZone.getTimeZone("UTC")
+    val now = utcMillis(2026, Calendar.NOVEMBER, 28)
+    val sixtyFiveDaysAgo = now - (65L * 86_400_000L)
+    val twoDaysAgo = now - (2L * 86_400_000L)
+
+    val schedules =
+      listOf(
+        ScheduleEntity(
+          id = 1L,
+          label = "Sleep Vault",
+          daysMask = Weekday.ALL_DAYS_MASK,
+          startMinutes = 22 * 60,
+          endMinutes = 7 * 60,
+          enabled = true,
+          enabledSinceMillis = sixtyFiveDaysAgo,
+        ),
+        ScheduleEntity(
+          id = 2L,
+          label = "Disabled One",
+          daysMask = Weekday.ALL_DAYS_MASK,
+          startMinutes = 9 * 60,
+          endMinutes = 17 * 60,
+          enabled = false,
+          enabledSinceMillis = sixtyFiveDaysAgo,
+        ),
+        ScheduleEntity(
+          id = 3L,
+          label = "New Routine",
+          daysMask = Weekday.WEEKDAYS_MASK,
+          startMinutes = 13 * 60,
+          endMinutes = 15 * 60,
+          enabled = true,
+          enabledSinceMillis = twoDaysAgo,
+        ),
+      )
+
+    val summary =
+      FocusStatsCalculator.computeSummary(
+        dayStats = emptyList(),
+        schedules = schedules,
+        nowMillis = now,
+        timeZone = utc,
+      )
+
+    assertEquals(2, summary.scheduleConsistencies.size)
+    val sleep = summary.scheduleConsistencies.first()
+    assertEquals("Sleep Vault", sleep.label)
+    assertEquals(65, sleep.daysConsistent)
+    assertEquals("2 Months Unbroken", sleep.milestoneTitle)
+    assertTrue(sleep.congratulationMessage?.contains("over a month") == true)
+    assertNotNull(summary.headlineCongratulation)
+  }
+}

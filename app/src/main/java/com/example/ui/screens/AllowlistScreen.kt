@@ -52,8 +52,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AllowlistScope
+import com.example.data.AppFilterMode
 import com.example.ui.VaultLockUiState
+import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.AppIconThumbnail
+import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
 
 private data class AllowlistScopeChoice(
@@ -91,32 +94,60 @@ fun AllowlistScreen(
   val scopeChoices =
     remember(
       uiState.preferences.separateAllowlists,
+      uiState.preferences.lockNowFilterMode,
       uiState.allowedPackagesByScope,
       customSchedules,
     ) {
       buildList {
-        add(
+        val lockNowAllowedChoice =
           AllowlistScopeChoice(
             key = AllowlistScope.LOCK_NOW.storageKey,
-            label = AllowlistScope.LOCK_NOW.displayTitle,
+            label = "Lock Now Allowed",
             count = uiState.allowedPackagesByScope[AllowlistScope.LOCK_NOW.storageKey]?.size ?: 0,
           )
-        )
+        val lockNowBlockedChoice =
+          AllowlistScopeChoice(
+            key = AllowlistScope.LOCK_NOW_BLOCKED.storageKey,
+            label = "Lock Now Blocked",
+            count =
+              uiState.allowedPackagesByScope[AllowlistScope.LOCK_NOW_BLOCKED.storageKey]?.size ?: 0,
+          )
+        if (uiState.preferences.lockNowFilterMode == AppFilterMode.BLOCKLIST) {
+          add(lockNowBlockedChoice)
+          add(lockNowAllowedChoice)
+        } else {
+          add(lockNowAllowedChoice)
+          add(lockNowBlockedChoice)
+        }
+
         if (uiState.preferences.separateAllowlists) {
           add(
             AllowlistScopeChoice(
               key = AllowlistScope.SCHEDULED.storageKey,
-              label = AllowlistScope.SCHEDULED.displayTitle,
+              label = "Scheduled Allowed",
               count = uiState.allowedPackagesByScope[AllowlistScope.SCHEDULED.storageKey]?.size ?: 0,
             )
           )
+          add(
+            AllowlistScopeChoice(
+              key = AllowlistScope.SCHEDULED_BLOCKED.storageKey,
+              label = "Scheduled Blocked",
+              count =
+                uiState.allowedPackagesByScope[AllowlistScope.SCHEDULED_BLOCKED.storageKey]?.size
+                  ?: 0,
+            )
+          )
         }
+
         for (schedule in customSchedules) {
-          val key = AllowlistScope.scheduleScopeKey(schedule.id)
+          val key =
+            if (schedule.isBlocklistMode) AllowlistScope.scheduleBlockedScopeKey(schedule.id)
+            else AllowlistScope.scheduleScopeKey(schedule.id)
+          val baseLabel = schedule.label.ifBlank { "Schedule #${schedule.id}" }
           add(
             AllowlistScopeChoice(
               key = key,
-              label = schedule.label.ifBlank { "Schedule #${schedule.id}" },
+              label = if (schedule.isBlocklistMode) "$baseLabel (Blocked)" else baseLabel,
               count = uiState.allowedPackagesByScope[key]?.size ?: 0,
             )
           )
@@ -127,7 +158,8 @@ fun AllowlistScreen(
   val activeChoice =
     scopeChoices.firstOrNull { it.key == uiState.selectedAllowlistScopeKey } ?: scopeChoices.first()
   val effectiveScopeKey = activeChoice.key
-  val currentAllowedSet = uiState.allowedPackagesByScope[effectiveScopeKey].orEmpty()
+  val isBlockedModeScope = AllowlistScope.isBlockedScope(effectiveScopeKey)
+  val currentSelectedSet = uiState.allowedPackagesByScope[effectiveScopeKey].orEmpty()
 
   val queryLower = uiState.allowlistSearchQuery.trim().lowercase()
   val filteredApps =
@@ -136,17 +168,17 @@ fun AllowlistScreen(
       queryLower,
       uiState.showSystemAppsInAllowlist,
       uiState.showOnlyAllowedInAllowlist,
-      currentAllowedSet,
+      currentSelectedSet,
     ) {
       uiState.installedApps.filter { app ->
         val matchesSystem = uiState.showSystemAppsInAllowlist || !app.isSystemApp
-        val matchesAllowed =
-          !uiState.showOnlyAllowedInAllowlist || currentAllowedSet.contains(app.packageName)
+        val matchesFilter =
+          !uiState.showOnlyAllowedInAllowlist || currentSelectedSet.contains(app.packageName)
         val matchesQuery =
           queryLower.isEmpty() ||
             app.label.lowercase().contains(queryLower) ||
             app.packageName.lowercase().contains(queryLower)
-        matchesSystem && matchesAllowed && matchesQuery
+        matchesSystem && matchesFilter && matchesQuery
       }
     }
 
@@ -162,23 +194,36 @@ fun AllowlistScreen(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Column(modifier = Modifier.weight(1f)) {
+          Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
             Text(
-              text = "Allowed Apps",
+              text = if (isBlockedModeScope) "Blocked Apps" else "Allowed Apps",
               style = MaterialTheme.typography.displaySmall,
               color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
-              text = "No app limit — allow everything you actually need.",
+              text =
+                if (isBlockedModeScope) {
+                  "Only apps switched ON below are blocked during this lock."
+                } else {
+                  "No app limit — allow everything you actually need."
+                },
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
           StatusPill(
-            text = "${currentAllowedSet.size} allowed",
-            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            dotColor = MaterialTheme.colorScheme.secondary,
+            text =
+              if (isBlockedModeScope) "${currentSelectedSet.size} blocked"
+              else "${currentSelectedSet.size} allowed",
+            containerColor =
+              if (isBlockedModeScope) MaterialTheme.colorScheme.errorContainer
+              else MaterialTheme.colorScheme.secondaryContainer,
+            contentColor =
+              if (isBlockedModeScope) MaterialTheme.colorScheme.onErrorContainer
+              else MaterialTheme.colorScheme.onSecondaryContainer,
+            dotColor =
+              if (isBlockedModeScope) MaterialTheme.colorScheme.error
+              else MaterialTheme.colorScheme.secondary,
           )
         }
       }
@@ -192,10 +237,8 @@ fun AllowlistScreen(
                 onClick = { onSelectScopeKey(choice.key) },
                 shape = SegmentedButtonDefaults.itemShape(index = idx, count = 2),
                 label = {
-                  Text(
+                  SingleLineFitText(
                     text = "${choice.label} (${choice.count})",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                   )
                 },
                 modifier = Modifier.testTag("scope_tab_${choice.key}"),
@@ -207,7 +250,7 @@ fun AllowlistScreen(
         item {
           Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-              text = "Editing Allowlist Profile",
+              text = "Editing App List Profile",
               style = MaterialTheme.typography.labelLarge,
               color = MaterialTheme.colorScheme.primary,
             )
@@ -217,14 +260,19 @@ fun AllowlistScreen(
             ) {
               scopeChoices.forEach { choice ->
                 val selected = effectiveScopeKey == choice.key
+                val isBlockChip = AllowlistScope.isBlockedScope(choice.key)
                 FilterChip(
                   selected = selected,
                   onClick = { onSelectScopeKey(choice.key) },
-                  label = { Text("${choice.label} (${choice.count})") },
+                  label = { SingleLineFitText("${choice.label} (${choice.count})") },
                   colors =
                     FilterChipDefaults.filterChipColors(
-                      selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                      selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                      selectedContainerColor =
+                        if (isBlockChip) MaterialTheme.colorScheme.errorContainer
+                        else MaterialTheme.colorScheme.primaryContainer,
+                      selectedLabelColor =
+                        if (isBlockChip) MaterialTheme.colorScheme.onErrorContainer
+                        else MaterialTheme.colorScheme.onPrimaryContainer,
                     ),
                   modifier = Modifier.testTag("scope_chip_${choice.key}"),
                 )
@@ -261,47 +309,50 @@ fun AllowlistScreen(
             FilterChip(
               selected = uiState.showOnlyAllowedInAllowlist,
               onClick = { onToggleShowOnlyAllowed(!uiState.showOnlyAllowedInAllowlist) },
-              label = { Text("Allowed Only") },
+              label = { SingleLineFitText(if (isBlockedModeScope) "Blocked Only" else "Allowed Only") },
             )
             FilterChip(
               selected = uiState.showSystemAppsInAllowlist,
               onClick = { onToggleShowSystemApps(!uiState.showSystemAppsInAllowlist) },
-              label = { Text("Include System Apps") },
+              label = { SingleLineFitText("Include System Apps") },
             )
           }
 
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            OutlinedButton(
-              onClick = {
-                onSelectAll(
-                  filteredApps.map { it.packageName },
-                  effectiveScopeKey,
-                  activeChoice.label,
-                )
-              },
-              modifier = Modifier.weight(1f).testTag("select_all_apps_button"),
-              shape = RoundedCornerShape(12.dp),
-            ) {
-              Icon(Icons.Filled.AllInclusive, contentDescription = null, modifier = Modifier.size(16.dp))
-              Spacer(Modifier.size(6.dp))
-              Text("Select All (${filteredApps.size})")
-            }
-
-            OutlinedButton(
-              onClick = { onSelectNone(effectiveScopeKey, activeChoice.label) },
-              modifier = Modifier.weight(1f).testTag("select_none_apps_button"),
-              shape = RoundedCornerShape(12.dp),
-            ) {
-              Text("Select None")
-            }
-          }
+          AdaptiveButtonRow(
+            first = { btnMod ->
+              OutlinedButton(
+                onClick = {
+                  onSelectAll(
+                    filteredApps.map { it.packageName },
+                    effectiveScopeKey,
+                    activeChoice.label,
+                  )
+                },
+                modifier = btnMod.testTag("select_all_apps_button"),
+                shape = RoundedCornerShape(12.dp),
+              ) {
+                Icon(Icons.Filled.AllInclusive, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.size(6.dp))
+                SingleLineFitText("Select All (${filteredApps.size})")
+              }
+            },
+            second = { btnMod ->
+              OutlinedButton(
+                onClick = { onSelectNone(effectiveScopeKey, activeChoice.label) },
+                modifier = btnMod.testTag("select_none_apps_button"),
+                shape = RoundedCornerShape(12.dp),
+              ) {
+                SingleLineFitText("Select None")
+              }
+            },
+          )
 
           if (scopeChoices.size > 1) {
             val copySource =
-              scopeChoices.firstOrNull { it.key != effectiveScopeKey }
+              scopeChoices.firstOrNull {
+                it.key != effectiveScopeKey &&
+                  AllowlistScope.isBlockedScope(it.key) == isBlockedModeScope
+              } ?: scopeChoices.firstOrNull { it.key != effectiveScopeKey }
             if (copySource != null) {
               TextButton(
                 onClick = {
@@ -316,7 +367,7 @@ fun AllowlistScreen(
               ) {
                 Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.size(6.dp))
-                Text("Copy from ${copySource.label}")
+                SingleLineFitText("Copy from ${copySource.label}")
               }
             }
           }
@@ -360,7 +411,12 @@ fun AllowlistScreen(
           contentType = { "allowlist_app_row" },
         ) { app ->
           val isAlwaysAllowed = uiState.alwaysAllowedPackages.contains(app.packageName)
-          val isAllowed = isAlwaysAllowed || currentAllowedSet.contains(app.packageName)
+          val isSelected =
+            if (isBlockedModeScope) {
+              !isAlwaysAllowed && currentSelectedSet.contains(app.packageName)
+            } else {
+              isAlwaysAllowed || currentSelectedSet.contains(app.packageName)
+            }
           val isSettingsGuarded =
             uiState.preferences.guardAndroidSettings &&
               SETTINGS_GUARD_PACKAGES.contains(app.packageName)
@@ -369,7 +425,8 @@ fun AllowlistScreen(
               targetValue =
                 when {
                   isSettingsGuarded -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
-                  isAllowed -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                  isBlockedModeScope && isSelected -> MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+                  !isBlockedModeScope && isSelected -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
                   else -> MaterialTheme.colorScheme.outlineVariant
                 },
               animationSpec = tween(200),
@@ -385,7 +442,7 @@ fun AllowlistScreen(
                 .animateItem()
                 .clip(MaterialTheme.shapes.medium)
                 .clickable(enabled = !isAlwaysAllowed) {
-                  onToggleAppAllowed(app.packageName, effectiveScopeKey, !isAllowed)
+                  onToggleAppAllowed(app.packageName, effectiveScopeKey, !isSelected)
                 }
                 .testTag("app_row_${app.packageName}"),
           ) {
@@ -409,13 +466,17 @@ fun AllowlistScreen(
                   text =
                     when {
                       isSettingsGuarded -> "Guarded while locked (Advanced Settings)"
+                      isAlwaysAllowed && isBlockedModeScope ->
+                        "Emergency/Keyboard exemption (never blocked)"
                       isAlwaysAllowed -> "Pre-allowed (Emergency & Keyboards)"
+                      isBlockedModeScope && isSelected -> "Blocked during this lock"
                       else -> app.packageName
                     },
                   style = MaterialTheme.typography.bodyMedium,
                   color =
                     when {
                       isSettingsGuarded -> MaterialTheme.colorScheme.error
+                      isBlockedModeScope && isSelected -> MaterialTheme.colorScheme.error
                       isAlwaysAllowed -> MaterialTheme.colorScheme.primary
                       else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
@@ -424,7 +485,7 @@ fun AllowlistScreen(
                 )
               }
               Switch(
-                checked = isAllowed,
+                checked = isSelected,
                 enabled = !isAlwaysAllowed,
                 onCheckedChange = { checked ->
                   onToggleAppAllowed(app.packageName, effectiveScopeKey, checked)

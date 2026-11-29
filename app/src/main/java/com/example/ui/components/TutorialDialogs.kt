@@ -15,25 +15,32 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,52 +48,83 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.example.domain.EnforcementLevel
+
+private data class TutorialPoint(
+  val lead: String,
+  val detail: String,
+)
 
 private data class TutorialStep(
   val icon: ImageVector,
   val title: String,
-  val body: String,
-  val tip: String,
+  val summary: String,
+  val points: List<TutorialPoint>,
 )
 
+// Keep this list updated whenever core features, tabs, or settings locations change.
 private val TUTORIAL_STEPS =
   listOf(
     TutorialStep(
       icon = Icons.Filled.Build,
-      title = "1. Complete Required Setup",
-      body =
-        "Accessibility Service and Notifications are required: Accessibility detects blocked apps and locks the screen, while Notifications keep your live countdown, Allowed Apps shortcut, and reminders visible. Device Admin is required on Android 7–8 to lock the screen, and recommended on Android 9+ to block accidental uninstall.",
-      tip = "Setup prompts appear on Lock & Schedules until required enforcement permissions are ready, and Setup remains in Settings anytime.",
+      title = "Quick Setup",
+      summary = "Grant core permissions once so Allagí can enforce your focus locks.",
+      points =
+        listOf(
+          TutorialPoint("Accessibility & Notifications", "Required to lock blocked apps and show your Allowed Drawer."),
+          TutorialPoint("Device Admin", "Disables Face Unlock while locked and blocks accidental uninstall."),
+          TutorialPoint("Smart Reminders", "Incomplete setup stays pinned at the top of Settings until ready."),
+        ),
     ),
     TutorialStep(
       icon = Icons.Filled.Lock,
-      title = "2. Lock Now, Countdown & Extend",
-      body =
-        "Pick a quick preset (customizable in Advanced Settings) or tap Custom for exact Hours & Minutes (plus Days when Multi-Day Locks is enabled). A brief 10-second pre-lock countdown lets you cancel if tapped accidentally, and you can add +15m, +1h, or +1d while locked.",
-      tip = "Add the Quick Settings tile or 1×1 / 3×1 Home Widgets from Settings → Quick Tile & Home Widgets.",
-    ),
-    TutorialStep(
-      icon = Icons.Filled.Apps,
-      title = "3. Choose Allowed Apps",
-      body =
-        "Emergency Calls, Dialers, and Keyboards are pre-allowed by default so you aren't locked out of calling or typing. Any other apps must be added in Allowlist—you'll also get a warning before starting a lock with zero chosen apps.",
-      tip = "Turn on 'Separate Lock Now & Scheduled allowlists' or enable Custom App Profiles per schedule for tailored app sets.",
+      title = "Two Ways to Lock",
+      summary = "Start a quick lock anytime with either an Allowlist or Blocklist.",
+      points =
+        listOf(
+          TutorialPoint("Allowlist vs. Blocklist", "Allow only picked apps, or block only specific distracting apps."),
+          TutorialPoint("Timers & Extend", "Tap a preset or Custom duration; add +15m, +1h, or +1d mid-lock."),
+          TutorialPoint("Cancel & Quick Launch", "Undo during the 10s countdown, or start via Quick Tile & Widgets."),
+        ),
     ),
     TutorialStep(
       icon = Icons.Filled.Schedule,
-      title = "4. Schedules & Deactivation Password",
-      body =
-        "Create recurring focus or bedtime windows (even overnight across midnight) with pre-lock reminders and optional per-schedule app profiles. Set a Deactivation Password in Settings to unlock early or guard active locks.",
-      tip = "Turn on 'Guard Android Settings during lock' in Advanced Settings for extra tamper resistance.",
+      title = "Schedules & Protection",
+      summary = "Automate recurring focus windows and keep locks tamper-resistant.",
+      points =
+        listOf(
+          TutorialPoint("Schedules", "Set daily or overnight windows with optional per-schedule app lists."),
+          TutorialPoint("Deactivation Password", "Set a code in Advanced Settings to stop active locks or unlock early."),
+          TutorialPoint("Built-in Safety", "Calls & keyboards stay allowed by default, and locks survive reboots."),
+        ),
     ),
     TutorialStep(
-      icon = Icons.Filled.Tune,
-      title = "5. Drawer Layout, Themes & Backups",
-      body =
-        "Customize Notification Drawer folders, hidden apps, and auto-sorting in Settings. Choose from 5 themes (including Warm Bedtime and AMOLED) and export your entire setup as a JSON backup anytime.",
-      tip = "Hidden apps remain usable via the subtle 'Unhide apps' button at the bottom of the drawer.",
+      icon = Icons.Filled.QueryStats,
+      title = "Stats & Milestones",
+      summary = "See your streaks, consistency, and time saved in the Stats tab.",
+      points =
+        listOf(
+          TutorialPoint("Streaks & Consistency", "Track focus days, blocked taps, and unbroken schedule streaks."),
+          TutorialPoint("App Breakdown", "Enable Usage Access to view per-app screen-time percentages."),
+          TutorialPoint("Before vs. After", "Compare your pre-Allagí daily average against your current usage."),
+        ),
+    ),
+    TutorialStep(
+      icon = Icons.Filled.Palette,
+      title = "Cosmetics, Rules & Backups",
+      summary = "Customize your drawer, themes, advanced rules, and backups in Settings.",
+      points =
+        listOf(
+          TutorialPoint("Cosmetics", "Organize folders, customize quick presets, split Lock/Schedule lists & pick themes."),
+          TutorialPoint("Advanced Settings", "Adjust enforcement levels, password rules, multi-day caps & Settings Guard."),
+          TutorialPoint("JSON Backups", "Export and restore your schedules, app lists, folders, and stats anytime."),
+        ),
     ),
   )
 
@@ -118,13 +156,17 @@ fun WelcomeTutorialPromptDialog(
         text = "Welcome to Allagí",
         style = MaterialTheme.typography.headlineSmall,
         fontWeight = FontWeight.SemiBold,
+        textAlign = TextAlign.Center,
       )
     },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
         Text(
           text =
-            "Allagí is a strict hardware screen-lock focus guard. When a lock or schedule is active, only apps you explicitly allow can be used through the Allowed Drawer — opening anything else sends you Home and locks the screen.",
+            "Keep focus effortless: lock distractions behind your Allowed Drawer, or block only specific apps on your own schedule.",
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -134,7 +176,7 @@ fun WelcomeTutorialPromptDialog(
           modifier = Modifier.fillMaxWidth(),
         ) {
           Text(
-            text = "Would you like to view a quick optional tutorial before you start?",
+            text = "Want a 30-second tour of the essentials?",
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
@@ -148,7 +190,7 @@ fun WelcomeTutorialPromptDialog(
         onClick = onConfirmTutorialYes,
         modifier = Modifier.testTag("welcome_tutorial_yes_button"),
       ) {
-        Text("Yes, Show Tutorial")
+        SingleLineFitText(text = "Show Tour")
       }
     },
     dismissButton = {
@@ -156,7 +198,7 @@ fun WelcomeTutorialPromptDialog(
         onClick = onDeclineTutorialNo,
         modifier = Modifier.testTag("welcome_tutorial_no_button"),
       ) {
-        Text("No, Thanks")
+        SingleLineFitText(text = "Skip")
       }
     },
   )
@@ -194,16 +236,22 @@ fun AppTutorialDialog(
         verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         Text(
+          text = "STEP ${stepIndex + 1} OF ${TUTORIAL_STEPS.size}",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.primary,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Text(
           text = step.title,
           style = MaterialTheme.typography.titleLarge,
           fontWeight = FontWeight.SemiBold,
+          textAlign = TextAlign.Center,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
           TUTORIAL_STEPS.indices.forEach { idx ->
             Box(
               modifier =
-                Modifier.height(5.dp)
-                  .size(width = if (idx == stepIndex) 22.dp else 8.dp, height = 5.dp)
+                Modifier.size(width = if (idx == stepIndex) 22.dp else 8.dp, height = 5.dp)
                   .clip(CircleShape)
                   .background(
                     if (idx <= stepIndex) MaterialTheme.colorScheme.primary
@@ -221,23 +269,55 @@ fun AppTutorialDialog(
         label = "tutorial_step_content",
       ) { currentIdx ->
         val currentStep = TUTORIAL_STEPS[currentIdx]
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+          modifier = Modifier.verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
           Text(
-            text = currentStep.body,
+            text = currentStep.summary,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
           Surface(
             shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier.fillMaxWidth(),
           ) {
-            Text(
-              text = currentStep.tip,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Column(
               modifier = Modifier.padding(12.dp),
-            )
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              currentStep.points.forEach { point ->
+                Row(
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalAlignment = Alignment.Top,
+                ) {
+                  Box(
+                    modifier =
+                      Modifier.padding(top = 7.dp)
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                  )
+                  Text(
+                    text =
+                      buildAnnotatedString {
+                        withStyle(
+                          SpanStyle(
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                          )
+                        ) {
+                          append("${point.lead}: ")
+                        }
+                        append(point.detail)
+                      },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+            }
           }
           Spacer(Modifier.height(2.dp))
         }
@@ -250,7 +330,7 @@ fun AppTutorialDialog(
         },
         modifier = Modifier.testTag("tutorial_next_button"),
       ) {
-        Text(if (isLast) "Done" else "Next")
+        SingleLineFitText(text = if (isLast) "Done" else "Next")
       }
     },
     dismissButton = {
@@ -260,14 +340,14 @@ fun AppTutorialDialog(
             onClick = { stepIndex-- },
             modifier = Modifier.testTag("tutorial_prev_button"),
           ) {
-            Text("Back")
+            SingleLineFitText(text = "Back")
           }
         } else {
           TextButton(
             onClick = onDismiss,
             modifier = Modifier.testTag("tutorial_skip_button"),
           ) {
-            Text("Close")
+            SingleLineFitText(text = "Close")
           }
         }
       }
@@ -275,3 +355,150 @@ fun AppTutorialDialog(
   )
 }
 
+@Composable
+fun EnforcementSetupDialog(
+  onSelectLevel: (EnforcementLevel) -> Unit,
+  onSkip: () -> Unit,
+) {
+  var selectedLevel by remember { mutableStateOf(EnforcementLevel.BALANCED) }
+
+  AlertDialog(
+    onDismissRequest = onSkip,
+    icon = {
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier =
+          Modifier.size(48.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primaryContainer),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Security,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(26.dp),
+        )
+      }
+    },
+    title = {
+      Text(
+        text = "Choose Enforcement Level",
+        style = MaterialTheme.typography.headlineSmall,
+        fontWeight = FontWeight.SemiBold,
+        textAlign = TextAlign.Center,
+      )
+    },
+    text = {
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Text(
+          text = "Pick how strict your locks should feel. You can fine-tune every rule anytime in Settings → Advanced Settings.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        EnforcementLevel.entries.forEach { level ->
+          val isSelected = selectedLevel == level
+          Surface(
+            onClick = { selectedLevel = level },
+            shape = RoundedCornerShape(14.dp),
+            color =
+              if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+              else MaterialTheme.colorScheme.surfaceContainerHigh,
+            border =
+              BorderStroke(
+                width = if (isSelected) 2.dp else 1.dp,
+                color =
+                  if (isSelected) MaterialTheme.colorScheme.primary
+                  else MaterialTheme.colorScheme.outlineVariant,
+              ),
+            modifier = Modifier.fillMaxWidth().testTag("enforcement_level_option_${level.name.lowercase()}"),
+          ) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  modifier = Modifier.weight(1f),
+                ) {
+                  RadioButton(
+                    selected = isSelected,
+                    onClick = { selectedLevel = level },
+                  )
+                  Text(
+                    text = level.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                }
+                StatusPill(
+                  text = level.badge,
+                  containerColor =
+                    if (level == EnforcementLevel.BALANCED) MaterialTheme.colorScheme.secondaryContainer
+                    else if (level == EnforcementLevel.STRICT) MaterialTheme.colorScheme.tertiaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainer,
+                  contentColor =
+                    if (level == EnforcementLevel.BALANCED) MaterialTheme.colorScheme.onSecondaryContainer
+                    else if (level == EnforcementLevel.STRICT) MaterialTheme.colorScheme.onTertiaryContainer
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+
+              Text(
+                text = level.summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+
+              level.bulletPoints.forEach { bullet ->
+                Row(
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint =
+                      if (isSelected) MaterialTheme.colorScheme.primary
+                      else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(13.dp),
+                  )
+                  Text(
+                    text = bullet,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { onSelectLevel(selectedLevel) },
+        modifier = Modifier.testTag("enforcement_setup_confirm_button"),
+      ) {
+        SingleLineFitText(text = "Apply ${selectedLevel.title}")
+      }
+    },
+    dismissButton = {
+      TextButton(
+        onClick = onSkip,
+        modifier = Modifier.testTag("enforcement_setup_skip_button"),
+      ) {
+        SingleLineFitText(text = "Keep Defaults")
+      }
+    },
+  )
+}

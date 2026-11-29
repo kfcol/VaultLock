@@ -47,6 +47,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
   @Volatile private var cachedSettingsPackages: Set<String> = DEFAULT_SETTINGS_PACKAGES
   @Volatile private var lastAlwaysAllowedRefreshMs: Long = 0L
   @Volatile private var lastLockTriggerElapsedMs: Long = 0L
+  @Volatile private var lastFaceRestrictState: Boolean? = null
 
   private val unlockReceiver =
     object : BroadcastReceiver() {
@@ -99,11 +100,15 @@ class VaultLockAccessibilityService : AccessibilityService() {
 
     val repo = (application as VaultLockApp).repository
     scope.launch {
-      repo.observeLockSession().collectLatest { cachedSession = it }
+      repo.observeLockSession().collectLatest {
+        cachedSession = it
+        syncFaceUnlockWithCurrentState()
+      }
     }
     scope.launch {
       repo.observeSchedules().collectLatest { all ->
         cachedSchedules = all.filter { it.enabled }
+        syncFaceUnlockWithCurrentState()
       }
     }
     scope.launch {
@@ -116,7 +121,28 @@ class VaultLockAccessibilityService : AccessibilityService() {
       repo.preferencesFlow.collectLatest { prefs ->
         cachedPrefs = prefs
         refreshAlwaysAllowedIfNeeded(force = true)
+        syncFaceUnlockWithCurrentState()
       }
+    }
+  }
+
+  private fun syncFaceUnlockWithCurrentState() {
+    val active =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = cachedSession,
+        schedules = cachedSchedules,
+        nowMillis = System.currentTimeMillis(),
+        separateAllowlists = cachedPrefs.separateAllowlists,
+        lockNowFilterMode = cachedPrefs.lockNowFilterMode,
+      ).isAnyLockActive
+    val shouldDisableFace = active && cachedPrefs.disableFaceUnlockWhileLocked
+    if (lastFaceRestrictState != shouldDisableFace) {
+      ScreenLockController.syncKeyguardBiometricRestriction(
+        context = this,
+        lockActive = active,
+        disableFaceUnlock = cachedPrefs.disableFaceUnlockWhileLocked,
+      )
+      lastFaceRestrictState = shouldDisableFace
     }
   }
 
@@ -150,15 +176,34 @@ class VaultLockAccessibilityService : AccessibilityService() {
         schedules = cachedSchedules,
         nowMillis = nowMillis,
         separateAllowlists = cachedPrefs.separateAllowlists,
+        lockNowFilterMode = cachedPrefs.lockNowFilterMode,
       )
 
     if (!activeState.isAnyLockActive) {
+      if (lastFaceRestrictState == true) {
+        ScreenLockController.syncKeyguardBiometricRestriction(
+          context = this,
+          lockActive = false,
+          disableFaceUnlock = cachedPrefs.disableFaceUnlockWhileLocked,
+        )
+        lastFaceRestrictState = false
+      }
       if (sessionSnapshot != null && sessionSnapshot.endTimeMillis <= nowMillis) {
         serviceScope?.launch {
-          (application as VaultLockApp).repository.clearLockNowSession()
+          (application as VaultLockApp).repository.completeExpiredLockNowSessionIfNeeded(nowMillis)
         }
       }
       return
+    }
+
+    val shouldDisableFace = cachedPrefs.disableFaceUnlockWhileLocked
+    if (lastFaceRestrictState != shouldDisableFace) {
+      ScreenLockController.syncKeyguardBiometricRestriction(
+        context = this,
+        lockActive = true,
+        disableFaceUnlock = shouldDisableFace,
+      )
+      lastFaceRestrictState = shouldDisableFace
     }
 
     // Ensure the persistent Allowed Apps Drawer notification is visible during any active lock
@@ -175,8 +220,25 @@ class VaultLockAccessibilityService : AccessibilityService() {
 
     val candidatePackage = resolveActiveAppPackage(triggerPackageHint) ?: return
 
+    if (ScreenLockController.isDeferredScheduleLockPending()) {
+      if (activeState.activeSchedule == null) {
+        ScreenLockController.setDeferredScheduleLockPending(false)
+      } else if (!activeState.isLockNowActive) {
+        if (candidatePackage == this.packageName) {
+          return
+        } else {
+          ScreenLockController.tryConsumeAndTriggerDeferredScheduleLock(
+            context = this,
+            preferDeviceAdmin = cachedPrefs.preferDeviceAdminLock,
+            cooldownMillis = cachedPrefs.cooldownMillis,
+          )
+          return
+        }
+      }
+    }
+
     // Always allow the notification-triggered Quick Allowed Apps Drawer,
-    // while keeping Allagí's MainActivity governed by the user's allowlist.
+    // while keeping Allagí's MainActivity governed by the user's filter rules.
     if (
       candidatePackage == this.packageName &&
         (AllowedLauncherActivity.isDrawerVisible ||
@@ -194,9 +256,17 @@ class VaultLockAccessibilityService : AccessibilityService() {
         return
       }
 
-      val userAllowedSet = cachedAllowedByScope[activeState.effectiveAllowlistScopeKey].orEmpty()
-      if (userAllowedSet.contains(candidatePackage)) {
-        return
+      val scopePackages = cachedAllowedByScope[activeState.effectiveAllowlistScopeKey].orEmpty()
+      if (activeState.isBlocklistMode) {
+        // Specific App Blocking (Negative lock): only apps in scopePackages are blocked
+        if (!scopePackages.contains(candidatePackage)) {
+          return
+        }
+      } else {
+        // Standard Allowlist mode: only apps in scopePackages are allowed
+        if (scopePackages.contains(candidatePackage)) {
+          return
+        }
       }
     }
 
@@ -214,6 +284,10 @@ class VaultLockAccessibilityService : AccessibilityService() {
       return
     }
     lastLockTriggerElapsedMs = nowElapsed
+
+    serviceScope?.launch {
+      (application as VaultLockApp).repository.recordBlockedAttempt(nowMillis)
+    }
 
     // Navigate Home first, then lock after 120ms so Home settles before the screen turns off
     performHomeAction()

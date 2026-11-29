@@ -9,10 +9,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.VaultLockApp
 import com.example.data.AllowlistScope
 import com.example.data.AllowedAppEntity
+import com.example.data.AppFilterMode
 import com.example.data.DrawerAppConfigEntity
 import com.example.data.DrawerFolderEntity
 import com.example.data.DrawerSortMode
 import com.example.data.InstalledAppInfo
+import com.example.data.LockDayStatEntity
 import com.example.data.LockSessionEntity
 import com.example.data.ScheduleEntity
 import com.example.data.VaultLockPreferences
@@ -22,10 +24,13 @@ import com.example.domain.AppThemeOption
 import com.example.domain.BackupManager
 import com.example.domain.DEFAULT_LOCK_DURATION_PRESETS
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
+import com.example.domain.EnforcementLevel
 import com.example.domain.LockEvaluator
 import com.example.domain.PermissionStatusHelper
 import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import com.example.domain.SystemStatusSnapshot
+import com.example.domain.UsageComparisonReport
+import com.example.domain.UsageStatsTracker
 import com.example.domain.formatDurationCompact
 import com.example.service.LockSessionForegroundService
 import com.example.service.ScreenLockController
@@ -53,7 +58,9 @@ data class VaultLockUiState(
   val schedules: List<ScheduleEntity> = emptyList(),
   val allowedPackagesByScope: Map<String, Set<String>> = emptyMap(),
   val lockNowAllowedPackages: Set<String> = emptySet(),
+  val lockNowBlockedPackages: Set<String> = emptySet(),
   val scheduledAllowedPackages: Set<String> = emptySet(),
+  val scheduledBlockedPackages: Set<String> = emptySet(),
   val alwaysAllowedPackages: Set<String> = emptySet(),
   val installedApps: List<InstalledAppInfo> = emptyList(),
   val isLoadingApps: Boolean = true,
@@ -68,6 +75,9 @@ data class VaultLockUiState(
   val systemStatus: SystemStatusSnapshot = SystemStatusSnapshot(),
   val drawerFolders: List<DrawerFolderEntity> = emptyList(),
   val drawerAppConfigs: Map<String, DrawerAppConfigEntity> = emptyMap(),
+  val lockDayStats: List<LockDayStatEntity> = emptyList(),
+  val usageComparisonReport: UsageComparisonReport = UsageComparisonReport(),
+  val isLoadingUsageStats: Boolean = false,
 )
 
 private data class FilterState(
@@ -91,6 +101,9 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   private val filterStateFlow = MutableStateFlow(FilterState())
   private val boundaryClockFlow = MutableStateFlow(System.currentTimeMillis())
   private val preLockCountdownFlow = MutableStateFlow<Int?>(null)
+  private val usageReportFlow = MutableStateFlow(UsageComparisonReport())
+  private val isLoadingUsageFlow = MutableStateFlow(false)
+  private val usageRangeDaysFlow = MutableStateFlow(7)
   private var preLockCountdownJob: Job? = null
 
   private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -123,6 +136,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
           schedules = schedules,
           nowMillis = now,
           separateAllowlists = prefs.separateAllowlists,
+          lockNowFilterMode = prefs.lockNowFilterMode,
         )
       val cal = Calendar.getInstance().apply { timeInMillis = now }
       val activeSchedIds =
@@ -142,8 +156,9 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     combine(
       repo.observeDrawerFolders(),
       repo.observeDrawerAppConfigs(),
-    ) { folders, configs ->
-      folders to configs.associateBy { it.packageName }
+      repo.observeLockDayStats(),
+    ) { folders, configs, dayStats ->
+      Triple(folders, configs.associateBy { it.packageName }, dayStats)
     }
 
   private val auxUiFlow =
@@ -166,27 +181,48 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       AuxUiSnapshot(apps, loadingApps, alwaysAllowed, sysStatus, filter, countdown)
     }
 
+  private val statsFlow =
+    combine(usageReportFlow, isLoadingUsageFlow) { report, loading -> report to loading }
+
   val uiState: StateFlow<VaultLockUiState> =
     combine(
       coreDataFlow,
       auxUiFlow,
       drawerDataFlow,
-    ) { core, aux, drawer ->
+      statsFlow,
+    ) { core, aux, drawer, stats ->
       val lockNowAllowed = core.allowedByScope[AllowlistScope.LOCK_NOW.storageKey].orEmpty()
+      val lockNowBlocked = core.allowedByScope[AllowlistScope.LOCK_NOW_BLOCKED.storageKey].orEmpty()
       val scheduledAllowed = core.allowedByScope[AllowlistScope.SCHEDULED.storageKey].orEmpty()
+      val scheduledBlocked = core.allowedByScope[AllowlistScope.SCHEDULED_BLOCKED.storageKey].orEmpty()
+
       val validScheduleKeys =
         core.schedules
           .filter { it.useCustomAllowlist }
-          .map { AllowlistScope.scheduleScopeKey(it.id) }
+          .map { sched ->
+            if (sched.isBlocklistMode) AllowlistScope.scheduleBlockedScopeKey(sched.id)
+            else AllowlistScope.scheduleScopeKey(sched.id)
+          }
           .toSet()
+
+      val defaultLockNowKey =
+        if (core.prefs.lockNowFilterMode == AppFilterMode.BLOCKLIST) {
+          AllowlistScope.LOCK_NOW_BLOCKED.storageKey
+        } else {
+          AllowlistScope.LOCK_NOW.storageKey
+        }
 
       val resolvedScopeKey =
         when {
           aux.filter.scopeKey == AllowlistScope.LOCK_NOW.storageKey -> AllowlistScope.LOCK_NOW.storageKey
+          aux.filter.scopeKey == AllowlistScope.LOCK_NOW_BLOCKED.storageKey ->
+            AllowlistScope.LOCK_NOW_BLOCKED.storageKey
           aux.filter.scopeKey == AllowlistScope.SCHEDULED.storageKey && core.prefs.separateAllowlists ->
             AllowlistScope.SCHEDULED.storageKey
+          aux.filter.scopeKey == AllowlistScope.SCHEDULED_BLOCKED.storageKey && core.prefs.separateAllowlists ->
+            AllowlistScope.SCHEDULED_BLOCKED.storageKey
           aux.filter.scopeKey in validScheduleKeys -> aux.filter.scopeKey
-          else -> AllowlistScope.LOCK_NOW.storageKey
+          else -> defaultLockNowKey
         }
 
       VaultLockUiState(
@@ -196,7 +232,9 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         schedules = core.schedules,
         allowedPackagesByScope = core.allowedByScope,
         lockNowAllowedPackages = lockNowAllowed,
+        lockNowBlockedPackages = lockNowBlocked,
         scheduledAllowedPackages = scheduledAllowed,
+        scheduledBlockedPackages = scheduledBlocked,
         alwaysAllowedPackages = aux.alwaysAllowed,
         installedApps = aux.apps,
         isLoadingApps = aux.loadingApps,
@@ -211,6 +249,9 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         systemStatus = aux.sysStatus,
         drawerFolders = drawer.first,
         drawerAppConfigs = drawer.second,
+        lockDayStats = drawer.third,
+        usageComparisonReport = stats.first,
+        isLoadingUsageStats = stats.second,
       )
     }.stateIn(
       scope = viewModelScope,
@@ -222,15 +263,25 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     refreshInstalledApps()
     refreshSystemStatus(application)
     viewModelScope.launch {
+      repo.preserveUpgradeOnboardingIfNeeded(app)
       val now = System.currentTimeMillis()
+      repo.completeExpiredLockNowSessionIfNeeded(now)
       val session = repo.getLockSession()
       val schedules = repo.getEnabledSchedules()
       val prefs = repo.getPreferences()
-      if (session != null && session.endTimeMillis <= now) {
-        repo.clearLockNowSession()
-      }
       val active =
-        LockEvaluator.evaluateActiveLock(session, schedules, now, prefs.separateAllowlists)
+        LockEvaluator.evaluateActiveLock(
+          lockSession = session,
+          schedules = schedules,
+          nowMillis = now,
+          separateAllowlists = prefs.separateAllowlists,
+          lockNowFilterMode = prefs.lockNowFilterMode,
+        )
+      ScreenLockController.syncKeyguardBiometricRestriction(
+        context = app,
+        lockActive = active.isAnyLockActive,
+        disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+      )
       if (active.isAnyLockActive) {
         LockSessionForegroundService.ensureRunning(app)
       }
@@ -244,9 +295,24 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       while (isActive) {
         val now = System.currentTimeMillis()
         boundaryClockFlow.value = now
-        val session = repo.getLockSession()
-        if (session != null && session.endTimeMillis <= now) {
-          repo.clearLockNowSession()
+        val expiredCleared = repo.completeExpiredLockNowSessionIfNeeded(now)
+        val session = if (expiredCleared) null else repo.getLockSession()
+        if (expiredCleared) {
+          val schedules = repo.getEnabledSchedules()
+          val prefs = repo.getPreferences()
+          val active =
+            LockEvaluator.evaluateActiveLock(
+              lockSession = null,
+              schedules = schedules,
+              nowMillis = now,
+              separateAllowlists = prefs.separateAllowlists,
+              lockNowFilterMode = prefs.lockNowFilterMode,
+            )
+          ScreenLockController.syncKeyguardBiometricRestriction(
+            context = app,
+            lockActive = active.isAnyLockActive,
+            disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+          )
           VaultLockWidgetUpdater.refreshAllAsync(app)
         }
 
@@ -280,6 +346,30 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         }
       systemStatusFlow.value = status
       alwaysAllowedFlow.value = alwaysAllowed
+      if (status.isUsageAccessGranted) {
+        refreshUsageStats(usageRangeDaysFlow.value)
+      } else {
+        usageReportFlow.value = UsageComparisonReport(selectedRangeDays = usageRangeDaysFlow.value)
+      }
+    }
+  }
+
+  fun refreshUsageStats(rangeDays: Int = usageRangeDaysFlow.value) {
+    usageRangeDaysFlow.value = rangeDays
+    viewModelScope.launch {
+      isLoadingUsageFlow.value = true
+      val prefs = repo.getPreferences()
+      val report =
+        UsageStatsTracker.loadReport(
+          context = app,
+          rangeDays = rangeDays,
+          preferences = prefs,
+          onPersistBaseline = { dailyMs, recordedAt ->
+            repo.setUsageBaseline(dailyMs, recordedAt)
+          },
+        )
+      usageReportFlow.value = report
+      isLoadingUsageFlow.value = false
     }
   }
 
@@ -297,6 +387,28 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       else STANDARD_MAX_DURATION_MINUTES
     filterStateFlow.value =
       filterStateFlow.value.copy(selectedDurationMinutes = minutes.coerceIn(1, maxMinutes))
+  }
+
+  fun setLockNowFilterMode(mode: AppFilterMode) {
+    viewModelScope.launch {
+      repo.setLockNowFilterMode(mode)
+      val nextDefaultKey =
+        if (mode == AppFilterMode.BLOCKLIST) AllowlistScope.LOCK_NOW_BLOCKED.storageKey
+        else AllowlistScope.LOCK_NOW.storageKey
+      filterStateFlow.value = filterStateFlow.value.copy(scopeKey = nextDefaultKey)
+    }
+  }
+
+  fun setDisableFaceUnlockWhileLocked(enabled: Boolean) {
+    viewModelScope.launch {
+      repo.setDisableFaceUnlockWhileLocked(enabled)
+      val activeNow = isAnyLockCurrentlyActive()
+      ScreenLockController.syncKeyguardBiometricRestriction(
+        context = app,
+        lockActive = activeNow,
+        disableFaceUnlock = enabled,
+      )
+    }
   }
 
   fun startLockNowSession() {
@@ -387,6 +499,11 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       else STANDARD_MAX_DURATION_MINUTES
     repo.startLockNowSession(minutes, maxDurationMinutes = maxMinutes)
     refreshBoundaryClock()
+    ScreenLockController.syncKeyguardBiometricRestriction(
+      context = app,
+      lockActive = true,
+      disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+    )
     LockSessionForegroundService.ensureRunning(app)
     VaultLockWidgetUpdater.refreshAllAsync(app)
     val locked =
@@ -467,9 +584,18 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         schedules = schedules,
         nowMillis = System.currentTimeMillis(),
         separateAllowlists = prefs.separateAllowlists,
+        lockNowFilterMode = prefs.lockNowFilterMode,
       )
+    ScreenLockController.syncKeyguardBiometricRestriction(
+      context = app,
+      lockActive = active.isAnyLockActive,
+      disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+    )
     if (!active.isAnyLockActive) {
       LockSessionForegroundService.stop(app)
+    }
+    if (active.activeSchedule == null) {
+      ScreenLockController.setDeferredScheduleLockPending(false)
     }
     VaultLockWidgetUpdater.refreshAllAsync(app)
     _messages.tryEmit("Lock Now session ended.")
@@ -483,9 +609,15 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         return@launch
       }
       cancelPreLockCountdown()
+      ScreenLockController.setDeferredScheduleLockPending(false)
       val enabledSchedules = repo.getEnabledSchedules()
       enabledSchedules.forEach { ScreenLockController.cancelScheduleAlarm(app, it.id) }
       repo.deactivateAllLocksAndSchedules()
+      ScreenLockController.syncKeyguardBiometricRestriction(
+        context = app,
+        lockActive = false,
+        disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+      )
       LockSessionForegroundService.stop(app)
       refreshBoundaryClock()
       VaultLockWidgetUpdater.refreshAllAsync(app)
@@ -556,6 +688,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       schedules = schedules,
       nowMillis = now,
       separateAllowlists = prefs.separateAllowlists,
+      lockNowFilterMode = prefs.lockNowFilterMode,
     ).isAnyLockActive
   }
 
@@ -582,14 +715,16 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   fun selectAllFilteredApps(packageNames: List<String>, scopeKey: String, scopeLabel: String) {
     viewModelScope.launch {
       repo.selectAllApps(packageNames, scopeKey)
-      _messages.tryEmit("Allowed ${packageNames.size} apps for $scopeLabel.")
+      val verb = if (AllowlistScope.isBlockedScope(scopeKey)) "Blocked" else "Allowed"
+      _messages.tryEmit("$verb ${packageNames.size} apps for $scopeLabel.")
     }
   }
 
   fun selectNoApps(scopeKey: String, scopeLabel: String) {
     viewModelScope.launch {
       repo.selectNoApps(scopeKey)
-      _messages.tryEmit("Cleared $scopeLabel allowlist.")
+      val listNoun = if (AllowlistScope.isBlockedScope(scopeKey)) "blocklist" else "allowlist"
+      _messages.tryEmit("Cleared $scopeLabel $listNoun.")
     }
   }
 
@@ -601,7 +736,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   ) {
     viewModelScope.launch {
       repo.copyAllowlist(fromScopeKey, toScopeKey)
-      _messages.tryEmit("Copied $fromLabel allowlist to $toLabel.")
+      _messages.tryEmit("Copied $fromLabel list to $toLabel.")
     }
   }
 
@@ -639,11 +774,18 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     val savedId = repo.upsertSchedule(schedule)
     val prefs = repo.getPreferences()
     if (schedule.useCustomAllowlist && copyCurrentAllowlist) {
-      val targetKey = AllowlistScope.scheduleScopeKey(savedId)
+      val targetKey =
+        if (schedule.isBlocklistMode) AllowlistScope.scheduleBlockedScopeKey(savedId)
+        else AllowlistScope.scheduleScopeKey(savedId)
       if (repo.getAllowedPackages(targetKey).isEmpty()) {
         val sourceKey =
-          if (prefs.separateAllowlists) AllowlistScope.SCHEDULED.storageKey
-          else AllowlistScope.LOCK_NOW.storageKey
+          when {
+            schedule.isBlocklistMode && prefs.separateAllowlists ->
+              AllowlistScope.SCHEDULED_BLOCKED.storageKey
+            schedule.isBlocklistMode -> AllowlistScope.LOCK_NOW_BLOCKED.storageKey
+            prefs.separateAllowlists -> AllowlistScope.SCHEDULED.storageKey
+            else -> AllowlistScope.LOCK_NOW.storageKey
+          }
         repo.copyAllowlist(sourceKey, targetKey)
       }
     }
@@ -656,12 +798,35 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         schedules = schedules,
         nowMillis = System.currentTimeMillis(),
         separateAllowlists = prefs.separateAllowlists,
+        lockNowFilterMode = prefs.lockNowFilterMode,
       )
+    ScreenLockController.syncKeyguardBiometricRestriction(
+      context = app,
+      lockActive = active.isAnyLockActive,
+      disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+    )
     if (active.isAnyLockActive) {
       LockSessionForegroundService.ensureRunning(app)
+    } else {
+      LockSessionForegroundService.stop(app)
+    }
+    val savedSchedule = repo.getScheduleById(savedId) ?: schedule.copy(id = savedId)
+    val shouldDeferLock =
+      prefs.delayScheduleLockUntilAppCloses &&
+        savedSchedule.enabled &&
+        active.activeSchedule != null &&
+        !active.isLockNowActive &&
+        LockEvaluator.isScheduleActiveAt(savedSchedule, Calendar.getInstance()) &&
+        ScreenLockController.isMainActivityForeground
+    if (shouldDeferLock) {
+      ScreenLockController.setDeferredScheduleLockPending(true)
+    } else if (active.activeSchedule == null) {
+      ScreenLockController.setDeferredScheduleLockPending(false)
     }
     VaultLockWidgetUpdater.refreshAllAsync(app)
-    if (schedule.reminderMinutesBefore > 0 && !PermissionStatusHelper.areNotificationsGranted(app)) {
+    if (shouldDeferLock) {
+      _messages.tryEmit("Schedule active — phone will lock once you close Allagí.")
+    } else if (schedule.reminderMinutesBefore > 0 && !PermissionStatusHelper.areNotificationsGranted(app)) {
       _messages.tryEmit("Schedule saved. Enable Notifications in Setup to receive reminders.")
     } else {
       _messages.tryEmit("Schedule saved.")
@@ -707,11 +872,32 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         schedules = schedules,
         nowMillis = System.currentTimeMillis(),
         separateAllowlists = prefs.separateAllowlists,
+        lockNowFilterMode = prefs.lockNowFilterMode,
       )
+    ScreenLockController.syncKeyguardBiometricRestriction(
+      context = app,
+      lockActive = active.isAnyLockActive,
+      disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+    )
     if (active.isAnyLockActive) {
       LockSessionForegroundService.ensureRunning(app)
     } else {
       LockSessionForegroundService.stop(app)
+    }
+    val toggled = repo.getScheduleById(id)
+    val shouldDeferLock =
+      enabled &&
+        prefs.delayScheduleLockUntilAppCloses &&
+        toggled != null &&
+        active.activeSchedule != null &&
+        !active.isLockNowActive &&
+        LockEvaluator.isScheduleActiveAt(toggled, Calendar.getInstance()) &&
+        ScreenLockController.isMainActivityForeground
+    if (shouldDeferLock) {
+      ScreenLockController.setDeferredScheduleLockPending(true)
+      _messages.tryEmit("Schedule active — phone will lock once you close Allagí.")
+    } else if (active.activeSchedule == null) {
+      ScreenLockController.setDeferredScheduleLockPending(false)
     }
     VaultLockWidgetUpdater.refreshAllAsync(app)
   }
@@ -752,9 +938,18 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         schedules = schedules,
         nowMillis = System.currentTimeMillis(),
         separateAllowlists = prefs.separateAllowlists,
+        lockNowFilterMode = prefs.lockNowFilterMode,
       )
+    ScreenLockController.syncKeyguardBiometricRestriction(
+      context = app,
+      lockActive = active.isAnyLockActive,
+      disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+    )
     if (!active.isAnyLockActive) {
       LockSessionForegroundService.stop(app)
+    }
+    if (active.activeSchedule == null) {
+      ScreenLockController.setDeferredScheduleLockPending(false)
     }
     VaultLockWidgetUpdater.refreshAllAsync(app)
     _messages.tryEmit("Schedule deleted.")
@@ -773,6 +968,15 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       repo.setLockAtScheduleStart(enabled)
       val schedules = repo.getEnabledSchedules()
       ScreenLockController.syncScheduleAlarms(app, schedules, enabled)
+    }
+  }
+
+  fun setDelayScheduleLockUntilAppCloses(enabled: Boolean) {
+    viewModelScope.launch {
+      repo.setDelayScheduleLockUntilAppCloses(enabled)
+      if (!enabled) {
+        ScreenLockController.setDeferredScheduleLockPending(false)
+      }
     }
   }
 
@@ -862,6 +1066,10 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     viewModelScope.launch { repo.renameDrawerFolder(folderId, name) }
   }
 
+  fun setDrawerFolderHidden(folderId: Long, hidden: Boolean) {
+    viewModelScope.launch { repo.setDrawerFolderHidden(folderId, hidden) }
+  }
+
   fun deleteDrawerFolder(folderId: Long) {
     viewModelScope.launch {
       repo.deleteDrawerFolder(folderId)
@@ -870,7 +1078,17 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun moveDrawerFolder(folderId: Long, delta: Int) {
-    viewModelScope.launch { repo.moveDrawerFolder(folderId, delta) }
+    viewModelScope.launch {
+      repo.setDrawerSortMode(DrawerSortMode.CUSTOM)
+      repo.moveDrawerFolder(folderId, delta)
+    }
+  }
+
+  fun moveTopLevelDrawerItem(orderedTopKeys: List<String>, itemKey: String, delta: Int) {
+    viewModelScope.launch {
+      repo.setDrawerSortMode(DrawerSortMode.CUSTOM)
+      repo.moveTopLevelDrawerItem(orderedTopKeys, itemKey, delta)
+    }
   }
 
   fun setDrawerAppHidden(packageName: String, hidden: Boolean) {
@@ -890,6 +1108,43 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun setHasSeenTutorialPrompt(seen: Boolean) {
     viewModelScope.launch { repo.setHasSeenTutorialPrompt(seen) }
+  }
+
+  fun setHasDismissedNoPasswordNotice(dismissed: Boolean) {
+    viewModelScope.launch { repo.setHasDismissedNoPasswordNotice(dismissed) }
+  }
+
+  fun markInitialEnforcementConfigured() {
+    viewModelScope.launch { repo.setHasConfiguredInitialEnforcement(true) }
+  }
+
+  fun applyEnforcementLevel(level: EnforcementLevel, markConfigured: Boolean = true) {
+    viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      val canSetEmergency =
+        !(level.allowEmergencyAndKeyboards &&
+          !prefs.allowEmergencyAndKeyboards &&
+          isAnyLockCurrentlyActive() &&
+          prefs.hasDeactivationPassword)
+      if (canSetEmergency) {
+        repo.setAllowEmergencyAndKeyboards(level.allowEmergencyAndKeyboards)
+        alwaysAllowedFlow.value =
+          withContext(Dispatchers.Default) {
+            AlwaysAllowedPackages.resolveAlwaysAllowedPackages(
+              app,
+              level.allowEmergencyAndKeyboards,
+            )
+          }
+      }
+      repo.setDisableFaceUnlockWhileLocked(level.disableFaceUnlockWhileLocked)
+      repo.setGuardAndroidSettings(level.guardAndroidSettings)
+      repo.setLockAtScheduleStart(level.lockAtScheduleStart)
+      repo.setPreLockDelaySeconds(level.preLockDelaySeconds)
+      if (markConfigured) {
+        repo.setHasConfiguredInitialEnforcement(true)
+      }
+      _messages.tryEmit("${level.title} enforcement applied.")
+    }
   }
 
   fun setAllowExtendedLockDuration(enabled: Boolean) {

@@ -5,6 +5,7 @@ import com.example.data.DrawerFolderEntity
 import com.example.data.DrawerSortMode
 import com.example.data.InstalledAppInfo
 import com.example.domain.DrawerOrganizer
+import com.example.domain.DrawerTopItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -126,5 +127,69 @@ class DrawerOrganizerTest {
       )
     assertEquals(listOf(2L, 1L), organizerLayout.folders.map { it.folder.id })
     assertTrue(organizerLayout.folders.first().apps.isEmpty())
+  }
+
+  @Test
+  fun `hidden folders hide all apps inside them and stay separated into hiddenFolders`() {
+    val folders =
+      listOf(
+        DrawerFolderEntity(id = 10L, name = "Secret Tools", sortOrder = 0, isHidden = true),
+        DrawerFolderEntity(id = 20L, name = "Visible Tools", sortOrder = 1, isHidden = false),
+      )
+    val configs =
+      mapOf(
+        "com.alpha" to DrawerAppConfigEntity(packageName = "com.alpha", folderId = 10L, isHidden = false),
+        "com.bravo" to DrawerAppConfigEntity(packageName = "com.bravo", folderId = 10L, isHidden = false),
+        "com.charlie" to DrawerAppConfigEntity(packageName = "com.charlie", folderId = 20L, isHidden = false),
+      )
+
+    val layout =
+      DrawerOrganizer.organize(
+        apps = sampleApps,
+        configs = configs,
+        folders = folders,
+        sortMode = DrawerSortMode.ALPHABETICAL,
+        includeEmptyFolders = false,
+      )
+
+    assertEquals(listOf(20L), layout.folders.map { it.folder.id })
+    assertEquals(listOf("com.delta"), layout.rootApps.map { it.packageName })
+    assertEquals(listOf(10L), layout.hiddenFolders.map { it.folder.id })
+    assertEquals(
+      listOf("com.alpha", "com.bravo"),
+      layout.hiddenFolders.first().apps.map { it.packageName },
+    )
+    assertTrue(layout.hiddenApps.isEmpty())
+    assertTrue(layout.visibleTopItems.none { it is DrawerTopItem.FolderItem && it.section.folder.id == 10L })
+  }
+
+  @Test
+  fun `custom sort mixes folders below and between root apps via unified visibleTopItems`() {
+    val folders =
+      listOf(
+        DrawerFolderEntity(id = 1L, name = "Work", sortOrder = 1),
+        DrawerFolderEntity(id = 2L, name = "Travel", sortOrder = 3),
+      )
+    val configs =
+      mapOf(
+        "com.alpha" to DrawerAppConfigEntity(packageName = "com.alpha", folderId = 1L),
+        "com.bravo" to DrawerAppConfigEntity(packageName = "com.bravo", folderId = 2L),
+        "com.charlie" to DrawerAppConfigEntity(packageName = "com.charlie", folderId = null, sortOrder = 0),
+        "com.delta" to DrawerAppConfigEntity(packageName = "com.delta", folderId = null, sortOrder = 2),
+      )
+
+    val layout =
+      DrawerOrganizer.organize(
+        apps = sampleApps,
+        configs = configs,
+        folders = folders,
+        sortMode = DrawerSortMode.CUSTOM,
+        includeEmptyFolders = false,
+      )
+
+    assertEquals(
+      listOf("A_com.charlie", "F_1", "A_com.delta", "F_2"),
+      layout.visibleTopItems.map { it.stableKey },
+    )
   }
 }

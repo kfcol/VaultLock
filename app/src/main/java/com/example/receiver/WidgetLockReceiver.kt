@@ -9,6 +9,7 @@ import android.widget.Toast
 import com.example.MainActivity
 import com.example.VaultLockApp
 import com.example.data.AllowlistScope
+import com.example.data.AppFilterMode
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
 import com.example.domain.LockEvaluator
 import com.example.domain.PermissionStatusHelper
@@ -61,6 +62,7 @@ class WidgetLockReceiver : BroadcastReceiver() {
             schedules = schedules,
             nowMillis = now,
             separateAllowlists = prefs.separateAllowlists,
+            lockNowFilterMode = prefs.lockNowFilterMode,
           )
 
         if (activeState.isAnyLockActive) {
@@ -72,9 +74,14 @@ class WidgetLockReceiver : BroadcastReceiver() {
           return@launch
         }
 
-        val lockNowAllowed = repo.getAllowedPackages(AllowlistScope.LOCK_NOW.storageKey)
+        val isBlocklistMode = prefs.lockNowFilterMode == AppFilterMode.BLOCKLIST
+        val relevantScope =
+          if (isBlocklistMode) AllowlistScope.LOCK_NOW_BLOCKED.storageKey
+          else AllowlistScope.LOCK_NOW.storageKey
+        val lockNowSelectedApps = repo.getAllowedPackages(relevantScope)
+
         if (!prefs.hasConfirmedFirstLockWarning ||
-          (prefs.warnZeroAllowedApps && lockNowAllowed.isEmpty())
+          (prefs.warnZeroAllowedApps && lockNowSelectedApps.isEmpty())
         ) {
           appContext.startActivity(
             Intent(appContext, QuickLockMenuActivity::class.java).apply {
@@ -82,7 +89,7 @@ class WidgetLockReceiver : BroadcastReceiver() {
               putExtra(QuickLockMenuActivity.EXTRA_PREFILL_DURATION_MINUTES, durationMinutes)
               putExtra(
                 QuickLockMenuActivity.EXTRA_TRIGGER_ZERO_WARNING,
-                prefs.warnZeroAllowedApps && lockNowAllowed.isEmpty(),
+                prefs.warnZeroAllowedApps && lockNowSelectedApps.isEmpty(),
               )
             }
           )
@@ -93,6 +100,11 @@ class WidgetLockReceiver : BroadcastReceiver() {
           if (prefs.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
           else STANDARD_MAX_DURATION_MINUTES
         repo.startLockNowSession(durationMinutes, maxDurationMinutes = maxMinutes)
+        ScreenLockController.syncKeyguardBiometricRestriction(
+          context = appContext,
+          lockActive = true,
+          disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+        )
         LockSessionForegroundService.ensureRunning(appContext)
         ScreenLockController.triggerImmediateLock(
           context = appContext,

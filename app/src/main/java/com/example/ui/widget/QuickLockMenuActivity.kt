@@ -70,6 +70,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.MainActivity
 import com.example.VaultLockApp
 import com.example.data.AllowlistScope
+import com.example.data.AppFilterMode
 import com.example.data.VaultLockPreferences
 import com.example.domain.ActiveLockState
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
@@ -82,7 +83,9 @@ import com.example.domain.formatMinutesAsTime
 import com.example.domain.formatRemainingMillis
 import com.example.service.LockSessionForegroundService
 import com.example.service.ScreenLockController
+import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.FirstLockSafetyDialog
+import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.ZeroAllowedAppsWarningDialog
 import com.example.ui.drawer.AllowedLauncherActivity
 import com.example.ui.screens.DurationUnitStepper
@@ -153,13 +156,14 @@ private fun QuickLockPopupContent(
   val scope = rememberCoroutineScope()
   val prefs by
     app.repository.preferencesFlow.collectAsStateWithLifecycle(initialValue = VaultLockPreferences())
+  val isBlocklistMode = prefs.lockNowFilterMode == AppFilterMode.BLOCKLIST
   val maxDuration =
     if (prefs.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
     else STANDARD_MAX_DURATION_MINUTES
 
   var canEnforce by remember { mutableStateOf(PermissionStatusHelper.inspect(app).canEnforceLock) }
   var activeState by remember { mutableStateOf(ActiveLockState()) }
-  var lockNowAllowedCount by remember { mutableIntStateOf(0) }
+  var lockNowScopedCount by remember { mutableIntStateOf(0) }
   var emergencyCount by remember { mutableIntStateOf(0) }
   var loaded by remember { mutableStateOf(false) }
 
@@ -189,8 +193,15 @@ private fun QuickLockPopupContent(
         schedules = schedules,
         nowMillis = now,
         separateAllowlists = currentPrefs.separateAllowlists,
+        lockNowFilterMode = currentPrefs.lockNowFilterMode,
       )
-    lockNowAllowedCount = app.repository.getAllowedPackages(AllowlistScope.LOCK_NOW.storageKey).size
+    val relevantScopeKey =
+      if (currentPrefs.lockNowFilterMode == AppFilterMode.BLOCKLIST) {
+        AllowlistScope.LOCK_NOW_BLOCKED.storageKey
+      } else {
+        AllowlistScope.LOCK_NOW.storageKey
+      }
+    lockNowScopedCount = app.repository.getAllowedPackages(relevantScopeKey).size
     emergencyCount =
       com.example.domain.AlwaysAllowedPackages.resolveAlwaysAllowedPackages(
           app,
@@ -218,6 +229,11 @@ private fun QuickLockPopupContent(
       app.repository.startLockNowSession(
         selectedMinutes.coerceIn(1, cap),
         maxDurationMinutes = cap,
+      )
+      ScreenLockController.syncKeyguardBiometricRestriction(
+        context = app,
+        lockActive = true,
+        disableFaceUnlock = currentPrefs.disableFaceUnlockWhileLocked,
       )
       LockSessionForegroundService.ensureRunning(app)
       ScreenLockController.triggerImmediateLock(
@@ -270,6 +286,7 @@ private fun QuickLockPopupContent(
           Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f),
           ) {
             Icon(
               imageVector = Icons.Filled.Lock,
@@ -278,8 +295,8 @@ private fun QuickLockPopupContent(
                 if (activeState.isAnyLockActive) MaterialTheme.colorScheme.error
                 else MaterialTheme.colorScheme.primary,
             )
-            Column {
-              Text(
+            Column(modifier = Modifier.weight(1f)) {
+              SingleLineFitText(
                 text = "Allagí Quick Lock",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
@@ -297,7 +314,9 @@ private fun QuickLockPopupContent(
                       "${s.label.ifBlank { "Scheduled Lock" }} • Until ${formatMinutesAsTime(s.endMinutes)}"
                     }
                     !canEnforce -> "Setup required before locking"
-                    else -> "Selected: ${formatDurationHuman(selectedMinutes)}"
+                    else ->
+                      "Selected: ${formatDurationHuman(selectedMinutes)}" +
+                        if (isBlocklistMode) " • Specific Blocking" else ""
                   },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -325,64 +344,62 @@ private fun QuickLockPopupContent(
               ) {
                 Icon(Icons.Filled.Build, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.size(8.dp))
-                Text("Open Allagí Setup")
+                SingleLineFitText("Open Allagí Setup")
               }
             }
 
             activeState.isAnyLockActive -> {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-              ) {
-                Button(
-                  onClick = onOpenDrawer,
-                  shape = RoundedCornerShape(14.dp),
-                  modifier = Modifier.weight(1f).height(48.dp),
-                ) {
-                  Icon(Icons.Filled.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
-                  Spacer(Modifier.size(6.dp))
-                  Text("Allowed Drawer")
-                }
-                OutlinedButton(
-                  onClick = {
-                    scope.launch {
-                      ScreenLockController.triggerImmediateLock(
-                        context = app,
-                        preferDeviceAdmin = prefs.preferDeviceAdminLock,
-                        cooldownMillis = prefs.cooldownMillis,
-                        respectCooldown = false,
-                      )
-                      onDismiss()
-                    }
-                  },
-                  shape = RoundedCornerShape(14.dp),
-                  modifier = Modifier.height(48.dp),
-                ) {
-                  Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-                  Spacer(Modifier.size(4.dp))
-                  Text("Lock")
-                }
-              }
+              AdaptiveButtonRow(
+                first = { btnMod ->
+                  Button(
+                    onClick = onOpenDrawer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = btnMod.height(48.dp),
+                  ) {
+                    Icon(Icons.Filled.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    SingleLineFitText(if (activeState.isBlocklistMode) "Blocked List" else "Allowed Drawer")
+                  }
+                },
+                second = { btnMod ->
+                  OutlinedButton(
+                    onClick = {
+                      scope.launch {
+                        ScreenLockController.triggerImmediateLock(
+                          context = app,
+                          preferDeviceAdmin = prefs.preferDeviceAdminLock,
+                          cooldownMillis = prefs.cooldownMillis,
+                          respectCooldown = false,
+                        )
+                        onDismiss()
+                      }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = btnMod.height(48.dp),
+                  ) {
+                    Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(4.dp))
+                    SingleLineFitText("Lock")
+                  }
+                },
+              )
 
               if (activeState.isLockNowActive) {
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                  listOf(15 to "+15m", 60 to "+1h").forEach { (mins, label) ->
+                AdaptiveButtonRow(
+                  first = { btnMod ->
                     FilledTonalButton(
                       onClick = {
                         scope.launch {
                           val prevEnd = activeState.lockNowEndTimeMillis
                           val updated =
                             app.repository.extendLockNowSession(
-                              additionalMinutes = mins,
+                              additionalMinutes = 15,
                               maxDurationMinutes = maxDuration,
                             )
                           VaultLockWidgetUpdater.refreshAllNow(app)
                           val msg =
                             if (updated != null && updated.endTimeMillis > prevEnd) {
-                              "Extended lock by $label"
+                              "Extended lock by +15m"
                             } else {
                               "Already at maximum lock cap"
                             }
@@ -391,7 +408,7 @@ private fun QuickLockPopupContent(
                         }
                       },
                       shape = RoundedCornerShape(12.dp),
-                      modifier = Modifier.weight(1f).height(44.dp),
+                      modifier = btnMod.height(44.dp),
                     ) {
                       Icon(
                         imageVector = Icons.Filled.AddAlert,
@@ -399,10 +416,43 @@ private fun QuickLockPopupContent(
                         modifier = Modifier.size(16.dp),
                       )
                       Spacer(Modifier.size(4.dp))
-                      Text("Extend $label")
+                      SingleLineFitText("Extend +15m")
                     }
-                  }
-                }
+                  },
+                  second = { btnMod ->
+                    FilledTonalButton(
+                      onClick = {
+                        scope.launch {
+                          val prevEnd = activeState.lockNowEndTimeMillis
+                          val updated =
+                            app.repository.extendLockNowSession(
+                              additionalMinutes = 60,
+                              maxDurationMinutes = maxDuration,
+                            )
+                          VaultLockWidgetUpdater.refreshAllNow(app)
+                          val msg =
+                            if (updated != null && updated.endTimeMillis > prevEnd) {
+                              "Extended lock by +1h"
+                            } else {
+                              "Already at maximum lock cap"
+                            }
+                          Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+                          onDismiss()
+                        }
+                      },
+                      shape = RoundedCornerShape(12.dp),
+                      modifier = btnMod.height(44.dp),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Filled.AddAlert,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                      )
+                      Spacer(Modifier.size(4.dp))
+                      SingleLineFitText("Extend +1h")
+                    }
+                  },
+                )
               }
             }
 
@@ -510,7 +560,7 @@ private fun QuickLockPopupContent(
               Button(
                 onClick = {
                   when {
-                    prefs.warnZeroAllowedApps && lockNowAllowedCount == 0 -> {
+                    prefs.warnZeroAllowedApps && lockNowScopedCount == 0 -> {
                       showZeroAllowedWarning = true
                     }
                     !prefs.hasConfirmedFirstLockWarning -> {
@@ -524,7 +574,7 @@ private fun QuickLockPopupContent(
               ) {
                 Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.size(8.dp))
-                Text(
+                SingleLineFitText(
                   text = "Lock Now (${formatDurationCompact(selectedMinutes)})",
                   fontWeight = FontWeight.Bold,
                 )
@@ -551,6 +601,7 @@ private fun QuickLockPopupContent(
   if (showZeroAllowedWarning) {
     ZeroAllowedAppsWarningDialog(
       allowEmergencyAndKeyboards = prefs.allowEmergencyAndKeyboards,
+      isBlocklistMode = isBlocklistMode,
       onProceed = { doNotShowAgain ->
         showZeroAllowedWarning = false
         scope.launch {
@@ -571,13 +622,14 @@ private fun QuickLockPopupContent(
   if (showFirstLockDialog) {
     FirstLockSafetyDialog(
       actionSummary = "Lock Phone Now for ${formatDurationHuman(selectedMinutes)}",
-      allowedCount = lockNowAllowedCount,
+      allowedCount = lockNowScopedCount,
       allowEmergencyAndKeyboards = prefs.allowEmergencyAndKeyboards,
       emergencyAndKeyboardCount = emergencyCount,
       hasDeactivationPassword = prefs.hasDeactivationPassword,
       separateAllowlists = prefs.separateAllowlists,
       lockAtScheduleStart = prefs.lockAtScheduleStart,
       preferDeviceAdminLock = prefs.preferDeviceAdminLock,
+      isBlocklistMode = isBlocklistMode,
       onConfirmYes = {
         showFirstLockDialog = false
         scope.launch {

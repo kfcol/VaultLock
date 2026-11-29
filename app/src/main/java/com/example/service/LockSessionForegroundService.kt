@@ -11,7 +11,6 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import com.example.R
 import com.example.VaultLockApp
 import com.example.domain.ActiveLockState
 import com.example.domain.LockEvaluator
@@ -32,6 +31,7 @@ class LockSessionForegroundService : Service() {
 
   private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   private var tickerJob: Job? = null
+  private var lastStatTickMillis: Long = 0L
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -42,7 +42,9 @@ class LockSessionForegroundService : Service() {
     }
 
     isRunning = true
-    val initialNotification = buildNotification(ActiveLockState(isLockNowActive = true), System.currentTimeMillis())
+    lastStatTickMillis = System.currentTimeMillis()
+    val initialNotification =
+      buildNotification(ActiveLockState(isLockNowActive = true), System.currentTimeMillis())
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
       startForeground(
         NOTIFICATION_ID,
@@ -62,6 +64,7 @@ class LockSessionForegroundService : Service() {
     if (tickerJob?.isActive == true) return
     val repo = (application as VaultLockApp).repository
     val notificationManager = getSystemService(NotificationManager::class.java)
+    var pendingAccumulatedMillis = 0L
 
     tickerJob =
       serviceScope.launch {
@@ -72,7 +75,7 @@ class LockSessionForegroundService : Service() {
           val prefs = repo.getPreferences()
 
           if (session != null && session.endTimeMillis <= now) {
-            repo.clearLockNowSession()
+            repo.completeExpiredLockNowSessionIfNeeded(now)
           }
 
           val activeState =
@@ -81,11 +84,30 @@ class LockSessionForegroundService : Service() {
               schedules = schedules,
               nowMillis = now,
               separateAllowlists = prefs.separateAllowlists,
+              lockNowFilterMode = prefs.lockNowFilterMode,
             )
 
+          ScreenLockController.syncKeyguardBiometricRestriction(
+            context = this@LockSessionForegroundService,
+            lockActive = activeState.isAnyLockActive,
+            disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+          )
+
           if (!activeState.isAnyLockActive) {
+            if (pendingAccumulatedMillis > 0L) {
+              repo.recordActiveLockMillis(pendingAccumulatedMillis, now)
+              pendingAccumulatedMillis = 0L
+            }
             stopSelfCleanly()
             break
+          }
+
+          val elapsedSinceLastTick = (now - lastStatTickMillis).coerceIn(0L, 60_000L)
+          lastStatTickMillis = now
+          pendingAccumulatedMillis += elapsedSinceLastTick
+          if (pendingAccumulatedMillis >= 15_000L) {
+            repo.recordActiveLockMillis(pendingAccumulatedMillis, now)
+            pendingAccumulatedMillis = 0L
           }
 
           notificationManager?.notify(NOTIFICATION_ID, buildNotification(activeState, now))
@@ -125,12 +147,16 @@ class LockSessionForegroundService : Service() {
     if (state.isLockNowActive) {
       val remaining = (state.lockNowEndTimeMillis - nowMillis).coerceAtLeast(0L)
       title = "Allagí Active • ${formatRemainingMillis(remaining)} left"
-      subtitle = "Tap for Allowed Apps or use Deactivate All"
+      subtitle =
+        if (state.isBlocklistMode) "Specific App Blocking • Tap for blocked list or Deactivate All"
+        else "Tap for Allowed Apps or use Deactivate All"
     } else if (state.activeSchedule != null) {
       val sched = state.activeSchedule
       val label = sched.label.ifBlank { "Scheduled Lock" }
       title = "$label Active • Until ${formatMinutesAsTime(sched.endMinutes)}"
-      subtitle = "Tap for Allowed Apps or use Deactivate All"
+      subtitle =
+        if (state.isBlocklistMode) "Specific App Blocking • Tap for blocked list or Deactivate All"
+        else "Tap for Allowed Apps or use Deactivate All"
     } else {
       title = "Allagí Guard Running"
       subtitle = "Tap to open Allowed Apps Drawer"
@@ -148,7 +174,7 @@ class LockSessionForegroundService : Service() {
       .setContentIntent(drawerPendingIntent)
       .addAction(
         android.R.drawable.ic_menu_view,
-        "Allowed Apps",
+        if (state.isBlocklistMode) "Blocked List" else "Allowed Apps",
         drawerPendingIntent,
       )
       .addAction(
@@ -162,6 +188,11 @@ class LockSessionForegroundService : Service() {
   private fun stopSelfCleanly() {
     isRunning = false
     tickerJob?.cancel()
+    ScreenLockController.syncKeyguardBiometricRestriction(
+      context = this,
+      lockActive = false,
+      disableFaceUnlock = false,
+    )
     VaultLockWidgetUpdater.refreshAllAsync(this)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
       stopForeground(STOP_FOREGROUND_REMOVE)

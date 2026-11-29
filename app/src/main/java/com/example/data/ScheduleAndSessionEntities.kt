@@ -14,6 +14,8 @@ data class ScheduleEntity(
   val lockAtStart: Boolean = true,
   val reminderMinutesBefore: Int = 0,
   val useCustomAllowlist: Boolean = false,
+  val isBlocklistMode: Boolean = false,
+  val enabledSinceMillis: Long = 0L,
 ) {
   val crossesMidnight: Boolean
     get() = startMinutes > endMinutes
@@ -30,3 +32,12 @@ data class LockSessionEntity(
     const val SINGLETON_ID = 1
   }
 }
+
+@Entity(tableName = "lock_day_stats")
+data class LockDayStatEntity(
+  @PrimaryKey val dayKey: String, // YYYY-MM-DD in local timezone
+  val lockedMillis: Long = 0L,
+  val completedSessions: Int = 0,
+  val blockedAttempts: Int = 0,
+  val hadLockSuccess: Boolean = false,
+)

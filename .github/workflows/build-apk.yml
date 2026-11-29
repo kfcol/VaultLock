@@ -33,14 +33,12 @@ jobs:
 
       - name: Prepare debug keystore
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
-          else
-            keytool -genkeypair -v -keystore debug.keystore \
-              -storepass android -alias androiddebugkey -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          if [ ! -f debug.keystore.base64 ]; then
+            echo "::error::debug.keystore.base64 is missing from the repository root. Commit debug.keystore.base64 so every GitHub Actions APK uses the same signing key and can update existing installs."
+            exit 1
           fi
+          tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+          keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E 'Certificate fingerprint|SHA256|SHA1' || true
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v6

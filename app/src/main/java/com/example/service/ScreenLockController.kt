@@ -7,17 +7,76 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import com.example.data.ScheduleEntity
 import com.example.domain.LockEvaluator
 import com.example.domain.PermissionStatusHelper
 import com.example.receiver.BootAndAlarmReceiver
 import com.example.receiver.VaultLockDeviceAdminReceiver
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 object ScreenLockController {
 
   private val lastLockElapsedMs = AtomicLong(0L)
+  private val deferredScheduleLockPending = AtomicBoolean(false)
+
+  @Volatile var isMainActivityForeground: Boolean = false
+
+  fun setDeferredScheduleLockPending(pending: Boolean) {
+    deferredScheduleLockPending.set(pending)
+  }
+
+  fun isDeferredScheduleLockPending(): Boolean = deferredScheduleLockPending.get()
+
+  fun tryConsumeAndTriggerDeferredScheduleLock(
+    context: Context,
+    preferDeviceAdmin: Boolean,
+    cooldownMillis: Long,
+  ): Boolean {
+    if (!deferredScheduleLockPending.compareAndSet(true, false)) return false
+    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    if (pm?.isInteractive == false) return false
+    return triggerImmediateLock(
+      context = context,
+      preferDeviceAdmin = preferDeviceAdmin,
+      cooldownMillis = cooldownMillis,
+      respectCooldown = false,
+    )
+  }
+
+  /**
+   * Disables Face Unlock on the keyguard while a lock is active so picking up the phone
+   * lets the user see and tap the persistent Allowed Apps notification instead of
+   * immediately face-unlocking into a re-lock loop.
+   */
+  fun syncKeyguardBiometricRestriction(
+    context: Context,
+    lockActive: Boolean,
+    disableFaceUnlock: Boolean,
+  ): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+    val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+      ?: return false
+    val adminComponent = ComponentName(context, VaultLockDeviceAdminReceiver::class.java)
+    if (!dpm.isAdminActive(adminComponent)) return false
+
+    val desiredFeatures =
+      if (lockActive && disableFaceUnlock) {
+        DevicePolicyManager.KEYGUARD_DISABLE_FACE
+      } else {
+        DevicePolicyManager.KEYGUARD_DISABLE_FEATURES_NONE
+      }
+
+    return runCatching {
+      val current = dpm.getKeyguardDisabledFeatures(adminComponent)
+      if (current != desiredFeatures) {
+        dpm.setKeyguardDisabledFeatures(adminComponent, desiredFeatures)
+      }
+      true
+    }.getOrDefault(false)
+  }
 
   fun triggerImmediateLock(
     context: Context,

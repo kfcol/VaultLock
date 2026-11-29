@@ -50,6 +50,7 @@ class VaultLockTileService : TileService() {
           schedules = schedules,
           nowMillis = now,
           separateAllowlists = prefs.separateAllowlists,
+          lockNowFilterMode = prefs.lockNowFilterMode,
         )
 
       val targetIntent =
@@ -84,6 +85,7 @@ class VaultLockTileService : TileService() {
           schedules = schedules,
           nowMillis = now,
           separateAllowlists = prefs.separateAllowlists,
+          lockNowFilterMode = prefs.lockNowFilterMode,
         )
 
       val tile = qsTile ?: return@launch

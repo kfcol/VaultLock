@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.data.AllowlistScope
+import com.example.data.AppFilterMode
 import com.example.data.LockSessionEntity
 import com.example.data.ScheduleEntity
 import com.example.domain.LockEvaluator
@@ -204,5 +205,68 @@ class LockEvaluatorTest {
         separateAllowlists = true,
       )
     assertEquals(AllowlistScope.LOCK_NOW.storageKey, stateWithLockNow.effectiveAllowlistScopeKey)
+  }
+
+  @Test
+  fun blocklistModeResolvesCorrectScopesForLockNowAndSchedules() {
+    val now = calendarAt(2026, Calendar.NOVEMBER, 14, 15, 0).timeInMillis
+    val session =
+      LockSessionEntity(
+        endTimeMillis = now + 20 * 60_000L,
+        startedAtMillis = now,
+        durationMinutes = 20,
+      )
+    val lockNowBlocklistState =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = session,
+        schedules = emptyList(),
+        nowMillis = now,
+        separateAllowlists = true,
+        lockNowFilterMode = AppFilterMode.BLOCKLIST,
+      )
+    assertTrue(lockNowBlocklistState.isBlocklistMode)
+    assertEquals(AllowlistScope.LOCK_NOW_BLOCKED, lockNowBlocklistState.effectiveAllowlistScope)
+    assertEquals(
+      AllowlistScope.LOCK_NOW_BLOCKED.storageKey,
+      lockNowBlocklistState.effectiveAllowlistScopeKey,
+    )
+
+    val blockScheduleShared =
+      ScheduleEntity(
+        id = 11L,
+        label = "Social Block",
+        daysMask = Weekday.ALL_DAYS_MASK,
+        startMinutes = 14 * 60,
+        endMinutes = 17 * 60,
+        enabled = true,
+        useCustomAllowlist = false,
+        isBlocklistMode = true,
+      )
+    val sharedScheduleState =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = null,
+        schedules = listOf(blockScheduleShared),
+        nowMillis = now,
+        separateAllowlists = true,
+      )
+    assertTrue(sharedScheduleState.isBlocklistMode)
+    assertEquals(
+      AllowlistScope.SCHEDULED_BLOCKED.storageKey,
+      sharedScheduleState.effectiveAllowlistScopeKey,
+    )
+
+    val blockScheduleCustom = blockScheduleShared.copy(useCustomAllowlist = true)
+    val customScheduleState =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = null,
+        schedules = listOf(blockScheduleCustom),
+        nowMillis = now,
+        separateAllowlists = false,
+      )
+    assertTrue(customScheduleState.isBlocklistMode)
+    assertEquals(
+      AllowlistScope.scheduleBlockedScopeKey(11L),
+      customScheduleState.effectiveAllowlistScopeKey,
+    )
   }
 }

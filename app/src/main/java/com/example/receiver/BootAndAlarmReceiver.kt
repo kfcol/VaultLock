@@ -22,14 +22,14 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
 
     CoroutineScope(Dispatchers.IO).launch {
       try {
+        if (action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+          repo.preserveUpgradeOnboardingIfNeeded(context, isPackageUpdatedBroadcast = true)
+        }
         val nowMillis = System.currentTimeMillis()
+        repo.completeExpiredLockNowSessionIfNeeded(nowMillis)
         val session = repo.getLockSession()
         val schedules = repo.getEnabledSchedules()
         val prefs = repo.getPreferences()
-
-        if (session != null && session.endTimeMillis <= nowMillis) {
-          repo.clearLockNowSession()
-        }
 
         val activeState =
           LockEvaluator.evaluateActiveLock(
@@ -37,13 +37,30 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
             schedules = schedules,
             nowMillis = nowMillis,
             separateAllowlists = prefs.separateAllowlists,
+            lockNowFilterMode = prefs.lockNowFilterMode,
           )
+
+        ScreenLockController.syncKeyguardBiometricRestriction(
+          context = context,
+          lockActive = activeState.isAnyLockActive,
+          disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+        )
 
         when (action) {
           Intent.ACTION_BOOT_COMPLETED,
+          ACTION_LOCKED_BOOT_COMPLETED,
+          ACTION_QUICKBOOT_POWERON,
+          ACTION_HTC_QUICKBOOT_POWERON,
+          Intent.ACTION_REBOOT,
           Intent.ACTION_MY_PACKAGE_REPLACED -> {
             if (activeState.isAnyLockActive) {
               LockSessionForegroundService.ensureRunning(context)
+              ScreenLockController.triggerImmediateLock(
+                context = context,
+                preferDeviceAdmin = prefs.preferDeviceAdminLock,
+                cooldownMillis = prefs.cooldownMillis,
+                respectCooldown = false,
+              )
             }
             ScreenLockController.syncScheduleAlarms(
               context = context,
@@ -91,5 +108,9 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
     const val ACTION_SCHEDULE_START_LOCK = "com.example.action.SCHEDULE_START_LOCK"
     const val ACTION_SCHEDULE_REMINDER = "com.example.action.SCHEDULE_REMINDER"
     const val EXTRA_SCHEDULE_ID = "extra_schedule_id"
+
+    private const val ACTION_LOCKED_BOOT_COMPLETED = "android.intent.action.LOCKED_BOOT_COMPLETED"
+    private const val ACTION_QUICKBOOT_POWERON = "android.intent.action.QUICKBOOT_POWERON"
+    private const val ACTION_HTC_QUICKBOOT_POWERON = "com.htc.intent.action.QUICKBOOT_POWERON"
   }
 }

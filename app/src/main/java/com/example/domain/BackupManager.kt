@@ -2,9 +2,11 @@ package com.example.domain
 
 import com.example.data.AllowlistScope
 import com.example.data.AllowedAppEntity
+import com.example.data.AppFilterMode
 import com.example.data.DrawerAppConfigEntity
 import com.example.data.DrawerFolderEntity
 import com.example.data.DrawerSortMode
+import com.example.data.LockDayStatEntity
 import com.example.data.ScheduleEntity
 import com.example.data.UserPreferencesRepository
 import com.example.data.VaultLockPreferences
@@ -19,9 +21,10 @@ data class VaultLockBackupData(
   val allowedApps: List<AllowedAppEntity>,
   val drawerFolders: List<DrawerFolderEntity>,
   val drawerAppConfigs: List<DrawerAppConfigEntity>,
+  val lockDayStats: List<LockDayStatEntity> = emptyList(),
 ) {
   companion object {
-    const val CURRENT_BACKUP_VERSION = 1
+    const val CURRENT_BACKUP_VERSION = 2
   }
 }
 
@@ -46,6 +49,14 @@ object BackupManager {
         put("guardAndroidSettings", data.preferences.guardAndroidSettings)
         put("preLockDelaySeconds", data.preferences.preLockDelaySeconds)
         put("warnZeroAllowedApps", data.preferences.warnZeroAllowedApps)
+        put("lockNowFilterMode", data.preferences.lockNowFilterMode.storageKey)
+        put("disableFaceUnlockWhileLocked", data.preferences.disableFaceUnlockWhileLocked)
+        put("baselineDailyUsageMillis", data.preferences.baselineDailyUsageMillis)
+        put("baselineRecordedAtMillis", data.preferences.baselineRecordedAtMillis)
+        put(
+          "delayScheduleLockUntilAppCloses",
+          data.preferences.delayScheduleLockUntilAppCloses,
+        )
         val presetsArr = JSONArray()
         data.preferences.customDurationPresets.forEach { presetsArr.put(it) }
         put("customDurationPresets", presetsArr)
@@ -65,6 +76,8 @@ object BackupManager {
           put("lockAtStart", s.lockAtStart)
           put("reminderMinutesBefore", s.reminderMinutesBefore)
           put("useCustomAllowlist", s.useCustomAllowlist)
+          put("isBlocklistMode", s.isBlocklistMode)
+          put("enabledSinceMillis", s.enabledSinceMillis)
         }
       )
     }
@@ -89,6 +102,7 @@ object BackupManager {
           put("id", f.id)
           put("name", f.name)
           put("sortOrder", f.sortOrder)
+          put("isHidden", f.isHidden)
         }
       )
     }
@@ -112,6 +126,20 @@ object BackupManager {
       )
     }
     root.put("drawerAppConfigs", configsArr)
+
+    val statsArr = JSONArray()
+    for (st in data.lockDayStats) {
+      statsArr.put(
+        JSONObject().apply {
+          put("dayKey", st.dayKey)
+          put("lockedMillis", st.lockedMillis)
+          put("completedSessions", st.completedSessions)
+          put("blockedAttempts", st.blockedAttempts)
+          put("hadLockSuccess", st.hadLockSuccess)
+        }
+      )
+    }
+    root.put("lockDayStats", statsArr)
 
     return root.toString(2)
   }
@@ -158,6 +186,16 @@ object BackupManager {
         preLockDelaySeconds = prefsObj.optInt("preLockDelaySeconds", 10).coerceIn(0, 60),
         customDurationPresets = parsedPresets,
         warnZeroAllowedApps = prefsObj.optBoolean("warnZeroAllowedApps", true),
+        lockNowFilterMode =
+          AppFilterMode.fromStorageKey(
+            if (prefsObj.has("lockNowFilterMode")) prefsObj.optString("lockNowFilterMode") else null
+          ),
+        disableFaceUnlockWhileLocked =
+          prefsObj.optBoolean("disableFaceUnlockWhileLocked", true),
+        baselineDailyUsageMillis = prefsObj.optLong("baselineDailyUsageMillis", -1L),
+        baselineRecordedAtMillis = prefsObj.optLong("baselineRecordedAtMillis", 0L),
+        delayScheduleLockUntilAppCloses =
+          prefsObj.optBoolean("delayScheduleLockUntilAppCloses", false),
       )
 
     val schedulesArr = root.optJSONArray("schedules") ?: JSONArray()
@@ -174,6 +212,8 @@ object BackupManager {
           lockAtStart = obj.optBoolean("lockAtStart", true),
           reminderMinutesBefore = obj.optInt("reminderMinutesBefore", 0).coerceIn(0, 120),
           useCustomAllowlist = obj.optBoolean("useCustomAllowlist", false),
+          isBlocklistMode = obj.optBoolean("isBlocklistMode", false),
+          enabledSinceMillis = obj.optLong("enabledSinceMillis", 0L).coerceAtLeast(0L),
         )
       }
 
@@ -199,6 +239,7 @@ object BackupManager {
           id = obj.optLong("id", 0L),
           name = obj.optString("name", "Folder").trim().ifBlank { "Folder" },
           sortOrder = obj.optInt("sortOrder", i),
+          isHidden = obj.optBoolean("isHidden", false),
         )
       }
 
@@ -221,6 +262,21 @@ object BackupManager {
         )
       }
 
+    val statsArr = root.optJSONArray("lockDayStats") ?: JSONArray()
+    val dayStats =
+      (0 until statsArr.length()).mapNotNull { i ->
+        val obj = statsArr.getJSONObject(i)
+        val dayKey = obj.optString("dayKey", "").trim()
+        if (dayKey.isBlank()) return@mapNotNull null
+        LockDayStatEntity(
+          dayKey = dayKey,
+          lockedMillis = obj.optLong("lockedMillis", 0L).coerceAtLeast(0L),
+          completedSessions = obj.optInt("completedSessions", 0).coerceAtLeast(0),
+          blockedAttempts = obj.optInt("blockedAttempts", 0).coerceAtLeast(0),
+          hadLockSuccess = obj.optBoolean("hadLockSuccess", false),
+        )
+      }
+
     VaultLockBackupData(
       backupVersion = version,
       exportedAtMillis = exportedAtMillis,
@@ -229,6 +285,7 @@ object BackupManager {
       allowedApps = allowedApps,
       drawerFolders = folders,
       drawerAppConfigs = configs,
+      lockDayStats = dayStats,
     )
   }
 }

@@ -1,6 +1,7 @@
 package com.example.domain
 
 import com.example.data.AllowlistScope
+import com.example.data.AppFilterMode
 import com.example.data.LockSessionEntity
 import com.example.data.ScheduleEntity
 import java.util.Calendar
@@ -11,6 +12,7 @@ data class ActiveLockState(
   val activeSchedule: ScheduleEntity? = null,
   val effectiveAllowlistScope: AllowlistScope = AllowlistScope.LOCK_NOW,
   val effectiveAllowlistScopeKey: String = AllowlistScope.LOCK_NOW.storageKey,
+  val isBlocklistMode: Boolean = false,
 ) {
   val isAnyLockActive: Boolean
     get() = isLockNowActive || activeSchedule != null
@@ -52,25 +54,43 @@ object LockEvaluator {
     schedules: List<ScheduleEntity>,
     nowMillis: Long,
     separateAllowlists: Boolean,
+    lockNowFilterMode: AppFilterMode = AppFilterMode.ALLOWLIST,
   ): ActiveLockState {
     val isLockNow = lockSession != null && lockSession.endTimeMillis > nowMillis
     val calendar = Calendar.getInstance().apply { timeInMillis = nowMillis }
     val activeSchedule = schedules.firstOrNull { isScheduleActiveAt(it, calendar) }
 
+    val isBlocklistMode =
+      when {
+        isLockNow -> lockNowFilterMode == AppFilterMode.BLOCKLIST
+        activeSchedule != null -> activeSchedule.isBlocklistMode
+        else -> false
+      }
+
     val effectiveScope =
       when {
+        isLockNow && isBlocklistMode -> AllowlistScope.LOCK_NOW_BLOCKED
         isLockNow -> AllowlistScope.LOCK_NOW
+        activeSchedule != null && (separateAllowlists || activeSchedule.useCustomAllowlist) && isBlocklistMode ->
+          AllowlistScope.SCHEDULED_BLOCKED
         activeSchedule != null && (separateAllowlists || activeSchedule.useCustomAllowlist) ->
           AllowlistScope.SCHEDULED
+        isBlocklistMode -> AllowlistScope.LOCK_NOW_BLOCKED
         else -> AllowlistScope.LOCK_NOW
       }
 
     val effectiveScopeKey =
       when {
+        isLockNow && isBlocklistMode -> AllowlistScope.LOCK_NOW_BLOCKED.storageKey
         isLockNow -> AllowlistScope.LOCK_NOW.storageKey
+        activeSchedule != null && activeSchedule.useCustomAllowlist && isBlocklistMode ->
+          AllowlistScope.scheduleBlockedScopeKey(activeSchedule.id)
         activeSchedule != null && activeSchedule.useCustomAllowlist ->
           AllowlistScope.scheduleScopeKey(activeSchedule.id)
+        activeSchedule != null && separateAllowlists && isBlocklistMode ->
+          AllowlistScope.SCHEDULED_BLOCKED.storageKey
         activeSchedule != null && separateAllowlists -> AllowlistScope.SCHEDULED.storageKey
+        isBlocklistMode -> AllowlistScope.LOCK_NOW_BLOCKED.storageKey
         else -> AllowlistScope.LOCK_NOW.storageKey
       }
 
@@ -80,6 +100,7 @@ object LockEvaluator {
       activeSchedule = activeSchedule,
       effectiveAllowlistScope = effectiveScope,
       effectiveAllowlistScopeKey = effectiveScopeKey,
+      isBlocklistMode = isBlocklistMode,
     )
   }
 

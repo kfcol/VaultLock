@@ -19,6 +19,7 @@ data class DrawerFolderEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val name: String,
   val sortOrder: Int = 0,
+  val isHidden: Boolean = false,
 )
 
 @Entity(tableName = "drawer_app_configs")

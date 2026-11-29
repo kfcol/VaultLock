@@ -14,8 +14,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     LockSessionEntity::class,
     DrawerFolderEntity::class,
     DrawerAppConfigEntity::class,
+    LockDayStatEntity::class,
   ],
-  version = 4,
+  version = 5,
   exportSchema = false,
 )
 abstract class VaultLockDatabase : RoomDatabase() {
@@ -24,11 +25,38 @@ abstract class VaultLockDatabase : RoomDatabase() {
   companion object {
     @Volatile private var instance: VaultLockDatabase? = null
 
+    private fun hasColumn(db: SupportSQLiteDatabase, tableName: String, columnName: String): Boolean {
+      db.query("PRAGMA table_info(`$tableName`)").use { cursor ->
+        val nameIdx = cursor.getColumnIndex("name")
+        if (nameIdx < 0) return false
+        while (cursor.moveToNext()) {
+          if (cursor.getString(nameIdx) == columnName) {
+            return true
+          }
+        }
+      }
+      return false
+    }
+
+    private fun addColumnIfMissing(
+      db: SupportSQLiteDatabase,
+      tableName: String,
+      columnName: String,
+      columnDefinition: String,
+    ) {
+      if (!hasColumn(db, tableName, columnName)) {
+        db.execSQL("ALTER TABLE `$tableName` ADD COLUMN `$columnName` $columnDefinition")
+      }
+    }
+
     val MIGRATION_1_2 =
       object : Migration(1, 2) {
         override fun migrate(db: SupportSQLiteDatabase) {
-          db.execSQL(
-            "ALTER TABLE schedules ADD COLUMN reminderMinutesBefore INTEGER NOT NULL DEFAULT 0"
+          addColumnIfMissing(
+            db = db,
+            tableName = "schedules",
+            columnName = "reminderMinutesBefore",
+            columnDefinition = "INTEGER NOT NULL DEFAULT 0",
           )
         }
       }
@@ -64,8 +92,50 @@ abstract class VaultLockDatabase : RoomDatabase() {
     val MIGRATION_3_4 =
       object : Migration(3, 4) {
         override fun migrate(db: SupportSQLiteDatabase) {
+          addColumnIfMissing(
+            db = db,
+            tableName = "schedules",
+            columnName = "useCustomAllowlist",
+            columnDefinition = "INTEGER NOT NULL DEFAULT 0",
+          )
+        }
+      }
+
+    val MIGRATION_4_5 =
+      object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          addColumnIfMissing(
+            db = db,
+            tableName = "drawer_folders",
+            columnName = "isHidden",
+            columnDefinition = "INTEGER NOT NULL DEFAULT 0",
+          )
+          addColumnIfMissing(
+            db = db,
+            tableName = "schedules",
+            columnName = "isBlocklistMode",
+            columnDefinition = "INTEGER NOT NULL DEFAULT 0",
+          )
+          addColumnIfMissing(
+            db = db,
+            tableName = "schedules",
+            columnName = "enabledSinceMillis",
+            columnDefinition = "INTEGER NOT NULL DEFAULT 0",
+          )
           db.execSQL(
-            "ALTER TABLE schedules ADD COLUMN useCustomAllowlist INTEGER NOT NULL DEFAULT 0"
+            "UPDATE schedules SET enabledSinceMillis = (strftime('%s','now') * 1000) WHERE enabled = 1 AND enabledSinceMillis = 0"
+          )
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `lock_day_stats` (
+              `dayKey` TEXT NOT NULL,
+              `lockedMillis` INTEGER NOT NULL DEFAULT 0,
+              `completedSessions` INTEGER NOT NULL DEFAULT 0,
+              `blockedAttempts` INTEGER NOT NULL DEFAULT 0,
+              `hadLockSuccess` INTEGER NOT NULL DEFAULT 0,
+              PRIMARY KEY(`dayKey`)
+            )
+            """.trimIndent()
           )
         }
       }
@@ -79,7 +149,7 @@ abstract class VaultLockDatabase : RoomDatabase() {
                 VaultLockDatabase::class.java,
                 "vaultlock.db",
               )
-              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
               .build()
               .also { instance = it }
         }

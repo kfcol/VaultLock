@@ -2,9 +2,11 @@ package com.example
 
 import com.example.data.AllowlistScope
 import com.example.data.AllowedAppEntity
+import com.example.data.AppFilterMode
 import com.example.data.DrawerAppConfigEntity
 import com.example.data.DrawerFolderEntity
 import com.example.data.DrawerSortMode
+import com.example.data.LockDayStatEntity
 import com.example.data.ScheduleEntity
 import com.example.data.VaultLockPreferences
 import com.example.domain.AppThemeOption
@@ -25,7 +27,7 @@ import org.robolectric.annotation.Config
 class BackupManagerTest {
 
   @Test
-  fun `serializeToJson and parseFromJson preserve all preferences schedules allowlists and folders`() {
+  fun `serializeToJson and parseFromJson preserve all preferences schedules allowlists folders and stats`() {
     val original =
       VaultLockBackupData(
         exportedAtMillis = 1_795_000_000_000L,
@@ -44,6 +46,11 @@ class BackupManagerTest {
             preLockDelaySeconds = 15,
             customDurationPresets = listOf(10, 25, 90, 2880),
             warnZeroAllowedApps = false,
+            lockNowFilterMode = AppFilterMode.BLOCKLIST,
+            disableFaceUnlockWhileLocked = true,
+            baselineDailyUsageMillis = 12_345_000L,
+            baselineRecordedAtMillis = 1_794_000_000_000L,
+            delayScheduleLockUntilAppCloses = true,
           ),
         schedules =
           listOf(
@@ -57,16 +64,18 @@ class BackupManagerTest {
               lockAtStart = false,
               reminderMinutesBefore = 20,
               useCustomAllowlist = true,
+              isBlocklistMode = true,
+              enabledSinceMillis = 1_793_000_000_000L,
             )
           ),
         allowedApps =
           listOf(
             AllowedAppEntity("com.example.notes", AllowlistScope.LOCK_NOW.storageKey, 100L),
-            AllowedAppEntity("com.example.alarm", AllowlistScope.scheduleScopeKey(7L), 200L),
+            AllowedAppEntity("com.example.alarm", AllowlistScope.scheduleBlockedScopeKey(7L), 200L),
           ),
         drawerFolders =
           listOf(
-            DrawerFolderEntity(id = 3L, name = "Utilities", sortOrder = 0)
+            DrawerFolderEntity(id = 3L, name = "Utilities", sortOrder = 0, isHidden = true)
           ),
         drawerAppConfigs =
           listOf(
@@ -86,6 +95,16 @@ class BackupManagerTest {
               launchCount = 1,
               lastLaunchedAtMillis = 555L,
             ),
+          ),
+        lockDayStats =
+          listOf(
+            LockDayStatEntity(
+              dayKey = "2026-11-27",
+              lockedMillis = 5_400_000L,
+              completedSessions = 2,
+              blockedAttempts = 9,
+              hadLockSuccess = true,
+            )
           ),
       )
 
@@ -114,22 +133,36 @@ class BackupManagerTest {
       parsed.preferences.customDurationPresets,
     )
     assertFalse(parsed.preferences.warnZeroAllowedApps)
+    assertEquals(AppFilterMode.BLOCKLIST, parsed.preferences.lockNowFilterMode)
+    assertTrue(parsed.preferences.disableFaceUnlockWhileLocked)
+    assertEquals(12_345_000L, parsed.preferences.baselineDailyUsageMillis)
+    assertEquals(1_794_000_000_000L, parsed.preferences.baselineRecordedAtMillis)
+    assertTrue(parsed.preferences.delayScheduleLockUntilAppCloses)
 
     assertEquals(1, parsed.schedules.size)
     assertEquals("Sleep Vault", parsed.schedules[0].label)
     assertTrue(parsed.schedules[0].useCustomAllowlist)
+    assertTrue(parsed.schedules[0].isBlocklistMode)
+    assertEquals(1_793_000_000_000L, parsed.schedules[0].enabledSinceMillis)
     assertEquals(20, parsed.schedules[0].reminderMinutesBefore)
 
     assertEquals(2, parsed.allowedApps.size)
-    assertEquals(AllowlistScope.scheduleScopeKey(7L), parsed.allowedApps[1].scope)
+    assertEquals(AllowlistScope.scheduleBlockedScopeKey(7L), parsed.allowedApps[1].scope)
 
     assertEquals(1, parsed.drawerFolders.size)
     assertEquals("Utilities", parsed.drawerFolders[0].name)
+    assertTrue(parsed.drawerFolders[0].isHidden)
 
     assertEquals(2, parsed.drawerAppConfigs.size)
     assertEquals(3L, parsed.drawerAppConfigs[0].folderId)
     assertNull(parsed.drawerAppConfigs[1].folderId)
     assertTrue(parsed.drawerAppConfigs[1].isHidden)
+
+    assertEquals(1, parsed.lockDayStats.size)
+    assertEquals("2026-11-27", parsed.lockDayStats[0].dayKey)
+    assertEquals(5_400_000L, parsed.lockDayStats[0].lockedMillis)
+    assertEquals(9, parsed.lockDayStats[0].blockedAttempts)
+    assertTrue(parsed.lockDayStats[0].hadLockSuccess)
   }
 
   @Test

@@ -48,6 +48,7 @@ object VaultLockWidgetUpdater {
         schedules = schedules,
         nowMillis = now,
         separateAllowlists = prefs.separateAllowlists,
+        lockNowFilterMode = prefs.lockNowFilterMode,
       )
 
     val manager = AppWidgetManager.getInstance(appContext)

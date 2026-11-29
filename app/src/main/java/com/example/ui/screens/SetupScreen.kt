@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -61,6 +62,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.receiver.VaultLockDeviceAdminReceiver
 import com.example.ui.VaultLockUiState
+import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
 
@@ -159,7 +161,7 @@ fun SetupScreen(
             },
           isGranted = status.isDeviceAdminEnabled,
           description =
-            "Provides DevicePolicyManager.lockNow() fallback on Android 7–8 and protects Allagí from accidental uninstall while active.",
+            "Disables Face Unlock while locked so auto-unlock loops don't skip your drawer, provides lockNow() fallback on Android 7–8, and guards against accidental uninstall.",
           actionLabel = if (status.isDeviceAdminEnabled) "Deactivate" else "Enable Admin",
           testTag = "setup_device_admin_button",
           onAction = {
@@ -179,7 +181,7 @@ fun SetupScreen(
                   putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent)
                   putExtra(
                     DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                    "Used to lock the screen immediately and protect against accidental uninstall.",
+                    "Used to lock the screen, disable Face Unlock while locked, and protect against accidental uninstall.",
                   )
                 }
               deviceAdminLauncher.launch(intent)
@@ -213,7 +215,24 @@ fun SetupScreen(
         )
       }
 
-      // 4. Ignore Battery Optimization
+      // 4. Usage Access (Stats & Before/After Tracking)
+      item(contentType = "permission_card") {
+        PermissionCard(
+          icon = Icons.Filled.QueryStats,
+          title = "Usage Access (Focus Stats)",
+          badge = if (status.isUsageAccessGranted) "GRANTED" else "OPTIONAL",
+          isGranted = status.isUsageAccessGranted,
+          description =
+            "Enables per-app screen time breakdowns, usage percentages, and before-vs-after daily savings comparisons in the Stats tab.",
+          actionLabel = if (status.isUsageAccessGranted) "Manage Access" else "Grant Usage Access",
+          testTag = "setup_usage_access_button",
+          onAction = {
+            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+          },
+        )
+      }
+
+      // 5. Ignore Battery Optimization
       item(contentType = "permission_card") {
         PermissionCard(
           icon = Icons.Filled.BatteryChargingFull,
@@ -242,7 +261,7 @@ fun SetupScreen(
         )
       }
 
-      // 5. Exact Alarms (Android 12+)
+      // 6. Exact Alarms (Android 12+)
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         item(contentType = "permission_card") {
           PermissionCard(
@@ -265,7 +284,7 @@ fun SetupScreen(
         }
       }
 
-      // 6. Screen lock security check
+      // 7. Screen lock security check
       item(contentType = "permission_card") {
         PermissionCard(
           icon = Icons.Filled.Lock,
@@ -360,7 +379,7 @@ fun SetupScreen(
         ) {
           Icon(Icons.Filled.School, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.size(8.dp))
-          Text("Replay App Tutorial")
+          SingleLineFitText(text = "Replay App Tutorial")
         }
       }
 
@@ -472,7 +491,7 @@ private fun PermissionCard(
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth().testTag(testTag),
         ) {
-          Text(actionLabel)
+          SingleLineFitText(text = actionLabel)
         }
       } else {
         Button(
@@ -481,7 +500,7 @@ private fun PermissionCard(
           modifier = Modifier.fillMaxWidth().testTag(testTag),
         ) {
           Icon(Icons.Filled.Warning, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
-          Text(actionLabel)
+          SingleLineFitText(text = actionLabel)
         }
       }
     }
