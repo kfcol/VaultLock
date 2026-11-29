@@ -16,6 +16,7 @@ data class ScheduleEntity(
   val useCustomAllowlist: Boolean = false,
   val isBlocklistMode: Boolean = false,
   val enabledSinceMillis: Long = 0L,
+  val appListId: Long? = null,
 ) {
   val crossesMidnight: Boolean
     get() = startMinutes > endMinutes

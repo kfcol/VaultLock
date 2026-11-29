@@ -38,6 +38,31 @@ interface VaultLockDao {
   @Query("DELETE FROM allowed_apps")
   suspend fun deleteAllAllowedAppsEverywhere()
 
+  // Named App Lists (Allowlists & Blocklists)
+  @Query("SELECT * FROM app_lists ORDER BY createdAtMillis ASC, id ASC")
+  fun observeAppLists(): Flow<List<AppListEntity>>
+
+  @Query("SELECT * FROM app_lists ORDER BY createdAtMillis ASC, id ASC")
+  suspend fun getAllAppLists(): List<AppListEntity>
+
+  @Query("SELECT * FROM app_lists WHERE id = :id LIMIT 1")
+  suspend fun getAppListById(id: Long): AppListEntity?
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertAppList(list: AppListEntity): Long
+
+  @Update
+  suspend fun updateAppList(list: AppListEntity)
+
+  @Query("DELETE FROM app_lists WHERE id = :id")
+  suspend fun deleteAppListById(id: Long)
+
+  @Query("DELETE FROM app_lists")
+  suspend fun deleteAllAppLists()
+
+  @Query("UPDATE schedules SET appListId = NULL WHERE appListId = :listId")
+  suspend fun clearScheduleAppListReferences(listId: Long)
+
   @Query("SELECT * FROM schedules ORDER BY startMinutes ASC, id ASC")
   fun observeSchedules(): Flow<List<ScheduleEntity>>
 
@@ -152,11 +177,13 @@ interface VaultLockDao {
     drawerFolders: List<DrawerFolderEntity>,
     drawerAppConfigs: List<DrawerAppConfigEntity>,
     lockDayStats: List<LockDayStatEntity>,
-  ) {
+    appLists: List<AppListEntity> = emptyList(),
+  ): Map<Long, Long> {
     deleteAllDrawerAppConfigs()
     deleteAllDrawerFolders()
     deleteAllAllowedAppsEverywhere()
     deleteAllSchedules()
+    deleteAllAppLists()
     deleteAllLockDayStats()
 
     val folderIdMap = HashMap<Long, Long>()
@@ -173,17 +200,88 @@ interface VaultLockDao {
       upsertDrawerAppConfigs(remappedConfigs)
     }
 
+    val listIdMap = HashMap<Long, Long>()
+    for (appList in appLists) {
+      val newId = insertAppList(appList.copy(id = 0L))
+      listIdMap[appList.id] = newId
+    }
+
+    // Also support restoring legacy backups that didn't have appLists
+    val legacyScopeToNewListId = HashMap<String, Long>()
+    if (appLists.isEmpty()) {
+      val nonEmptyLegacyScopes = allowedApps.map { it.scope }.distinct()
+      suspend fun ensureLegacyList(scope: String, name: String, isBlock: Boolean): Long? {
+        if (scope !in nonEmptyLegacyScopes) return null
+        return legacyScopeToNewListId.getOrPut(scope) {
+          insertAppList(AppListEntity(name = name, isBlocklistMode = isBlock))
+        }
+      }
+      ensureLegacyList(AllowlistScope.LOCK_NOW.storageKey, "Lock Now Allowlist", false)
+      ensureLegacyList(AllowlistScope.LOCK_NOW_BLOCKED.storageKey, "Lock Now Blocklist", true)
+      ensureLegacyList(AllowlistScope.SCHEDULED.storageKey, "Scheduled Allowlist", false)
+      ensureLegacyList(AllowlistScope.SCHEDULED_BLOCKED.storageKey, "Scheduled Blocklist", true)
+    }
+
     val scheduleIdMap = HashMap<Long, Long>()
     for (schedule in schedules) {
-      val newId = insertSchedule(schedule.copy(id = 0L))
+      val remappedListId = schedule.appListId?.let { oldListId -> listIdMap[oldListId] }
+      val newId =
+        insertSchedule(
+          schedule.copy(
+            id = 0L,
+            appListId = remappedListId,
+          )
+        )
       scheduleIdMap[schedule.id] = newId
+
+      if (appLists.isEmpty()) {
+        val customAllowScope = AllowlistScope.scheduleScopeKey(schedule.id)
+        val customBlockScope = AllowlistScope.scheduleBlockedScopeKey(schedule.id)
+        val hasCustomAllow = allowedApps.any { it.scope == customAllowScope }
+        val hasCustomBlock = allowedApps.any { it.scope == customBlockScope }
+        val baseLabel = schedule.label.ifBlank { "Schedule #$newId" }
+        val assignedListId =
+          when {
+            schedule.useCustomAllowlist && schedule.isBlocklistMode && hasCustomBlock ->
+              legacyScopeToNewListId.getOrPut(customBlockScope) {
+                insertAppList(AppListEntity(name = "$baseLabel Blocklist", isBlocklistMode = true))
+              }
+            schedule.useCustomAllowlist && !schedule.isBlocklistMode && hasCustomAllow ->
+              legacyScopeToNewListId.getOrPut(customAllowScope) {
+                insertAppList(AppListEntity(name = "$baseLabel Allowlist", isBlocklistMode = false))
+              }
+            schedule.isBlocklistMode ->
+              legacyScopeToNewListId[AllowlistScope.SCHEDULED_BLOCKED.storageKey]
+                ?: legacyScopeToNewListId[AllowlistScope.LOCK_NOW_BLOCKED.storageKey]
+            else ->
+              legacyScopeToNewListId[AllowlistScope.SCHEDULED.storageKey]
+                ?: legacyScopeToNewListId[AllowlistScope.LOCK_NOW.storageKey]
+          }
+        if (assignedListId != null) {
+          updateSchedule(
+            schedule.copy(
+              id = newId,
+              appListId = assignedListId,
+            )
+          )
+        }
+      }
     }
 
     val remappedAllowedApps =
       allowedApps.mapNotNull { entry ->
+        val parsedListId = AllowlistScope.parseListId(entry.scope)
         val parsedAllowedId = AllowlistScope.parseScheduleId(entry.scope)
         val parsedBlockedId = AllowlistScope.parseBlockedScheduleId(entry.scope)
         when {
+          parsedListId != null -> {
+            val newListId = listIdMap[parsedListId] ?: return@mapNotNull null
+            entry.copy(scope = AllowlistScope.listScopeKey(newListId))
+          }
+          legacyScopeToNewListId.containsKey(entry.scope) -> {
+            val newListId = legacyScopeToNewListId.getValue(entry.scope)
+            entry.copy(scope = AllowlistScope.listScopeKey(newListId))
+          }
           parsedAllowedId != null -> {
             val newScheduleId = scheduleIdMap[parsedAllowedId] ?: return@mapNotNull null
             entry.copy(scope = AllowlistScope.scheduleScopeKey(newScheduleId))
@@ -202,5 +300,6 @@ interface VaultLockDao {
     if (lockDayStats.isNotEmpty()) {
       insertAllLockDayStats(lockDayStats)
     }
+    return listIdMap
   }
 }

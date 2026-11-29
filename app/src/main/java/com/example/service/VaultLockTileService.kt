@@ -43,6 +43,7 @@ class VaultLockTileService : TileService() {
       val now = System.currentTimeMillis()
       val session = app.repository.getLockSession()
       val schedules = app.repository.getEnabledSchedules()
+      val appLists = app.repository.getAppLists()
       val prefs = app.repository.getPreferences()
       val activeState =
         LockEvaluator.evaluateActiveLock(
@@ -51,6 +52,9 @@ class VaultLockTileService : TileService() {
           nowMillis = now,
           separateAllowlists = prefs.separateAllowlists,
           lockNowFilterMode = prefs.lockNowFilterMode,
+          appLists = appLists,
+          lockNowSelectedListId = prefs.lockNowAppListId,
+          defaultAppListId = prefs.defaultAppListId,
         )
 
       val targetIntent =
@@ -78,6 +82,7 @@ class VaultLockTileService : TileService() {
       val now = System.currentTimeMillis()
       val session = app.repository.getLockSession()
       val schedules = app.repository.getEnabledSchedules()
+      val appLists = app.repository.getAppLists()
       val prefs = app.repository.getPreferences()
       val activeState =
         LockEvaluator.evaluateActiveLock(
@@ -86,6 +91,9 @@ class VaultLockTileService : TileService() {
           nowMillis = now,
           separateAllowlists = prefs.separateAllowlists,
           lockNowFilterMode = prefs.lockNowFilterMode,
+          appLists = appLists,
+          lockNowSelectedListId = prefs.lockNowAppListId,
+          defaultAppListId = prefs.defaultAppListId,
         )
 
       val tile = qsTile ?: return@launch

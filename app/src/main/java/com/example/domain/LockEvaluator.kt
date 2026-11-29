@@ -2,6 +2,7 @@ package com.example.domain
 
 import com.example.data.AllowlistScope
 import com.example.data.AppFilterMode
+import com.example.data.AppListEntity
 import com.example.data.LockSessionEntity
 import com.example.data.ScheduleEntity
 import java.util.Calendar
@@ -13,6 +14,8 @@ data class ActiveLockState(
   val effectiveAllowlistScope: AllowlistScope = AllowlistScope.LOCK_NOW,
   val effectiveAllowlistScopeKey: String = AllowlistScope.LOCK_NOW.storageKey,
   val isBlocklistMode: Boolean = false,
+  val activeListId: Long? = null,
+  val activeListName: String? = null,
 ) {
   val isAnyLockActive: Boolean
     get() = isLockNowActive || activeSchedule != null
@@ -53,12 +56,56 @@ object LockEvaluator {
     lockSession: LockSessionEntity?,
     schedules: List<ScheduleEntity>,
     nowMillis: Long,
-    separateAllowlists: Boolean,
+    separateAllowlists: Boolean = false,
     lockNowFilterMode: AppFilterMode = AppFilterMode.ALLOWLIST,
+    appLists: List<AppListEntity> = emptyList(),
+    lockNowSelectedListId: Long? = null,
+    defaultAppListId: Long? = null,
   ): ActiveLockState {
     val isLockNow = lockSession != null && lockSession.endTimeMillis > nowMillis
     val calendar = Calendar.getInstance().apply { timeInMillis = nowMillis }
     val activeSchedule = schedules.firstOrNull { isScheduleActiveAt(it, calendar) }
+
+    val listsById = appLists.associateBy { it.id }
+
+    if (isLockNow) {
+      val resolvedList =
+        lockNowSelectedListId?.let { listsById[it] }
+          ?: defaultAppListId?.let { listsById[it] }
+          ?: appLists.firstOrNull()
+      if (resolvedList != null) {
+        return ActiveLockState(
+          isLockNowActive = true,
+          lockNowEndTimeMillis = lockSession!!.endTimeMillis,
+          activeSchedule = activeSchedule,
+          effectiveAllowlistScope =
+            if (resolvedList.isBlocklistMode) AllowlistScope.LOCK_NOW_BLOCKED
+            else AllowlistScope.LOCK_NOW,
+          effectiveAllowlistScopeKey = AllowlistScope.listScopeKey(resolvedList.id),
+          isBlocklistMode = resolvedList.isBlocklistMode,
+          activeListId = resolvedList.id,
+          activeListName = resolvedList.name,
+        )
+      }
+    } else if (activeSchedule != null) {
+      val resolvedList =
+        activeSchedule.appListId?.let { listsById[it] }
+          ?: defaultAppListId?.let { listsById[it] }
+      if (resolvedList != null) {
+        return ActiveLockState(
+          isLockNowActive = false,
+          lockNowEndTimeMillis = 0L,
+          activeSchedule = activeSchedule,
+          effectiveAllowlistScope =
+            if (resolvedList.isBlocklistMode) AllowlistScope.SCHEDULED_BLOCKED
+            else AllowlistScope.SCHEDULED,
+          effectiveAllowlistScopeKey = AllowlistScope.listScopeKey(resolvedList.id),
+          isBlocklistMode = resolvedList.isBlocklistMode,
+          activeListId = resolvedList.id,
+          activeListName = resolvedList.name,
+        )
+      }
+    }
 
     val isBlocklistMode =
       when {

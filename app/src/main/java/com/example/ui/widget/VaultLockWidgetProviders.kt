@@ -41,6 +41,7 @@ object VaultLockWidgetUpdater {
     val now = System.currentTimeMillis()
     val session = repo.getLockSession()
     val schedules = repo.getEnabledSchedules()
+    val appLists = repo.getAppLists()
     val prefs = repo.getPreferences()
     val activeState =
       LockEvaluator.evaluateActiveLock(
@@ -49,6 +50,9 @@ object VaultLockWidgetUpdater {
         nowMillis = now,
         separateAllowlists = prefs.separateAllowlists,
         lockNowFilterMode = prefs.lockNowFilterMode,
+        appLists = appLists,
+        lockNowSelectedListId = prefs.lockNowAppListId,
+        defaultAppListId = prefs.defaultAppListId,
       )
 
     val manager = AppWidgetManager.getInstance(appContext)

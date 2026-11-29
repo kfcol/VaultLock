@@ -281,6 +281,7 @@ private fun AllowedDrawerContent(
       val now = System.currentTimeMillis()
       val session = app.repository.getLockSession()
       val schedules = app.repository.getEnabledSchedules()
+      val appLists = app.repository.getAppLists()
       val prefs = app.repository.getPreferences()
       val evaluated =
         LockEvaluator.evaluateActiveLock(
@@ -289,6 +290,9 @@ private fun AllowedDrawerContent(
           nowMillis = now,
           separateAllowlists = prefs.separateAllowlists,
           lockNowFilterMode = prefs.lockNowFilterMode,
+          appLists = appLists,
+          lockNowSelectedListId = prefs.lockNowAppListId,
+          defaultAppListId = prefs.defaultAppListId,
         )
       activeState = evaluated
 
@@ -742,9 +746,9 @@ private fun AllowedDrawerContent(
                 Text(
                   text =
                     if (allowEmergencyAndKeyboards) {
-                      "Emergency Calls & Keyboards are enabled in Settings. Add more apps in the Allowlist tab."
+                      "Emergency Calls & Keyboards are enabled in Settings. Add more apps in the Lists tab."
                     } else {
-                      "No apps are pre-allowed. Add exceptions in the Allowlist tab or enable Emergency & Keyboards in Settings."
+                      "No apps are pre-allowed. Add exceptions in the Lists tab or enable Emergency & Keyboards in Settings."
                     },
                   style = MaterialTheme.typography.bodyMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,

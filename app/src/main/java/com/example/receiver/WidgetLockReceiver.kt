@@ -56,6 +56,7 @@ class WidgetLockReceiver : BroadcastReceiver() {
         val prefs = repo.getPreferences()
         val session = repo.getLockSession()
         val schedules = repo.getEnabledSchedules()
+        val appLists = repo.getAppLists()
         val activeState =
           LockEvaluator.evaluateActiveLock(
             lockSession = session,
@@ -63,6 +64,9 @@ class WidgetLockReceiver : BroadcastReceiver() {
             nowMillis = now,
             separateAllowlists = prefs.separateAllowlists,
             lockNowFilterMode = prefs.lockNowFilterMode,
+            appLists = appLists,
+            lockNowSelectedListId = prefs.lockNowAppListId,
+            defaultAppListId = prefs.defaultAppListId,
           )
 
         if (activeState.isAnyLockActive) {
@@ -74,11 +78,17 @@ class WidgetLockReceiver : BroadcastReceiver() {
           return@launch
         }
 
-        val isBlocklistMode = prefs.lockNowFilterMode == AppFilterMode.BLOCKLIST
-        val relevantScope =
-          if (isBlocklistMode) AllowlistScope.LOCK_NOW_BLOCKED.storageKey
-          else AllowlistScope.LOCK_NOW.storageKey
-        val lockNowSelectedApps = repo.getAllowedPackages(relevantScope)
+        val resolvedList = repo.resolveLockNowList(prefs, appLists)
+        val lockNowSelectedApps =
+          if (resolvedList != null) {
+            repo.getAllowedPackages(AllowlistScope.listScopeKey(resolvedList.id))
+          } else {
+            val isBlocklistMode = prefs.lockNowFilterMode == AppFilterMode.BLOCKLIST
+            val relevantScope =
+              if (isBlocklistMode) AllowlistScope.LOCK_NOW_BLOCKED.storageKey
+              else AllowlistScope.LOCK_NOW.storageKey
+            repo.getAllowedPackages(relevantScope)
+          }
 
         if (!prefs.hasConfirmedFirstLockWarning ||
           (prefs.warnZeroAllowedApps && lockNowSelectedApps.isEmpty())
@@ -109,6 +119,7 @@ class WidgetLockReceiver : BroadcastReceiver() {
         ScreenLockController.triggerImmediateLock(
           context = appContext,
           preferDeviceAdmin = prefs.preferDeviceAdminLock,
+          disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
           cooldownMillis = prefs.cooldownMillis,
           respectCooldown = false,
         )

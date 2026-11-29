@@ -20,6 +20,8 @@ class VaultLockRepository(
 
   fun observeAllAllowedApps(): Flow<List<AllowedAppEntity>> = dao.observeAllAllowedApps()
 
+  fun observeAppLists(): Flow<List<AppListEntity>> = dao.observeAppLists()
+
   fun observeSchedules(): Flow<List<ScheduleEntity>> = dao.observeSchedules()
 
   fun observeLockSession(): Flow<LockSessionEntity?> = dao.observeLockSession()
@@ -35,6 +37,10 @@ class VaultLockRepository(
   suspend fun getEnabledSchedules(): List<ScheduleEntity> = dao.getEnabledSchedules()
 
   suspend fun getScheduleById(id: Long): ScheduleEntity? = dao.getScheduleById(id)
+
+  suspend fun getAppLists(): List<AppListEntity> = dao.getAllAppLists()
+
+  suspend fun getAppListById(id: Long): AppListEntity? = dao.getAppListById(id)
 
   suspend fun getAllowedPackages(scope: AllowlistScope): Set<String> =
     dao.getAllowedPackages(scope.storageKey).toSet()
@@ -92,6 +98,93 @@ class VaultLockRepository(
     val sourcePackages = dao.getAllowedPackages(fromScopeKey)
     dao.deleteAllAllowedApps(toScopeKey)
     selectAllApps(sourcePackages, toScopeKey)
+  }
+
+  suspend fun createAppList(
+    name: String,
+    isBlocklistMode: Boolean,
+    packages: Set<String>,
+    setAsDefault: Boolean = false,
+  ): Long {
+    val cleanName =
+      name.trim().ifBlank { if (isBlocklistMode) "Blocklist" else "Allowlist" }
+    val newId =
+      dao.insertAppList(
+        AppListEntity(
+          name = cleanName,
+          isBlocklistMode = isBlocklistMode,
+          createdAtMillis = System.currentTimeMillis(),
+        )
+      )
+    val scopeKey = AllowlistScope.listScopeKey(newId)
+    if (packages.isNotEmpty()) {
+      selectAllApps(packages.toList(), scopeKey)
+    }
+    if (setAsDefault) {
+      prefsRepo.setDefaultAppListId(newId)
+    }
+    return newId
+  }
+
+  suspend fun updateAppList(
+    id: Long,
+    name: String,
+    isBlocklistMode: Boolean,
+    packages: Set<String>,
+    setAsDefault: Boolean? = null,
+  ) {
+    val existing = dao.getAppListById(id) ?: return
+    val cleanName =
+      name.trim().ifBlank { if (isBlocklistMode) "Blocklist" else "Allowlist" }
+    dao.updateAppList(
+      existing.copy(
+        name = cleanName,
+        isBlocklistMode = isBlocklistMode,
+      )
+    )
+    val scopeKey = AllowlistScope.listScopeKey(id)
+    dao.deleteAllAllowedApps(scopeKey)
+    if (packages.isNotEmpty()) {
+      selectAllApps(packages.toList(), scopeKey)
+    }
+    if (setAsDefault == true) {
+      prefsRepo.setDefaultAppListId(id)
+    } else if (setAsDefault == false && getPreferences().defaultAppListId == id) {
+      prefsRepo.setDefaultAppListId(null)
+    }
+  }
+
+  suspend fun deleteAppList(id: Long) {
+    dao.clearScheduleAppListReferences(id)
+    dao.deleteAllAllowedApps(AllowlistScope.listScopeKey(id))
+    dao.deleteAppListById(id)
+    val prefs = getPreferences()
+    if (prefs.defaultAppListId == id) {
+      prefsRepo.setDefaultAppListId(null)
+    }
+    if (prefs.lockNowAppListId == id) {
+      prefsRepo.setLockNowAppListId(null)
+    }
+  }
+
+  suspend fun setDefaultAppListId(listId: Long?) = prefsRepo.setDefaultAppListId(listId)
+
+  suspend fun setLockNowAppListId(listId: Long?) = prefsRepo.setLockNowAppListId(listId)
+
+  fun resolveLockNowList(prefs: VaultLockPreferences, lists: List<AppListEntity>): AppListEntity? {
+    val byId = lists.associateBy { it.id }
+    return prefs.lockNowAppListId?.let { byId[it] }
+      ?: prefs.defaultAppListId?.let { byId[it] }
+      ?: lists.firstOrNull()
+  }
+
+  fun resolveScheduleList(
+    schedule: ScheduleEntity,
+    prefs: VaultLockPreferences,
+    lists: List<AppListEntity>,
+  ): AppListEntity? {
+    val byId = lists.associateBy { it.id }
+    return schedule.appListId?.let { byId[it] } ?: prefs.defaultAppListId?.let { byId[it] }
   }
 
   suspend fun startLockNowSession(
@@ -240,18 +333,40 @@ class VaultLockRepository(
       drawerFolders = dao.getDrawerFolders(),
       drawerAppConfigs = dao.getDrawerAppConfigs(),
       lockDayStats = dao.getLockDayStats(),
+      appLists = dao.getAllAppLists(),
     )
   }
 
   suspend fun restoreBackup(backup: VaultLockBackupData) {
-    dao.restoreBackupTransaction(
-      schedules = backup.schedules,
-      allowedApps = backup.allowedApps,
-      drawerFolders = backup.drawerFolders,
-      drawerAppConfigs = backup.drawerAppConfigs,
-      lockDayStats = backup.lockDayStats,
+    val listIdMap =
+      dao.restoreBackupTransaction(
+        schedules = backup.schedules,
+        allowedApps = backup.allowedApps,
+        drawerFolders = backup.drawerFolders,
+        drawerAppConfigs = backup.drawerAppConfigs,
+        lockDayStats = backup.lockDayStats,
+        appLists = backup.appLists,
+      )
+    val allRestoredLists = dao.getAllAppLists()
+    val remappedDefaultId =
+      backup.preferences.defaultAppListId?.let { listIdMap[it] }
+        ?: if (backup.appLists.isEmpty()) {
+          allRestoredLists
+            .firstOrNull {
+              it.isBlocklistMode == (backup.preferences.lockNowFilterMode == AppFilterMode.BLOCKLIST)
+            }
+            ?.id ?: allRestoredLists.firstOrNull()?.id
+        } else {
+          null
+        }
+    val remappedLockNowId =
+      backup.preferences.lockNowAppListId?.let { listIdMap[it] } ?: remappedDefaultId
+    prefsRepo.applyRestoredPreferences(
+      backup.preferences.copy(
+        defaultAppListId = remappedDefaultId,
+        lockNowAppListId = remappedLockNowId,
+      )
     )
-    prefsRepo.applyRestoredPreferences(backup.preferences)
   }
 
   // Drawer customization operations
@@ -451,15 +566,27 @@ class VaultLockRepository(
 
     val schedules = dao.getAllSchedules()
     val allowedApps = dao.getAllAllowedApps()
+    val appLists = dao.getAllAppLists()
     val stats = dao.getLockDayStats()
     val session = dao.getLockSession()
     val hasDbHistory =
       schedules.isNotEmpty() ||
         allowedApps.isNotEmpty() ||
+        appLists.isNotEmpty() ||
         stats.isNotEmpty() ||
         session != null ||
         dao.getDrawerFolders().isNotEmpty() ||
         dao.getDrawerAppConfigs().isNotEmpty()
+
+    if (prefs.defaultAppListId == null && appLists.isNotEmpty()) {
+      val preferredMode = prefs.lockNowFilterMode == AppFilterMode.BLOCKLIST
+      val matchingList =
+        appLists.firstOrNull { it.isBlocklistMode == preferredMode } ?: appLists.first()
+      prefsRepo.setDefaultAppListId(matchingList.id)
+      if (prefs.lockNowAppListId == null) {
+        prefsRepo.setLockNowAppListId(matchingList.id)
+      }
+    }
 
     if (packageUpdated || hasDbHistory || prefs.hasDeactivationPassword) {
       val hasPriorLockUsage =

@@ -581,10 +581,10 @@ fun FirstLockSafetyDialog(
   allowEmergencyAndKeyboards: Boolean,
   emergencyAndKeyboardCount: Int,
   hasDeactivationPassword: Boolean,
-  separateAllowlists: Boolean,
   lockAtScheduleStart: Boolean,
   preferDeviceAdminLock: Boolean,
   isBlocklistMode: Boolean = false,
+  activeListName: String? = null,
   onConfirmYes: () -> Unit,
   onDismissNo: () -> Unit,
 ) {
@@ -636,7 +636,13 @@ fun FirstLockSafetyDialog(
               highlightWarning = !allowEmergencyAndKeyboards && !isBlocklistMode,
             )
             RuleSummaryRow(
-              label = if (isBlocklistMode) "Specific App Blocking" else "Allowlist",
+              label =
+                when {
+                  !activeListName.isNullOrBlank() && isBlocklistMode -> "Blocklist • $activeListName"
+                  !activeListName.isNullOrBlank() -> "Allowlist • $activeListName"
+                  isBlocklistMode -> "Specific App Blocking"
+                  else -> "Allowlist"
+                },
               value =
                 if (isBlocklistMode) {
                   if (allowedCount == 0) "0 blocked apps selected (all normal apps stay open)"
@@ -660,8 +666,7 @@ fun FirstLockSafetyDialog(
             RuleSummaryRow(
               label = "Behavior",
               value =
-                "Separate lists: ${if (separateAllowlists) "ON" else "OFF"} • " +
-                  "Schedule auto-lock: ${if (lockAtScheduleStart) "ON" else "OFF"} • " +
+                "Schedule auto-lock: ${if (lockAtScheduleStart) "ON" else "OFF"} • " +
                   "Method: ${if (preferDeviceAdminLock) "Device Admin" else "Accessibility"}",
               highlightWarning = false,
             )
@@ -772,7 +777,7 @@ fun ZeroAllowedAppsWarningDialog(
         if (isBlocklistMode) {
           Text(
             text =
-              "Specific App Blocking is ON. With 0 apps on your blocklist, your phone's regular apps will remain usable until you add apps to block in Apps → Blocked List.",
+              "Specific App Blocking is ON. With 0 apps on your blocklist, your phone's regular apps will remain usable until you add apps in the Lists tab.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )

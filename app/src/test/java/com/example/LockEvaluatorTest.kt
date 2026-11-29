@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.AllowlistScope
 import com.example.data.AppFilterMode
+import com.example.data.AppListEntity
 import com.example.data.LockSessionEntity
 import com.example.data.ScheduleEntity
 import com.example.domain.LockEvaluator
@@ -268,5 +269,77 @@ class LockEvaluatorTest {
       AllowlistScope.scheduleBlockedScopeKey(11L),
       customScheduleState.effectiveAllowlistScopeKey,
     )
+  }
+
+  @Test
+  fun namedAppListsResolveSelectedDefaultAndOverrideForLockNowAndSchedules() {
+    val now = calendarAt(2026, Calendar.NOVEMBER, 14, 15, 0).timeInMillis
+    val workAllow = AppListEntity(id = 100L, name = "Work Only", isBlocklistMode = false)
+    val socialBlock = AppListEntity(id = 200L, name = "No Socials", isBlocklistMode = true)
+    val lists = listOf(workAllow, socialBlock)
+
+    val scheduleUsingDefault =
+      ScheduleEntity(
+        id = 1L,
+        label = "Default Schedule",
+        daysMask = Weekday.ALL_DAYS_MASK,
+        startMinutes = 14 * 60,
+        endMinutes = 17 * 60,
+        enabled = true,
+        appListId = null,
+      )
+    val scheduleWithExplicitList = scheduleUsingDefault.copy(id = 2L, appListId = 200L)
+
+    // Schedule without explicit list falls back to defaultAppListId
+    val defaultResolved =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = null,
+        schedules = listOf(scheduleUsingDefault),
+        nowMillis = now,
+        appLists = lists,
+        lockNowSelectedListId = 200L,
+        defaultAppListId = 100L,
+      )
+    assertEquals(100L, defaultResolved.activeListId)
+    assertEquals("Work Only", defaultResolved.activeListName)
+    assertFalse(defaultResolved.isBlocklistMode)
+    assertEquals(AllowlistScope.listScopeKey(100L), defaultResolved.effectiveAllowlistScopeKey)
+
+    // Schedule with explicit list uses that list even when default is different
+    val explicitResolved =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = null,
+        schedules = listOf(scheduleWithExplicitList),
+        nowMillis = now,
+        appLists = lists,
+        lockNowSelectedListId = 100L,
+        defaultAppListId = 100L,
+      )
+    assertEquals(200L, explicitResolved.activeListId)
+    assertEquals("No Socials", explicitResolved.activeListName)
+    assertTrue(explicitResolved.isBlocklistMode)
+    assertEquals(AllowlistScope.listScopeKey(200L), explicitResolved.effectiveAllowlistScopeKey)
+
+    // Lock Now selects lockNowSelectedListId and overrides active schedule
+    val session =
+      LockSessionEntity(
+        endTimeMillis = now + 15 * 60_000L,
+        startedAtMillis = now,
+        durationMinutes = 15,
+      )
+    val lockNowResolved =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = session,
+        schedules = listOf(scheduleUsingDefault),
+        nowMillis = now,
+        appLists = lists,
+        lockNowSelectedListId = 200L,
+        defaultAppListId = 100L,
+      )
+    assertTrue(lockNowResolved.isLockNowActive)
+    assertEquals(200L, lockNowResolved.activeListId)
+    assertEquals("No Socials", lockNowResolved.activeListName)
+    assertTrue(lockNowResolved.isBlocklistMode)
+    assertEquals(AllowlistScope.listScopeKey(200L), lockNowResolved.effectiveAllowlistScopeKey)
   }
 }

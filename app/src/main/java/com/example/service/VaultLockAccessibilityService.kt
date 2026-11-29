@@ -18,6 +18,7 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import com.example.VaultLockApp
+import com.example.data.AppListEntity
 import com.example.data.LockSessionEntity
 import com.example.data.ScheduleEntity
 import com.example.data.VaultLockPreferences
@@ -41,6 +42,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
 
   @Volatile private var cachedSession: LockSessionEntity? = null
   @Volatile private var cachedSchedules: List<ScheduleEntity> = emptyList()
+  @Volatile private var cachedAppLists: List<AppListEntity> = emptyList()
   @Volatile private var cachedAllowedByScope: Map<String, Set<String>> = emptyMap()
   @Volatile private var cachedPrefs: VaultLockPreferences = VaultLockPreferences()
   @Volatile private var cachedAlwaysAllowed: Set<String> = emptySet()
@@ -53,6 +55,43 @@ class VaultLockAccessibilityService : AccessibilityService() {
     object : BroadcastReceiver() {
       override fun onReceive(context: Context?, intent: Intent?) {
         val action = intent?.action ?: return
+        if (action == Intent.ACTION_SCREEN_OFF) {
+          val activeState =
+            LockEvaluator.evaluateActiveLock(
+              lockSession = cachedSession,
+              schedules = cachedSchedules,
+              nowMillis = System.currentTimeMillis(),
+              separateAllowlists = cachedPrefs.separateAllowlists,
+              lockNowFilterMode = cachedPrefs.lockNowFilterMode,
+              appLists = cachedAppLists,
+              lockNowSelectedListId = cachedPrefs.lockNowAppListId,
+              defaultAppListId = cachedPrefs.defaultAppListId,
+            )
+          if (activeState.isAnyLockActive && cachedPrefs.disableFaceUnlockWhileLocked) {
+            mainHandler.postDelayed(
+              {
+                val stillActive =
+                  LockEvaluator.evaluateActiveLock(
+                    lockSession = cachedSession,
+                    schedules = cachedSchedules,
+                    nowMillis = System.currentTimeMillis(),
+                    separateAllowlists = cachedPrefs.separateAllowlists,
+                    lockNowFilterMode = cachedPrefs.lockNowFilterMode,
+                    appLists = cachedAppLists,
+                    lockNowSelectedListId = cachedPrefs.lockNowAppListId,
+                    defaultAppListId = cachedPrefs.defaultAppListId,
+                  ).isAnyLockActive
+                if (stillActive && cachedPrefs.disableFaceUnlockWhileLocked) {
+                  ScreenLockController.enforceStrongAuthOnScreenOff(
+                    this@VaultLockAccessibilityService
+                  )
+                }
+              },
+              80L,
+            )
+          }
+          return
+        }
         if (action == Intent.ACTION_USER_PRESENT || action == Intent.ACTION_SCREEN_ON) {
           enforceIfNeeded(
             triggerPackageHint = null,
@@ -89,6 +128,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
         IntentFilter().apply {
           addAction(Intent.ACTION_USER_PRESENT)
           addAction(Intent.ACTION_SCREEN_ON)
+          addAction(Intent.ACTION_SCREEN_OFF)
         }
       registerReceiver(unlockReceiver, filter)
       receiverRegistered = true
@@ -108,6 +148,12 @@ class VaultLockAccessibilityService : AccessibilityService() {
     scope.launch {
       repo.observeSchedules().collectLatest { all ->
         cachedSchedules = all.filter { it.enabled }
+        syncFaceUnlockWithCurrentState()
+      }
+    }
+    scope.launch {
+      repo.observeAppLists().collectLatest { lists ->
+        cachedAppLists = lists
         syncFaceUnlockWithCurrentState()
       }
     }
@@ -134,6 +180,9 @@ class VaultLockAccessibilityService : AccessibilityService() {
         nowMillis = System.currentTimeMillis(),
         separateAllowlists = cachedPrefs.separateAllowlists,
         lockNowFilterMode = cachedPrefs.lockNowFilterMode,
+        appLists = cachedAppLists,
+        lockNowSelectedListId = cachedPrefs.lockNowAppListId,
+        defaultAppListId = cachedPrefs.defaultAppListId,
       ).isAnyLockActive
     val shouldDisableFace = active && cachedPrefs.disableFaceUnlockWhileLocked
     if (lastFaceRestrictState != shouldDisableFace) {
@@ -177,6 +226,9 @@ class VaultLockAccessibilityService : AccessibilityService() {
         nowMillis = nowMillis,
         separateAllowlists = cachedPrefs.separateAllowlists,
         lockNowFilterMode = cachedPrefs.lockNowFilterMode,
+        appLists = cachedAppLists,
+        lockNowSelectedListId = cachedPrefs.lockNowAppListId,
+        defaultAppListId = cachedPrefs.defaultAppListId,
       )
 
     if (!activeState.isAnyLockActive) {
@@ -230,6 +282,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
           ScreenLockController.tryConsumeAndTriggerDeferredScheduleLock(
             context = this,
             preferDeviceAdmin = cachedPrefs.preferDeviceAdminLock,
+            disableFaceUnlock = cachedPrefs.disableFaceUnlockWhileLocked,
             cooldownMillis = cachedPrefs.cooldownMillis,
           )
           return
@@ -361,19 +414,23 @@ class VaultLockAccessibilityService : AccessibilityService() {
     val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
     val adminComponent = ComponentName(this, VaultLockDeviceAdminReceiver::class.java)
     val isAdminActive = dpm?.isAdminActive(adminComponent) == true
+    val shouldUseDeviceAdmin =
+      (cachedPrefs.preferDeviceAdminLock || cachedPrefs.disableFaceUnlockWhileLocked) &&
+        isAdminActive
 
-    if (cachedPrefs.preferDeviceAdminLock && isAdminActive) {
-      runCatching { dpm?.lockNow() }
-      return
+    if (shouldUseDeviceAdmin) {
+      if (ScreenLockController.lockNowWithDeviceAdmin(this)) {
+        return
+      }
     }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
       val ok = performLockScreenAction()
       if (!ok && isAdminActive) {
-        runCatching { dpm?.lockNow() }
+        ScreenLockController.lockNowWithDeviceAdmin(this)
       }
     } else if (isAdminActive) {
-      runCatching { dpm?.lockNow() }
+      ScreenLockController.lockNowWithDeviceAdmin(this)
     }
   }
 

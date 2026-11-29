@@ -72,6 +72,7 @@ class LockSessionForegroundService : Service() {
           val now = System.currentTimeMillis()
           val session = repo.getLockSession()
           val schedules = repo.getEnabledSchedules()
+          val appLists = repo.getAppLists()
           val prefs = repo.getPreferences()
 
           if (session != null && session.endTimeMillis <= now) {
@@ -85,6 +86,9 @@ class LockSessionForegroundService : Service() {
               nowMillis = now,
               separateAllowlists = prefs.separateAllowlists,
               lockNowFilterMode = prefs.lockNowFilterMode,
+              appLists = appLists,
+              lockNowSelectedListId = prefs.lockNowAppListId,
+              defaultAppListId = prefs.defaultAppListId,
             )
 
           ScreenLockController.syncKeyguardBiometricRestriction(

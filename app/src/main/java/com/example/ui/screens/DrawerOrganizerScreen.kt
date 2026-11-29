@@ -88,11 +88,16 @@ fun DrawerOrganizerScreen(
 ) {
   val sortMode = uiState.preferences.drawerSortMode
   val usesAnyBlocklist =
-    uiState.preferences.lockNowFilterMode == AppFilterMode.BLOCKLIST ||
-      uiState.schedules.any { it.isBlocklistMode }
+    if (uiState.appLists.isNotEmpty()) {
+      uiState.appLists.any { it.isBlocklistMode }
+    } else {
+      uiState.preferences.lockNowFilterMode == AppFilterMode.BLOCKLIST ||
+        uiState.schedules.any { it.isBlocklistMode }
+    }
 
   val allowedPackages =
     remember(
+      uiState.appLists,
       uiState.preferences.separateAllowlists,
       uiState.lockNowAllowedPackages,
       uiState.scheduledAllowedPackages,
@@ -100,15 +105,23 @@ fun DrawerOrganizerScreen(
       uiState.allowedPackagesByScope,
     ) {
       buildSet {
-        addAll(uiState.lockNowAllowedPackages)
-        if (uiState.preferences.separateAllowlists) {
-          addAll(uiState.scheduledAllowedPackages)
-        }
-        uiState.schedules
-          .filter { it.useCustomAllowlist && !it.isBlocklistMode }
-          .forEach { sched ->
-            addAll(uiState.allowedPackagesByScope[AllowlistScope.scheduleScopeKey(sched.id)].orEmpty())
+        if (uiState.appLists.isNotEmpty()) {
+          uiState.appLists
+            .filter { !it.isBlocklistMode }
+            .forEach { list ->
+              addAll(uiState.allowedPackagesByScope[AllowlistScope.listScopeKey(list.id)].orEmpty())
+            }
+        } else {
+          addAll(uiState.lockNowAllowedPackages)
+          if (uiState.preferences.separateAllowlists) {
+            addAll(uiState.scheduledAllowedPackages)
           }
+          uiState.schedules
+            .filter { it.useCustomAllowlist && !it.isBlocklistMode }
+            .forEach { sched ->
+              addAll(uiState.allowedPackagesByScope[AllowlistScope.scheduleScopeKey(sched.id)].orEmpty())
+            }
+        }
       }
     }
 
@@ -392,12 +405,12 @@ fun DrawerOrganizerScreen(
             ) {
               Text("No drawer apps yet", style = MaterialTheme.typography.titleMedium)
               Text(
-                text = "Add apps in your Apps tab first, then come back here to arrange folders, reorder items, or hide apps.",
+                text = "Add apps in your Lists tab first, then come back here to arrange folders, reorder items, or hide apps.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
               OutlinedButton(onClick = onOpenAllowlist) {
-                SingleLineFitText(text = "Go to Apps")
+                SingleLineFitText(text = "Go to Lists")
               }
             }
           }

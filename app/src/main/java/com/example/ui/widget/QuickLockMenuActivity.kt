@@ -156,7 +156,12 @@ private fun QuickLockPopupContent(
   val scope = rememberCoroutineScope()
   val prefs by
     app.repository.preferencesFlow.collectAsStateWithLifecycle(initialValue = VaultLockPreferences())
-  val isBlocklistMode = prefs.lockNowFilterMode == AppFilterMode.BLOCKLIST
+  val appLists by
+    app.repository.observeAppLists().collectAsStateWithLifecycle(initialValue = emptyList())
+  val resolvedLockNowList =
+    remember(prefs, appLists) { app.repository.resolveLockNowList(prefs, appLists) }
+  val isBlocklistMode =
+    resolvedLockNowList?.isBlocklistMode ?: (prefs.lockNowFilterMode == AppFilterMode.BLOCKLIST)
   val maxDuration =
     if (prefs.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
     else STANDARD_MAX_DURATION_MINUTES
@@ -186,6 +191,7 @@ private fun QuickLockPopupContent(
     val now = System.currentTimeMillis()
     val session = app.repository.getLockSession()
     val schedules = app.repository.getEnabledSchedules()
+    val currentLists = app.repository.getAppLists()
     val currentPrefs = app.repository.getPreferences()
     activeState =
       LockEvaluator.evaluateActiveLock(
@@ -194,9 +200,15 @@ private fun QuickLockPopupContent(
         nowMillis = now,
         separateAllowlists = currentPrefs.separateAllowlists,
         lockNowFilterMode = currentPrefs.lockNowFilterMode,
+        appLists = currentLists,
+        lockNowSelectedListId = currentPrefs.lockNowAppListId,
+        defaultAppListId = currentPrefs.defaultAppListId,
       )
+    val activeList = app.repository.resolveLockNowList(currentPrefs, currentLists)
     val relevantScopeKey =
-      if (currentPrefs.lockNowFilterMode == AppFilterMode.BLOCKLIST) {
+      if (activeList != null) {
+        AllowlistScope.listScopeKey(activeList.id)
+      } else if (currentPrefs.lockNowFilterMode == AppFilterMode.BLOCKLIST) {
         AllowlistScope.LOCK_NOW_BLOCKED.storageKey
       } else {
         AllowlistScope.LOCK_NOW.storageKey
@@ -239,6 +251,7 @@ private fun QuickLockPopupContent(
       ScreenLockController.triggerImmediateLock(
         context = app,
         preferDeviceAdmin = currentPrefs.preferDeviceAdminLock,
+        disableFaceUnlock = currentPrefs.disableFaceUnlockWhileLocked,
         cooldownMillis = currentPrefs.cooldownMillis,
         respectCooldown = false,
       )
@@ -314,9 +327,13 @@ private fun QuickLockPopupContent(
                       "${s.label.ifBlank { "Scheduled Lock" }} • Until ${formatMinutesAsTime(s.endMinutes)}"
                     }
                     !canEnforce -> "Setup required before locking"
-                    else ->
-                      "Selected: ${formatDurationHuman(selectedMinutes)}" +
-                        if (isBlocklistMode) " • Specific Blocking" else ""
+                    else -> {
+                      val listTag =
+                        if (resolvedLockNowList != null) " • ${resolvedLockNowList.name}"
+                        else if (isBlocklistMode) " • Specific Blocking"
+                        else ""
+                      "Selected: ${formatDurationHuman(selectedMinutes)}$listTag"
+                    }
                   },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -368,6 +385,7 @@ private fun QuickLockPopupContent(
                         ScreenLockController.triggerImmediateLock(
                           context = app,
                           preferDeviceAdmin = prefs.preferDeviceAdminLock,
+                          disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
                           cooldownMillis = prefs.cooldownMillis,
                           respectCooldown = false,
                         )
@@ -626,10 +644,10 @@ private fun QuickLockPopupContent(
       allowEmergencyAndKeyboards = prefs.allowEmergencyAndKeyboards,
       emergencyAndKeyboardCount = emergencyCount,
       hasDeactivationPassword = prefs.hasDeactivationPassword,
-      separateAllowlists = prefs.separateAllowlists,
       lockAtScheduleStart = prefs.lockAtScheduleStart,
       preferDeviceAdminLock = prefs.preferDeviceAdminLock,
       isBlocklistMode = isBlocklistMode,
+      activeListName = resolvedLockNowList?.name,
       onConfirmYes = {
         showFirstLockDialog = false
         scope.launch {

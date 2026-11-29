@@ -17,13 +17,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
@@ -65,7 +65,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.data.VaultLockPreferences
 import com.example.ui.VaultLockViewModel
 import com.example.ui.components.AppTutorialDialog
-import com.example.ui.components.EnforcementSetupDialog
+import com.example.ui.components.InitialLockSettingsDialog
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.WelcomeTutorialPromptDialog
 import com.example.ui.screens.AdvancedSettingsScreen
@@ -126,9 +126,9 @@ private val NAV_ITEMS =
     ),
     NavDestinationItem(
       route = ROUTE_ALLOWLIST,
-      label = "Apps",
-      selectedIcon = Icons.Filled.Apps,
-      unselectedIcon = Icons.Outlined.Apps,
+      label = "Lists",
+      selectedIcon = Icons.Filled.Checklist,
+      unselectedIcon = Icons.Outlined.Checklist,
       testTag = "nav_allowlist",
     ),
     NavDestinationItem(
@@ -211,12 +211,16 @@ class MainActivity : ComponentActivity() {
             nowMillis = System.currentTimeMillis(),
             separateAllowlists = prefs.separateAllowlists,
             lockNowFilterMode = prefs.lockNowFilterMode,
+            appLists = repo.getAppLists(),
+            lockNowSelectedListId = prefs.lockNowAppListId,
+            defaultAppListId = prefs.defaultAppListId,
           )
         if (active.activeSchedule != null && !active.isLockNowActive) {
           Handler(Looper.getMainLooper()).post {
             ScreenLockController.tryConsumeAndTriggerDeferredScheduleLock(
               context = appContext,
               preferDeviceAdmin = prefs.preferDeviceAdminLock,
+              disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
               cooldownMillis = prefs.cooldownMillis,
             )
           }
@@ -387,7 +391,9 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
             LockNowScreen(
               uiState = uiState,
               onDurationChange = viewModel::setDurationMinutes,
-              onSetLockNowFilterMode = viewModel::setLockNowFilterMode,
+              onSelectLockNowList = viewModel::setLockNowAppListId,
+              onCreateAppList = viewModel::createAppList,
+              onVerifyAndUpdateAppList = viewModel::verifyAndUpdateAppList,
               onStartLockNow = viewModel::startLockNowSession,
               onRelockScreenNow = viewModel::relockScreenNow,
               onCancelPreLockCountdown = viewModel::cancelPreLockCountdown,
@@ -416,26 +422,36 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onVerifyAndSaveSchedule = viewModel::verifyAndSaveSchedule,
               onVerifyAndDeleteSchedule = viewModel::verifyAndDeleteSchedule,
               onVerifyAndDeactivateAll = viewModel::verifyAndDeactivateAll,
+              onCreateAppList = { name, isBlocklistMode, packages, setAsDefault, onCreated ->
+                viewModel.createAppList(
+                  name = name,
+                  isBlocklistMode = isBlocklistMode,
+                  packages = packages,
+                  setAsDefault = setAsDefault,
+                  assignToLockNow = false,
+                  onCreated = onCreated,
+                )
+              },
+              onVerifyAndUpdateAppList = viewModel::verifyAndUpdateAppList,
               onMarkFirstLockConfirmed = viewModel::markFirstLockConfirmed,
               onSetWarnZeroAllowedApps = viewModel::setWarnZeroAllowedApps,
               onOpenSetup = openSetupScreen,
-              onOpenScheduleAllowlist = { scopeKey ->
-                viewModel.setAllowlistScopeKey(scopeKey)
-                navigateToTab(ROUTE_ALLOWLIST)
-              },
             )
           }
           composable(ROUTE_ALLOWLIST) {
             AllowlistScreen(
               uiState = uiState,
-              onSelectScopeKey = viewModel::setAllowlistScopeKey,
-              onSearchQueryChange = viewModel::setAllowlistSearchQuery,
-              onToggleShowSystemApps = viewModel::setShowSystemApps,
-              onToggleShowOnlyAllowed = viewModel::setShowOnlyAllowed,
-              onToggleAppAllowed = viewModel::toggleAppAllowed,
-              onSelectAll = viewModel::selectAllFilteredApps,
-              onSelectNone = viewModel::selectNoApps,
-              onCopyAllowlist = viewModel::copyAllowlist,
+              onCreateList = { name, isBlocklistMode, packages, setAsDefault ->
+                viewModel.createAppList(
+                  name = name,
+                  isBlocklistMode = isBlocklistMode,
+                  packages = packages,
+                  setAsDefault = setAsDefault,
+                )
+              },
+              onVerifyAndUpdateList = viewModel::verifyAndUpdateAppList,
+              onVerifyAndDeleteList = viewModel::verifyAndDeleteAppList,
+              onSetDefaultList = viewModel::setDefaultAppListId,
             )
           }
           composable(ROUTE_STATS) {
@@ -490,7 +506,6 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onAddCustomDurationPreset = viewModel::addCustomDurationPreset,
               onRemoveCustomDurationPreset = viewModel::removeCustomDurationPreset,
               onResetCustomDurationPresets = viewModel::resetCustomDurationPresets,
-              onSetSeparateAllowlists = viewModel::setSeparateAllowlists,
               onShowMessage = { msg ->
                 coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
               },
@@ -510,7 +525,6 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onSetGuardAndroidSettings = viewModel::setGuardAndroidSettings,
               onSetPreLockDelaySeconds = viewModel::setPreLockDelaySeconds,
               onSetWarnZeroAllowedApps = viewModel::setWarnZeroAllowedApps,
-              onApplyEnforcementLevel = { level -> viewModel.applyEnforcementLevel(level) },
               onSetLockAtScheduleStart = viewModel::setLockAtScheduleStart,
               onSetDelayScheduleLockUntilAppCloses = viewModel::setDelayScheduleLockUntilAppCloses,
               onSetPreferDeviceAdminLock = viewModel::setPreferDeviceAdminLock,
@@ -575,12 +589,33 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
       !dismissEnforcementPrompt
 
   if (showEnforcementSetupDialog) {
-    EnforcementSetupDialog(
-      onSelectLevel = { level ->
+    InitialLockSettingsDialog(
+      initialPreferences = uiState.preferences,
+      isDeviceAdminEnabled = uiState.systemStatus.isDeviceAdminEnabled,
+      onSaveSettings = {
+        allowEmergencyAndKeyboards,
+        disableFaceUnlockWhileLocked,
+        guardAndroidSettings,
+        lockAtScheduleStart,
+        delayScheduleLockUntilAppCloses,
+        warnZeroAllowedApps,
+        preLockDelaySeconds ->
         dismissEnforcementPrompt = true
-        viewModel.applyEnforcementLevel(level, markConfigured = true)
+        viewModel.saveInitialLockSettings(
+          allowEmergencyAndKeyboards = allowEmergencyAndKeyboards,
+          disableFaceUnlockWhileLocked = disableFaceUnlockWhileLocked,
+          guardAndroidSettings = guardAndroidSettings,
+          lockAtScheduleStart = lockAtScheduleStart,
+          delayScheduleLockUntilAppCloses = delayScheduleLockUntilAppCloses,
+          warnZeroAllowedApps = warnZeroAllowedApps,
+          preLockDelaySeconds = preLockDelaySeconds,
+        )
       },
-      onSkip = {
+      onOpenSetup = {
+        dismissEnforcementPrompt = true
+        openSetupScreen()
+      },
+      onKeepDefaults = {
         dismissEnforcementPrompt = true
         viewModel.markInitialEnforcementConfigured()
       },

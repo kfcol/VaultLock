@@ -1,6 +1,7 @@
 package com.example.data
 
 import androidx.room.Entity
+import androidx.room.PrimaryKey
 
 enum class AppFilterMode(val storageKey: String, val displayLabel: String) {
   ALLOWLIST("ALLOWLIST", "Allow Only Selected"),
@@ -21,6 +22,15 @@ enum class AllowlistScope(val storageKey: String, val displayTitle: String) {
   companion object {
     const val CUSTOM_SCHEDULE_PREFIX = "SCHEDULE_"
     const val CUSTOM_SCHEDULE_BLOCKED_PREFIX = "SCHEDULE_BLOCKED_"
+    const val CUSTOM_LIST_PREFIX = "LIST_"
+
+    fun listScopeKey(listId: Long): String = "$CUSTOM_LIST_PREFIX$listId"
+
+    fun parseListId(scopeKey: String): Long? =
+      scopeKey
+        .takeIf { it.startsWith(CUSTOM_LIST_PREFIX) }
+        ?.removePrefix(CUSTOM_LIST_PREFIX)
+        ?.toLongOrNull()
 
     fun scheduleScopeKey(scheduleId: Long): String = "$CUSTOM_SCHEDULE_PREFIX$scheduleId"
 
@@ -47,6 +57,14 @@ enum class AllowlistScope(val storageKey: String, val displayTitle: String) {
         scopeKey.startsWith(CUSTOM_SCHEDULE_BLOCKED_PREFIX)
   }
 }
+
+@Entity(tableName = "app_lists")
+data class AppListEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+  val name: String,
+  val isBlocklistMode: Boolean = false,
+  val createdAtMillis: Long = System.currentTimeMillis(),
+)
 
 @Entity(tableName = "allowed_apps", primaryKeys = ["packageName", "scope"])
 data class AllowedAppEntity(

@@ -43,8 +43,10 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddAlert
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HourglassTop
@@ -70,9 +72,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -96,8 +95,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.AllowlistScope
 import com.example.data.AppFilterMode
+import com.example.data.AppListEntity
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
 import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import com.example.domain.formatDurationCompact
@@ -106,6 +108,8 @@ import com.example.domain.formatMinutesAsTime
 import com.example.domain.formatRemainingMillis
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AdaptiveButtonRow
+import com.example.ui.components.AppListEditorDialog
+import com.example.ui.components.AppListPickerDialog
 import com.example.ui.components.FirstLockSafetyDialog
 import com.example.ui.components.HoldToActionButton
 import com.example.ui.components.SingleLineFitText
@@ -117,9 +121,16 @@ import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.delay
 
-private enum class LockScreenPasswordAction {
-  CANCEL_LOCK_NOW,
-  DEACTIVATE_ALL,
+private sealed interface LockScreenPasswordAction {
+  data object CancelLockNow : LockScreenPasswordAction
+  data object DeactivateAll : LockScreenPasswordAction
+  data class UpdateList(
+    val listId: Long,
+    val name: String,
+    val isBlocklistMode: Boolean,
+    val packages: Set<String>,
+    val setAsDefault: Boolean,
+  ) : LockScreenPasswordAction
 }
 
 private enum class HeroCardMode {
@@ -134,7 +145,17 @@ private enum class HeroCardMode {
 fun LockNowScreen(
   uiState: VaultLockUiState,
   onDurationChange: (Int) -> Unit,
-  onSetLockNowFilterMode: (AppFilterMode) -> Unit,
+  onSelectLockNowList: (Long?) -> Unit,
+  onCreateAppList: (String, Boolean, Set<String>, Boolean, Boolean, (Long) -> Unit) -> Unit,
+  onVerifyAndUpdateAppList: (
+    Long,
+    String,
+    Boolean,
+    Set<String>,
+    Boolean?,
+    String?,
+    (String?) -> Unit,
+  ) -> Unit,
   onStartLockNow: () -> Unit,
   onRelockScreenNow: () -> Unit,
   onCancelPreLockCountdown: () -> Unit,
@@ -158,9 +179,10 @@ fun LockNowScreen(
   val hasPassword = uiState.preferences.hasDeactivationPassword
   val needsRequiredSetup = !uiState.systemStatus.canEnforceLock
   val allowExtended = uiState.preferences.allowExtendedLockDuration
-  val isBlocklistMode = uiState.preferences.lockNowFilterMode == AppFilterMode.BLOCKLIST
-  val activeTargetPackages =
-    if (isBlocklistMode) uiState.lockNowBlockedPackages else uiState.lockNowAllowedPackages
+  val lockNowList = uiState.lockNowAppList
+  val isBlocklistMode =
+    lockNowList?.isBlocklistMode ?: (uiState.preferences.lockNowFilterMode == AppFilterMode.BLOCKLIST)
+  val activeTargetPackages = uiState.lockNowSelectedPackages
   val maxDurationMinutes =
     if (allowExtended) EXTENDED_MAX_DURATION_MINUTES else STANDARD_MAX_DURATION_MINUTES
   val visiblePresets =
@@ -178,6 +200,9 @@ fun LockNowScreen(
   var showFirstLockDialog by remember { mutableStateOf(false) }
   var showZeroAllowedWarning by remember { mutableStateOf(false) }
   var showCustomDurationDialog by remember { mutableStateOf(false) }
+  var showListPicker by remember { mutableStateOf(false) }
+  var showCreateListDialog by remember { mutableStateOf(false) }
+  var editingList by remember { mutableStateOf<AppListEntity?>(null) }
 
   Box(
     modifier = modifier.fillMaxSize(),
@@ -567,11 +592,12 @@ fun LockNowScreen(
 
                 LockCountdownText(endTimeMillis = activeState.lockNowEndTimeMillis)
 
+                val listPrefix = activeState.activeListName?.let { "\"$it\" • " }.orEmpty()
                 val summaryText =
                   if (activeState.isBlocklistMode) {
-                    "Unlocks at $endTimeText • ${uiState.lockNowBlockedPackages.size} blocked apps — all other normal apps remain usable"
+                    "${listPrefix}Unlocks at $endTimeText • ${activeTargetPackages.size} blocked apps — all other normal apps remain usable"
                   } else {
-                    "Unlocks at $endTimeText • ${uiState.lockNowAllowedPackages.size} allowed apps" +
+                    "${listPrefix}Unlocks at $endTimeText • ${activeTargetPackages.size} allowed apps" +
                       if (uiState.preferences.allowEmergencyAndKeyboards) " + Emergency/Keyboards" else ""
                   }
                 Text(
@@ -651,7 +677,7 @@ fun LockNowScreen(
                   OutlinedButton(
                     onClick = {
                       passwordError = null
-                      pendingPasswordAction = LockScreenPasswordAction.CANCEL_LOCK_NOW
+                      pendingPasswordAction = LockScreenPasswordAction.CancelLockNow
                     },
                     colors =
                       ButtonDefaults.outlinedButtonColors(
@@ -731,7 +757,7 @@ fun LockNowScreen(
                     OutlinedButton(
                       onClick = {
                         passwordError = null
-                        pendingPasswordAction = LockScreenPasswordAction.DEACTIVATE_ALL
+                        pendingPasswordAction = LockScreenPasswordAction.DeactivateAll
                       },
                       colors =
                         ButtonDefaults.outlinedButtonColors(
@@ -793,10 +819,15 @@ fun LockNowScreen(
                     "Locks the phone immediately. "
                   }
                 val modeDetail =
-                  if (isBlocklistMode) {
-                    "Specific App Blocking is ON: normal phone apps stay usable except the ${uiState.lockNowBlockedPackages.size} blocked apps."
-                  } else {
-                    "Non-allowed apps send you Home and lock the screen."
+                  when {
+                    lockNowList != null && isBlocklistMode ->
+                      "Using \"${lockNowList.name}\" (Blocklist): normal apps stay usable except ${activeTargetPackages.size} blocked."
+                    lockNowList != null ->
+                      "Using \"${lockNowList.name}\" (Allowlist): only ${activeTargetPackages.size} allowed apps work; others lock."
+                    isBlocklistMode ->
+                      "Specific App Blocking: normal apps stay usable except ${activeTargetPackages.size} blocked."
+                    else ->
+                      "Non-allowed apps send you Home and lock the screen."
                   }
                 Text(
                   text = "$delayPrefix$modeDetail",
@@ -809,7 +840,7 @@ fun LockNowScreen(
         }
       }
 
-      // Duration & Mode selector (shown when Lock Now isn't running and countdown isn't running)
+      // Duration & List selector (shown when Lock Now isn't running and countdown isn't running)
       AnimatedVisibility(
         visible = !activeState.isLockNowActive && countdownSeconds == null,
         enter = fadeIn(tween(220)) + expandVertically(),
@@ -826,33 +857,97 @@ fun LockNowScreen(
             modifier = Modifier.fillMaxWidth().padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
           ) {
-            // Filtering Mode Selector (Allowlist vs Specific App Blocking)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Active List Selector or Empty-State Creator Button
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
               Text(
-                text = "Lock Mode",
+                text = "App List",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
               )
-              SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                AppFilterMode.entries.forEachIndexed { idx, modeOption ->
-                  SegmentedButton(
-                    selected = uiState.preferences.lockNowFilterMode == modeOption,
-                    onClick = { onSetLockNowFilterMode(modeOption) },
-                    shape =
-                      SegmentedButtonDefaults.itemShape(
-                        index = idx,
-                        count = AppFilterMode.entries.size,
-                      ),
-                    label = {
-                      SingleLineFitText(
-                        text =
-                          if (modeOption == AppFilterMode.ALLOWLIST) "Allowlist"
-                          else "Block Specific",
+              if (uiState.appLists.isEmpty()) {
+                FilledTonalButton(
+                  onClick = { showCreateListDialog = true },
+                  shape = RoundedCornerShape(14.dp),
+                  modifier = Modifier.fillMaxWidth().testTag("lock_now_create_list_button"),
+                ) {
+                  Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(Modifier.size(8.dp))
+                  SingleLineFitText(text = "Create a List (Allowlist or Blocklist)")
+                }
+              } else {
+                val listAccent =
+                  if (isBlocklistMode) MaterialTheme.colorScheme.error
+                  else MaterialTheme.colorScheme.secondary
+                val isSelectedDefault = lockNowList != null && lockNowList.id == uiState.defaultAppList?.id
+
+                Surface(
+                  onClick = { showListPicker = true },
+                  shape = RoundedCornerShape(14.dp),
+                  color =
+                    if (isBlocklistMode) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
+                    else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f),
+                  border = BorderStroke(1.5.dp, listAccent.copy(alpha = 0.8f)),
+                  modifier = Modifier.fillMaxWidth().testTag("lock_now_select_list_button"),
+                ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  ) {
+                    Icon(
+                      imageVector =
+                        if (isBlocklistMode) Icons.Filled.Block else Icons.Filled.CheckCircle,
+                      contentDescription = null,
+                      tint = listAccent,
+                      modifier = Modifier.size(22.dp),
+                    )
+                    Column(
+                      modifier = Modifier.weight(1f),
+                      verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                      Text(
+                        text = lockNowList?.name ?: "Select List",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                       )
-                    },
-                    modifier =
-                      Modifier.testTag("lock_now_mode_${modeOption.storageKey.lowercase()}"),
-                  )
+                      FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                      ) {
+                        StatusPill(
+                          text = if (isBlocklistMode) "BLOCKLIST" else "ALLOWLIST",
+                          containerColor =
+                            if (isBlocklistMode) MaterialTheme.colorScheme.errorContainer
+                            else MaterialTheme.colorScheme.secondaryContainer,
+                          contentColor =
+                            if (isBlocklistMode) MaterialTheme.colorScheme.onErrorContainer
+                            else MaterialTheme.colorScheme.onSecondaryContainer,
+                          dotColor = listAccent,
+                        )
+                        if (isSelectedDefault) {
+                          StatusPill(
+                            text = "DEFAULT",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                          )
+                        }
+                      }
+                      Text(
+                        text =
+                          if (isBlocklistMode) "${activeTargetPackages.size} blocked • Tap to switch list"
+                          else "${activeTargetPackages.size} allowed • Tap to switch list",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
+                    Icon(
+                      imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                      contentDescription = "Select list",
+                      tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
                 }
               }
             }
@@ -1042,9 +1137,7 @@ fun LockNowScreen(
                 shape = RoundedCornerShape(12.dp),
               ) {
                 SingleLineFitText(
-                  text =
-                    if (isBlocklistMode) "Edit Blocked (${uiState.lockNowBlockedPackages.size})"
-                    else "Edit Allowed (${uiState.lockNowAllowedPackages.size})"
+                  text = "Manage Lists (${uiState.appLists.size})"
                 )
               }
             },
@@ -1071,19 +1164,31 @@ fun LockNowScreen(
 
   val activeAction = pendingPasswordAction
   if (activeAction != null) {
+    val (title, subtitle, confirmLabel) =
+      when (activeAction) {
+        LockScreenPasswordAction.CancelLockNow ->
+          Triple(
+            "Stop Lock Now Session",
+            "Enter your deactivation password to end the current Lock Now session.",
+            "Stop Lock",
+          )
+        LockScreenPasswordAction.DeactivateAll ->
+          Triple(
+            "Deactivate All Locks",
+            "Enter your deactivation password to turn off all active locks and schedules.",
+            "Deactivate All",
+          )
+        is LockScreenPasswordAction.UpdateList ->
+          Triple(
+            "Modify Active List",
+            "\"${activeAction.name}\" is currently enforcing an active lock. Enter your deactivation password to save changes.",
+            "Save List",
+          )
+      }
     VerifyPasswordDialog(
-      title =
-        if (activeAction == LockScreenPasswordAction.CANCEL_LOCK_NOW) "Stop Lock Now Session"
-        else "Deactivate All Locks",
-      subtitle =
-        if (activeAction == LockScreenPasswordAction.CANCEL_LOCK_NOW) {
-          "Enter your deactivation password to end the current Lock Now session."
-        } else {
-          "Enter your deactivation password to turn off all active locks and schedules."
-        },
-      confirmLabel =
-        if (activeAction == LockScreenPasswordAction.CANCEL_LOCK_NOW) "Stop Lock"
-        else "Deactivate All",
+      title = title,
+      subtitle = subtitle,
+      confirmLabel = confirmLabel,
       isDestructive = true,
       errorMessage = passwordError,
       isVerifying = isVerifying,
@@ -1103,8 +1208,103 @@ fun LockNowScreen(
           }
         }
         when (activeAction) {
-          LockScreenPasswordAction.CANCEL_LOCK_NOW -> onVerifyAndCancelLockNow(candidate, callback)
-          LockScreenPasswordAction.DEACTIVATE_ALL -> onVerifyAndDeactivateAll(candidate, callback)
+          LockScreenPasswordAction.CancelLockNow -> onVerifyAndCancelLockNow(candidate, callback)
+          LockScreenPasswordAction.DeactivateAll -> onVerifyAndDeactivateAll(candidate, callback)
+          is LockScreenPasswordAction.UpdateList ->
+            onVerifyAndUpdateAppList(
+              activeAction.listId,
+              activeAction.name,
+              activeAction.isBlocklistMode,
+              activeAction.packages,
+              activeAction.setAsDefault,
+              candidate,
+              callback,
+            )
+        }
+      },
+    )
+  }
+
+  if (showListPicker) {
+    AppListPickerDialog(
+      title = "Select Lock Now List",
+      appLists = uiState.appLists,
+      defaultAppListId = uiState.defaultAppList?.id,
+      selectedListId = lockNowList?.id,
+      allowUseDefaultOption = false,
+      allowedPackagesByScope = uiState.allowedPackagesByScope,
+      onSelectList = { listId ->
+        onSelectLockNowList(listId)
+        showListPicker = false
+      },
+      onCreateNewList = {
+        showListPicker = false
+        showCreateListDialog = true
+      },
+      onEditList = { list ->
+        showListPicker = false
+        editingList = list
+      },
+      onDismiss = { showListPicker = false },
+    )
+  }
+
+  if (showCreateListDialog) {
+    AppListEditorDialog(
+      initialList = null,
+      initialPackages = emptySet(),
+      isInitiallyDefault = uiState.appLists.isEmpty(),
+      isFirstListEver = uiState.appLists.isEmpty(),
+      installedApps = uiState.installedApps,
+      alwaysAllowedPackages = uiState.alwaysAllowedPackages,
+      guardAndroidSettings = uiState.preferences.guardAndroidSettings,
+      requiresPasswordToSave = false,
+      onDismiss = { showCreateListDialog = false },
+      onSave = { name, blocklistMode, packages, setAsDefault ->
+        showCreateListDialog = false
+        onCreateAppList(name, blocklistMode, packages, setAsDefault, true) {}
+      },
+    )
+  }
+
+  val targetEditList = editingList
+  if (targetEditList != null) {
+    val isEnforcing =
+      uiState.activeLockState.isAnyLockActive &&
+        uiState.activeLockState.activeListId == targetEditList.id
+    val initialPkgs =
+      uiState.allowedPackagesByScope[AllowlistScope.listScopeKey(targetEditList.id)].orEmpty()
+    AppListEditorDialog(
+      initialList = targetEditList,
+      initialPackages = initialPkgs,
+      isInitiallyDefault = uiState.defaultAppList?.id == targetEditList.id,
+      isFirstListEver = false,
+      installedApps = uiState.installedApps,
+      alwaysAllowedPackages = uiState.alwaysAllowedPackages,
+      guardAndroidSettings = uiState.preferences.guardAndroidSettings,
+      requiresPasswordToSave = isEnforcing && hasPassword,
+      onDismiss = { editingList = null },
+      onSave = { name, blocklistMode, packages, setAsDefault ->
+        editingList = null
+        if (isEnforcing && hasPassword) {
+          passwordError = null
+          pendingPasswordAction =
+            LockScreenPasswordAction.UpdateList(
+              listId = targetEditList.id,
+              name = name,
+              isBlocklistMode = blocklistMode,
+              packages = packages,
+              setAsDefault = setAsDefault,
+            )
+        } else {
+          onVerifyAndUpdateAppList(
+            targetEditList.id,
+            name,
+            blocklistMode,
+            packages,
+            setAsDefault,
+            null,
+          ) {}
         }
       },
     )
@@ -1136,10 +1336,10 @@ fun LockNowScreen(
       allowEmergencyAndKeyboards = uiState.preferences.allowEmergencyAndKeyboards,
       emergencyAndKeyboardCount = uiState.alwaysAllowedPackages.size,
       hasDeactivationPassword = uiState.preferences.hasDeactivationPassword,
-      separateAllowlists = uiState.preferences.separateAllowlists,
       lockAtScheduleStart = uiState.preferences.lockAtScheduleStart,
       preferDeviceAdminLock = uiState.preferences.preferDeviceAdminLock,
       isBlocklistMode = isBlocklistMode,
+      activeListName = lockNowList?.name,
       onConfirmYes = {
         showFirstLockDialog = false
         onConfirmFirstLockAndStart()

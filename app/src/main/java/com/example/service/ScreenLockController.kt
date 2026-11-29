@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicLong
 object ScreenLockController {
 
   private val lastLockElapsedMs = AtomicLong(0L)
+  private val lastDpmLockNowElapsedMs = AtomicLong(0L)
   private val deferredScheduleLockPending = AtomicBoolean(false)
 
   @Volatile var isMainActivityForeground: Boolean = false
@@ -33,6 +34,7 @@ object ScreenLockController {
   fun tryConsumeAndTriggerDeferredScheduleLock(
     context: Context,
     preferDeviceAdmin: Boolean,
+    disableFaceUnlock: Boolean = false,
     cooldownMillis: Long,
   ): Boolean {
     if (!deferredScheduleLockPending.compareAndSet(true, false)) return false
@@ -41,46 +43,82 @@ object ScreenLockController {
     return triggerImmediateLock(
       context = context,
       preferDeviceAdmin = preferDeviceAdmin,
+      disableFaceUnlock = disableFaceUnlock,
       cooldownMillis = cooldownMillis,
       respectCooldown = false,
     )
   }
 
   /**
-   * Disables Face Unlock on the keyguard while a lock is active so picking up the phone
-   * lets the user see and tap the persistent Allowed Apps notification instead of
-   * immediately face-unlocking into a re-lock loop.
+   * Calls DevicePolicyManager.lockNow() and records its timestamp so our SCREEN_OFF receiver
+   * doesn't fire a duplicate lockNow() for the same sleep transition.
+   */
+  fun lockNowWithDeviceAdmin(context: Context): Boolean {
+    val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+      ?: return false
+    val adminComponent = ComponentName(context, VaultLockDeviceAdminReceiver::class.java)
+    if (!dpm.isAdminActive(adminComponent)) return false
+    return runCatching {
+      lastDpmLockNowElapsedMs.set(SystemClock.elapsedRealtime())
+      dpm.lockNow()
+      true
+    }.getOrDefault(false)
+  }
+
+  /**
+   * Arms Android StrongAuth (disabling Face Unlock & convenience biometrics until PIN/pattern/password)
+   * when the screen turns off manually during an active lock.
+   */
+  fun enforceStrongAuthOnScreenOff(context: Context): Boolean {
+    val nowElapsed = SystemClock.elapsedRealtime()
+    if (nowElapsed - lastDpmLockNowElapsedMs.get() < 2500L) {
+      return false
+    }
+    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    if (pm?.isInteractive == true) return false
+    return lockNowWithDeviceAdmin(context)
+  }
+
+  /**
+   * Syncs Device/Profile Owner keyguard biometric restrictions when provisioned, and verifies
+   * Device Admin status for StrongAuth lockNow() Face Unlock blocking on standard devices.
    */
   fun syncKeyguardBiometricRestriction(
     context: Context,
     lockActive: Boolean,
     disableFaceUnlock: Boolean,
   ): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
     val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
       ?: return false
     val adminComponent = ComponentName(context, VaultLockDeviceAdminReceiver::class.java)
     if (!dpm.isAdminActive(adminComponent)) return false
 
-    val desiredFeatures =
-      if (lockActive && disableFaceUnlock) {
-        DevicePolicyManager.KEYGUARD_DISABLE_FACE
-      } else {
-        DevicePolicyManager.KEYGUARD_DISABLE_FEATURES_NONE
-      }
+    val isOwner =
+      runCatching {
+        dpm.isDeviceOwnerApp(context.packageName) || dpm.isProfileOwnerApp(context.packageName)
+      }.getOrDefault(false)
 
-    return runCatching {
-      val current = dpm.getKeyguardDisabledFeatures(adminComponent)
-      if (current != desiredFeatures) {
-        dpm.setKeyguardDisabledFeatures(adminComponent, desiredFeatures)
+    if (isOwner && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      val desiredFeatures =
+        if (lockActive && disableFaceUnlock) {
+          DevicePolicyManager.KEYGUARD_DISABLE_FACE
+        } else {
+          DevicePolicyManager.KEYGUARD_DISABLE_FEATURES_NONE
+        }
+      runCatching {
+        val current = dpm.getKeyguardDisabledFeatures(adminComponent)
+        if (current != desiredFeatures) {
+          dpm.setKeyguardDisabledFeatures(adminComponent, desiredFeatures)
+        }
       }
-      true
-    }.getOrDefault(false)
+    }
+    return true
   }
 
   fun triggerImmediateLock(
     context: Context,
     preferDeviceAdmin: Boolean,
+    disableFaceUnlock: Boolean = false,
     cooldownMillis: Long = 1500L,
     respectCooldown: Boolean = true,
   ): Boolean {
@@ -96,9 +134,10 @@ object ScreenLockController {
     val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
     val adminComponent = ComponentName(context, VaultLockDeviceAdminReceiver::class.java)
     val isAdminActive = dpm?.isAdminActive(adminComponent) == true
+    val shouldUseDeviceAdmin = (preferDeviceAdmin || disableFaceUnlock) && isAdminActive
 
     val canLock =
-      (preferDeviceAdmin && isAdminActive) ||
+      shouldUseDeviceAdmin ||
         (accessibility != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) ||
         isAdminActive
 
@@ -108,17 +147,20 @@ object ScreenLockController {
 
     val executeLock = {
       when {
-        preferDeviceAdmin && isAdminActive -> {
-          runCatching { dpm?.lockNow() }
+        shouldUseDeviceAdmin -> {
+          val locked = lockNowWithDeviceAdmin(context)
+          if (!locked && accessibility != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            accessibility.performLockScreenAction()
+          }
         }
         accessibility != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
           val ok = accessibility.performLockScreenAction()
           if (!ok && isAdminActive) {
-            runCatching { dpm?.lockNow() }
+            lockNowWithDeviceAdmin(context)
           }
         }
         isAdminActive -> {
-          runCatching { dpm?.lockNow() }
+          lockNowWithDeviceAdmin(context)
         }
       }
     }

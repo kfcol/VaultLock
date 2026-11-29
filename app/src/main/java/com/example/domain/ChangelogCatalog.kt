@@ -12,10 +12,22 @@ object ChangelogCatalog {
   val entries: List<ChangelogEntry> =
     listOf(
       ChangelogEntry(
+        versionLabel = "Update 11",
+        dateLabel = "Nov 29, 2026",
+        title = "Named Allowlists & Blocklists, Default List & Setup Rules",
+        isLatest = true,
+        highlights =
+          listOf(
+            "Reworked the Apps tab into the new Lists tab: view all your Allowlists (green outline) and Blocklists (red outline) on one screen, create new ones with the + button, toggle Allowlist vs. Blocklist, and star any list as your Default.",
+            "Schedules and Lock Now now let you pick any existing Allowlist/Blocklist or create a brand-new list directly while setting up a lock.",
+            "Replaced preset enforcement levels in initial setup with direct settings controls, fixed Face Unlock locking enforcement, and cleaned up legacy list toggles and tutorial steps.",
+          ),
+      ),
+      ChangelogEntry(
         versionLabel = "Update 10",
         dateLabel = "Nov 28, 2026",
         title = "Seamless Updates & Deferred Schedule Lock",
-        isLatest = true,
+        isLatest = false,
         highlights =
           listOf(
             "Added \"Wait to lock until app closes\" in Advanced Settings (off by default) so activating a schedule whose window is already active keeps Allagí open until you leave or close it.",

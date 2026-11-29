@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Palette
@@ -96,7 +95,6 @@ fun CosmeticsSettingsScreen(
   onAddCustomDurationPreset: (Int) -> Unit,
   onRemoveCustomDurationPreset: (Int) -> Unit,
   onResetCustomDurationPresets: () -> Unit,
-  onSetSeparateAllowlists: (Boolean) -> Unit,
   onShowMessage: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -554,61 +552,6 @@ fun CosmeticsSettingsScreen(
                 )
               }
             }
-          }
-        }
-      }
-
-      // 5. Lock Now & Scheduled Lists
-      item(contentType = "separate_lists_card") {
-        val separate = uiState.preferences.separateAllowlists
-        Surface(
-          shape = MaterialTheme.shapes.large,
-          color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f),
-              ) {
-                Icon(
-                  imageVector = Icons.Filled.Apps,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                  text = "Lock Now & Scheduled Lists",
-                  style = MaterialTheme.typography.titleMedium,
-                )
-              }
-              StatusPill(
-                text = if (separate) "SEPARATE" else "SHARED",
-                containerColor =
-                  if (separate) MaterialTheme.colorScheme.primaryContainer
-                  else MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor =
-                  if (separate) MaterialTheme.colorScheme.onPrimaryContainer
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-
-            SettingsToggleRow(
-              title = "Separate Lock Now & Scheduled allowlists",
-              subtitle = "Keep different allowed or blocked app lists for instant locks vs recurring schedules.",
-              checked = separate,
-              testTag = "toggle_separate_allowlists",
-              onCheckedChange = onSetSeparateAllowlists,
-            )
           }
         }
       }

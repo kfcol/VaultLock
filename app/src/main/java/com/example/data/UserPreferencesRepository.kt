@@ -101,6 +101,8 @@ data class VaultLockPreferences(
   val hasDismissedNoPasswordNotice: Boolean = false,
   val hasConfiguredInitialEnforcement: Boolean = false,
   val delayScheduleLockUntilAppCloses: Boolean = false,
+  val defaultAppListId: Long? = null,
+  val lockNowAppListId: Long? = null,
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -131,6 +133,8 @@ class UserPreferencesRepository(private val context: Context) {
     val HAS_CONFIGURED_INITIAL_ENFORCEMENT = HAS_CONFIGURED_INITIAL_ENFORCEMENT_KEY
     val DELAY_SCHEDULE_LOCK_UNTIL_APP_CLOSES =
       booleanPreferencesKey("delay_schedule_lock_until_app_closes")
+    val DEFAULT_APP_LIST_ID = longPreferencesKey("default_app_list_id")
+    val LOCK_NOW_APP_LIST_ID = longPreferencesKey("lock_now_app_list_id")
   }
 
   val preferencesFlow: Flow<VaultLockPreferences> =
@@ -168,6 +172,8 @@ class UserPreferencesRepository(private val context: Context) {
         hasDismissedNoPasswordNotice = prefs[Keys.HAS_DISMISSED_NO_PASSWORD_NOTICE] ?: false,
         hasConfiguredInitialEnforcement = prefs[Keys.HAS_CONFIGURED_INITIAL_ENFORCEMENT] ?: false,
         delayScheduleLockUntilAppCloses = prefs[Keys.DELAY_SCHEDULE_LOCK_UNTIL_APP_CLOSES] ?: false,
+        defaultAppListId = prefs[Keys.DEFAULT_APP_LIST_ID]?.takeIf { it > 0L },
+        lockNowAppListId = prefs[Keys.LOCK_NOW_APP_LIST_ID]?.takeIf { it > 0L },
       )
     }
 
@@ -261,6 +267,26 @@ class UserPreferencesRepository(private val context: Context) {
     context.vaultLockDataStore.edit { it[Keys.DELAY_SCHEDULE_LOCK_UNTIL_APP_CLOSES] = enabled }
   }
 
+  suspend fun setDefaultAppListId(listId: Long?) {
+    context.vaultLockDataStore.edit {
+      if (listId != null && listId > 0L) {
+        it[Keys.DEFAULT_APP_LIST_ID] = listId
+      } else {
+        it.remove(Keys.DEFAULT_APP_LIST_ID)
+      }
+    }
+  }
+
+  suspend fun setLockNowAppListId(listId: Long?) {
+    context.vaultLockDataStore.edit {
+      if (listId != null && listId > 0L) {
+        it[Keys.LOCK_NOW_APP_LIST_ID] = listId
+      } else {
+        it.remove(Keys.LOCK_NOW_APP_LIST_ID)
+      }
+    }
+  }
+
   suspend fun markUpgradeOnboardingPreserved(
     markTutorialSeen: Boolean = true,
     markEnforcementConfigured: Boolean = true,
@@ -299,6 +325,16 @@ class UserPreferencesRepository(private val context: Context) {
       prefs[Keys.LOCK_NOW_FILTER_MODE] = restored.lockNowFilterMode.storageKey
       prefs[Keys.DISABLE_FACE_UNLOCK_WHILE_LOCKED] = restored.disableFaceUnlockWhileLocked
       prefs[Keys.DELAY_SCHEDULE_LOCK_UNTIL_APP_CLOSES] = restored.delayScheduleLockUntilAppCloses
+      if (restored.defaultAppListId != null && restored.defaultAppListId > 0L) {
+        prefs[Keys.DEFAULT_APP_LIST_ID] = restored.defaultAppListId
+      } else {
+        prefs.remove(Keys.DEFAULT_APP_LIST_ID)
+      }
+      if (restored.lockNowAppListId != null && restored.lockNowAppListId > 0L) {
+        prefs[Keys.LOCK_NOW_APP_LIST_ID] = restored.lockNowAppListId
+      } else {
+        prefs.remove(Keys.LOCK_NOW_APP_LIST_ID)
+      }
       prefs[Keys.HAS_SEEN_TUTORIAL_PROMPT] = true
       prefs[Keys.HAS_CONFIGURED_INITIAL_ENFORCEMENT] = true
       prefs[Keys.HAS_CONFIRMED_FIRST_LOCK_WARNING] = true

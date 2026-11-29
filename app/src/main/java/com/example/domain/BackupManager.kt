@@ -3,6 +3,7 @@ package com.example.domain
 import com.example.data.AllowlistScope
 import com.example.data.AllowedAppEntity
 import com.example.data.AppFilterMode
+import com.example.data.AppListEntity
 import com.example.data.DrawerAppConfigEntity
 import com.example.data.DrawerFolderEntity
 import com.example.data.DrawerSortMode
@@ -22,9 +23,10 @@ data class VaultLockBackupData(
   val drawerFolders: List<DrawerFolderEntity>,
   val drawerAppConfigs: List<DrawerAppConfigEntity>,
   val lockDayStats: List<LockDayStatEntity> = emptyList(),
+  val appLists: List<AppListEntity> = emptyList(),
 ) {
   companion object {
-    const val CURRENT_BACKUP_VERSION = 2
+    const val CURRENT_BACKUP_VERSION = 3
   }
 }
 
@@ -57,11 +59,34 @@ object BackupManager {
           "delayScheduleLockUntilAppCloses",
           data.preferences.delayScheduleLockUntilAppCloses,
         )
+        if (data.preferences.defaultAppListId != null) {
+          put("defaultAppListId", data.preferences.defaultAppListId)
+        } else {
+          put("defaultAppListId", JSONObject.NULL)
+        }
+        if (data.preferences.lockNowAppListId != null) {
+          put("lockNowAppListId", data.preferences.lockNowAppListId)
+        } else {
+          put("lockNowAppListId", JSONObject.NULL)
+        }
         val presetsArr = JSONArray()
         data.preferences.customDurationPresets.forEach { presetsArr.put(it) }
         put("customDurationPresets", presetsArr)
       }
     root.put("preferences", prefsObj)
+
+    val appListsArr = JSONArray()
+    for (list in data.appLists) {
+      appListsArr.put(
+        JSONObject().apply {
+          put("id", list.id)
+          put("name", list.name)
+          put("isBlocklistMode", list.isBlocklistMode)
+          put("createdAtMillis", list.createdAtMillis)
+        }
+      )
+    }
+    root.put("appLists", appListsArr)
 
     val schedulesArr = JSONArray()
     for (s in data.schedules) {
@@ -78,6 +103,11 @@ object BackupManager {
           put("useCustomAllowlist", s.useCustomAllowlist)
           put("isBlocklistMode", s.isBlocklistMode)
           put("enabledSinceMillis", s.enabledSinceMillis)
+          if (s.appListId != null) {
+            put("appListId", s.appListId)
+          } else {
+            put("appListId", JSONObject.NULL)
+          }
         }
       )
     }
@@ -196,12 +226,37 @@ object BackupManager {
         baselineRecordedAtMillis = prefsObj.optLong("baselineRecordedAtMillis", 0L),
         delayScheduleLockUntilAppCloses =
           prefsObj.optBoolean("delayScheduleLockUntilAppCloses", false),
+        defaultAppListId =
+          if (prefsObj.isNull("defaultAppListId") || !prefsObj.has("defaultAppListId")) null
+          else prefsObj.optLong("defaultAppListId").takeIf { it > 0L },
+        lockNowAppListId =
+          if (prefsObj.isNull("lockNowAppListId") || !prefsObj.has("lockNowAppListId")) null
+          else prefsObj.optLong("lockNowAppListId").takeIf { it > 0L },
       )
+
+    val appListsArr = root.optJSONArray("appLists") ?: JSONArray()
+    val appLists =
+      (0 until appListsArr.length()).map { i ->
+        val obj = appListsArr.getJSONObject(i)
+        val isBlock = obj.optBoolean("isBlocklistMode", false)
+        AppListEntity(
+          id = obj.optLong("id", 0L),
+          name =
+            obj.optString("name", "")
+              .trim()
+              .ifBlank { if (isBlock) "Blocklist" else "Allowlist" },
+          isBlocklistMode = isBlock,
+          createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+        )
+      }
 
     val schedulesArr = root.optJSONArray("schedules") ?: JSONArray()
     val schedules =
       (0 until schedulesArr.length()).map { i ->
         val obj = schedulesArr.getJSONObject(i)
+        val appListId =
+          if (obj.isNull("appListId") || !obj.has("appListId")) null
+          else obj.optLong("appListId").takeIf { it > 0L }
         ScheduleEntity(
           id = obj.optLong("id", 0L),
           label = obj.optString("label", "Focus Schedule"),
@@ -214,6 +269,7 @@ object BackupManager {
           useCustomAllowlist = obj.optBoolean("useCustomAllowlist", false),
           isBlocklistMode = obj.optBoolean("isBlocklistMode", false),
           enabledSinceMillis = obj.optLong("enabledSinceMillis", 0L).coerceAtLeast(0L),
+          appListId = appListId,
         )
       }
 
@@ -286,6 +342,7 @@ object BackupManager {
       drawerFolders = folders,
       drawerAppConfigs = configs,
       lockDayStats = dayStats,
+      appLists = appLists,
     )
   }
 }

@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.content.ContentValues
 import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
@@ -10,13 +11,14 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 @Database(
   entities = [
     AllowedAppEntity::class,
+    AppListEntity::class,
     ScheduleEntity::class,
     LockSessionEntity::class,
     DrawerFolderEntity::class,
     DrawerAppConfigEntity::class,
     LockDayStatEntity::class,
   ],
-  version = 5,
+  version = 6,
   exportSchema = false,
 )
 abstract class VaultLockDatabase : RoomDatabase() {
@@ -140,6 +142,97 @@ abstract class VaultLockDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_5_6 =
+      object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `app_lists` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `name` TEXT NOT NULL,
+              `isBlocklistMode` INTEGER NOT NULL DEFAULT 0,
+              `createdAtMillis` INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+          )
+          addColumnIfMissing(
+            db = db,
+            tableName = "schedules",
+            columnName = "appListId",
+            columnDefinition = "INTEGER",
+          )
+
+          val now = System.currentTimeMillis()
+          fun migrateScopeToList(oldScope: String, listName: String, isBlocklist: Boolean): Long? {
+            var count = 0
+            db.query("SELECT COUNT(*) FROM allowed_apps WHERE scope = ?", arrayOf(oldScope)).use { c ->
+              if (c.moveToFirst()) count = c.getInt(0)
+            }
+            if (count <= 0) return null
+            val values =
+              ContentValues().apply {
+                put("name", listName)
+                put("isBlocklistMode", if (isBlocklist) 1 else 0)
+                put("createdAtMillis", now)
+              }
+            val newId = db.insert("app_lists", 0, values)
+            if (newId > 0L) {
+              db.execSQL(
+                "UPDATE allowed_apps SET scope = ? WHERE scope = ?",
+                arrayOf("${AllowlistScope.CUSTOM_LIST_PREFIX}$newId", oldScope),
+              )
+              return newId
+            }
+            return null
+          }
+
+          val lockNowAllowId = migrateScopeToList(AllowlistScope.LOCK_NOW.storageKey, "Lock Now Allowlist", false)
+          val lockNowBlockId = migrateScopeToList(AllowlistScope.LOCK_NOW_BLOCKED.storageKey, "Lock Now Blocklist", true)
+          val schedAllowId = migrateScopeToList(AllowlistScope.SCHEDULED.storageKey, "Scheduled Allowlist", false)
+          val schedBlockId = migrateScopeToList(AllowlistScope.SCHEDULED_BLOCKED.storageKey, "Scheduled Blocklist", true)
+
+          // Migrate schedule-specific custom scopes and link schedules
+          val scheduleRows = mutableListOf<Triple<Long, String, Int>>() // id, label, isBlocklistMode
+          val scheduleCustomFlags = mutableMapOf<Long, Boolean>()
+          db.query("SELECT id, label, isBlocklistMode, useCustomAllowlist FROM schedules").use { cursor ->
+            while (cursor.moveToNext()) {
+              val id = cursor.getLong(0)
+              val label = cursor.getString(1).orEmpty().ifBlank { "Schedule #$id" }
+              val isBlock = cursor.getInt(2)
+              val useCustom = cursor.getInt(3) == 1
+              scheduleRows.add(Triple(id, label, isBlock))
+              scheduleCustomFlags[id] = useCustom
+            }
+          }
+
+          for ((schedId, label, isBlock) in scheduleRows) {
+            val customAllowScope = AllowlistScope.scheduleScopeKey(schedId)
+            val customBlockScope = AllowlistScope.scheduleBlockedScopeKey(schedId)
+            val targetCustomScope = if (isBlock == 1) customBlockScope else customAllowScope
+            val migratedCustomId =
+              if (scheduleCustomFlags[schedId] == true) {
+                migrateScopeToList(
+                  targetCustomScope,
+                  if (isBlock == 1) "$label Blocklist" else "$label Allowlist",
+                  isBlock == 1,
+                )
+              } else {
+                null
+              }
+            val linkedListId =
+              migratedCustomId
+                ?: if (isBlock == 1) (schedBlockId ?: lockNowBlockId)
+                else (schedAllowId ?: lockNowAllowId)
+            if (linkedListId != null) {
+              db.execSQL(
+                "UPDATE schedules SET appListId = ? WHERE id = ?",
+                arrayOf(linkedListId, schedId),
+              )
+            }
+          }
+        }
+      }
+
     fun getInstance(context: Context): VaultLockDatabase =
       instance
         ?: synchronized(this) {
@@ -149,7 +242,13 @@ abstract class VaultLockDatabase : RoomDatabase() {
                 VaultLockDatabase::class.java,
                 "vaultlock.db",
               )
-              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+              .addMigrations(
+                MIGRATION_1_2,
+                MIGRATION_2_3,
+                MIGRATION_3_4,
+                MIGRATION_4_5,
+                MIGRATION_5_6,
+              )
               .build()
               .also { instance = it }
         }

@@ -29,6 +29,7 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
         repo.completeExpiredLockNowSessionIfNeeded(nowMillis)
         val session = repo.getLockSession()
         val schedules = repo.getEnabledSchedules()
+        val appLists = repo.getAppLists()
         val prefs = repo.getPreferences()
 
         val activeState =
@@ -38,6 +39,9 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
             nowMillis = nowMillis,
             separateAllowlists = prefs.separateAllowlists,
             lockNowFilterMode = prefs.lockNowFilterMode,
+            appLists = appLists,
+            lockNowSelectedListId = prefs.lockNowAppListId,
+            defaultAppListId = prefs.defaultAppListId,
           )
 
         ScreenLockController.syncKeyguardBiometricRestriction(
@@ -58,6 +62,7 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
               ScreenLockController.triggerImmediateLock(
                 context = context,
                 preferDeviceAdmin = prefs.preferDeviceAdminLock,
+                disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
                 cooldownMillis = prefs.cooldownMillis,
                 respectCooldown = false,
               )
@@ -74,6 +79,7 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
               ScreenLockController.triggerImmediateLock(
                 context = context,
                 preferDeviceAdmin = prefs.preferDeviceAdminLock,
+                disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
                 cooldownMillis = prefs.cooldownMillis,
                 respectCooldown = false,
               )

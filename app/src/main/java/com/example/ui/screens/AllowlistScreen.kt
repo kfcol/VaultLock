@@ -3,7 +3,6 @@ package com.example.ui.screens
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,481 +21,529 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AllInclusive
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AllowlistScope
-import com.example.data.AppFilterMode
+import com.example.data.AppListEntity
 import com.example.ui.VaultLockUiState
-import com.example.ui.components.AdaptiveButtonRow
-import com.example.ui.components.AppIconThumbnail
+import com.example.ui.components.AppListEditorDialog
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
+import com.example.ui.components.VerifyPasswordDialog
 
-private data class AllowlistScopeChoice(
-  val key: String,
-  val label: String,
-  val count: Int,
-)
+private sealed interface ListsPasswordGate {
+  data class UpdateList(
+    val listId: Long,
+    val name: String,
+    val isBlocklistMode: Boolean,
+    val packages: Set<String>,
+    val setAsDefault: Boolean,
+  ) : ListsPasswordGate
 
-private val SETTINGS_GUARD_PACKAGES =
-  setOf(
-    "com.android.settings",
-    "com.samsung.android.settings",
-    "com.oneplus.settings",
-    "com.oplus.settings",
-  )
+  data class DeleteList(val list: AppListEntity) : ListsPasswordGate
+}
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AllowlistScreen(
   uiState: VaultLockUiState,
-  onSelectScopeKey: (String) -> Unit,
-  onSearchQueryChange: (String) -> Unit,
-  onToggleShowSystemApps: (Boolean) -> Unit,
-  onToggleShowOnlyAllowed: (Boolean) -> Unit,
-  onToggleAppAllowed: (String, String, Boolean) -> Unit,
-  onSelectAll: (List<String>, String, String) -> Unit,
-  onSelectNone: (String, String) -> Unit,
-  onCopyAllowlist: (String, String, String, String) -> Unit,
+  onCreateList: (name: String, isBlocklistMode: Boolean, packages: Set<String>, setAsDefault: Boolean) -> Unit,
+  onVerifyAndUpdateList: (
+    listId: Long,
+    name: String,
+    isBlocklistMode: Boolean,
+    packages: Set<String>,
+    setAsDefault: Boolean?,
+    password: String?,
+    onResult: (String?) -> Unit,
+  ) -> Unit,
+  onVerifyAndDeleteList: (listId: Long, password: String?, onResult: (String?) -> Unit) -> Unit,
+  onSetDefaultList: (Long?) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val customSchedules = remember(uiState.schedules) {
-    uiState.schedules.filter { it.useCustomAllowlist }
-  }
+  var showCreateDialog by remember { mutableStateOf(false) }
+  var editingList by remember { mutableStateOf<AppListEntity?>(null) }
+  var pendingDeleteConfirm by remember { mutableStateOf<AppListEntity?>(null) }
+  var passwordGate by remember { mutableStateOf<ListsPasswordGate?>(null) }
+  var passwordError by remember { mutableStateOf<String?>(null) }
+  var isVerifying by remember { mutableStateOf(false) }
 
-  val scopeChoices =
-    remember(
-      uiState.preferences.separateAllowlists,
-      uiState.preferences.lockNowFilterMode,
-      uiState.allowedPackagesByScope,
-      customSchedules,
-    ) {
-      buildList {
-        val lockNowAllowedChoice =
-          AllowlistScopeChoice(
-            key = AllowlistScope.LOCK_NOW.storageKey,
-            label = "Lock Now Allowed",
-            count = uiState.allowedPackagesByScope[AllowlistScope.LOCK_NOW.storageKey]?.size ?: 0,
-          )
-        val lockNowBlockedChoice =
-          AllowlistScopeChoice(
-            key = AllowlistScope.LOCK_NOW_BLOCKED.storageKey,
-            label = "Lock Now Blocked",
-            count =
-              uiState.allowedPackagesByScope[AllowlistScope.LOCK_NOW_BLOCKED.storageKey]?.size ?: 0,
-          )
-        if (uiState.preferences.lockNowFilterMode == AppFilterMode.BLOCKLIST) {
-          add(lockNowBlockedChoice)
-          add(lockNowAllowedChoice)
-        } else {
-          add(lockNowAllowedChoice)
-          add(lockNowBlockedChoice)
-        }
-
-        if (uiState.preferences.separateAllowlists) {
-          add(
-            AllowlistScopeChoice(
-              key = AllowlistScope.SCHEDULED.storageKey,
-              label = "Scheduled Allowed",
-              count = uiState.allowedPackagesByScope[AllowlistScope.SCHEDULED.storageKey]?.size ?: 0,
-            )
-          )
-          add(
-            AllowlistScopeChoice(
-              key = AllowlistScope.SCHEDULED_BLOCKED.storageKey,
-              label = "Scheduled Blocked",
-              count =
-                uiState.allowedPackagesByScope[AllowlistScope.SCHEDULED_BLOCKED.storageKey]?.size
-                  ?: 0,
-            )
-          )
-        }
-
-        for (schedule in customSchedules) {
-          val key =
-            if (schedule.isBlocklistMode) AllowlistScope.scheduleBlockedScopeKey(schedule.id)
-            else AllowlistScope.scheduleScopeKey(schedule.id)
-          val baseLabel = schedule.label.ifBlank { "Schedule #${schedule.id}" }
-          add(
-            AllowlistScopeChoice(
-              key = key,
-              label = if (schedule.isBlocklistMode) "$baseLabel (Blocked)" else baseLabel,
-              count = uiState.allowedPackagesByScope[key]?.size ?: 0,
-            )
-          )
-        }
-      }
+  val hasPassword = uiState.preferences.hasDeactivationPassword
+  val appLabelByPackage =
+    remember(uiState.installedApps) {
+      uiState.installedApps.associate { it.packageName to it.label }
     }
 
-  val activeChoice =
-    scopeChoices.firstOrNull { it.key == uiState.selectedAllowlistScopeKey } ?: scopeChoices.first()
-  val effectiveScopeKey = activeChoice.key
-  val isBlockedModeScope = AllowlistScope.isBlockedScope(effectiveScopeKey)
-  val currentSelectedSet = uiState.allowedPackagesByScope[effectiveScopeKey].orEmpty()
-
-  val queryLower = uiState.allowlistSearchQuery.trim().lowercase()
-  val filteredApps =
-    remember(
-      uiState.installedApps,
-      queryLower,
-      uiState.showSystemAppsInAllowlist,
-      uiState.showOnlyAllowedInAllowlist,
-      currentSelectedSet,
+  Scaffold(
+    modifier = modifier.fillMaxSize(),
+    containerColor = MaterialTheme.colorScheme.background,
+    floatingActionButton = {
+      FloatingActionButton(
+        onClick = { showCreateDialog = true },
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        modifier = Modifier.testTag("create_list_fab"),
+      ) {
+        Icon(Icons.Filled.Add, contentDescription = "Create new list")
+      }
+    },
+  ) { innerPadding ->
+    Box(
+      modifier = Modifier.fillMaxSize().padding(innerPadding),
+      contentAlignment = Alignment.TopCenter,
     ) {
-      uiState.installedApps.filter { app ->
-        val matchesSystem = uiState.showSystemAppsInAllowlist || !app.isSystemApp
-        val matchesFilter =
-          !uiState.showOnlyAllowedInAllowlist || currentSelectedSet.contains(app.packageName)
-        val matchesQuery =
-          queryLower.isEmpty() ||
-            app.label.lowercase().contains(queryLower) ||
-            app.packageName.lowercase().contains(queryLower)
-        matchesSystem && matchesFilter && matchesQuery
-      }
-    }
-
-  Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-    LazyColumn(
-      modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
-      contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      item {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(
-              text = if (isBlockedModeScope) "Blocked Apps" else "Allowed Apps",
-              style = MaterialTheme.typography.displaySmall,
-              color = MaterialTheme.colorScheme.onBackground,
-            )
-            Text(
-              text =
-                if (isBlockedModeScope) {
-                  "Only apps switched ON below are blocked during this lock."
-                } else {
-                  "No app limit — allow everything you actually need."
-                },
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          StatusPill(
-            text =
-              if (isBlockedModeScope) "${currentSelectedSet.size} blocked"
-              else "${currentSelectedSet.size} allowed",
-            containerColor =
-              if (isBlockedModeScope) MaterialTheme.colorScheme.errorContainer
-              else MaterialTheme.colorScheme.secondaryContainer,
-            contentColor =
-              if (isBlockedModeScope) MaterialTheme.colorScheme.onErrorContainer
-              else MaterialTheme.colorScheme.onSecondaryContainer,
-            dotColor =
-              if (isBlockedModeScope) MaterialTheme.colorScheme.error
-              else MaterialTheme.colorScheme.secondary,
-          )
-        }
-      }
-
-      if (scopeChoices.size == 2) {
-        item {
-          SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            scopeChoices.forEachIndexed { idx, choice ->
-              SegmentedButton(
-                selected = effectiveScopeKey == choice.key,
-                onClick = { onSelectScopeKey(choice.key) },
-                shape = SegmentedButtonDefaults.itemShape(index = idx, count = 2),
-                label = {
-                  SingleLineFitText(
-                    text = "${choice.label} (${choice.count})",
-                  )
-                },
-                modifier = Modifier.testTag("scope_tab_${choice.key}"),
-              )
-            }
-          }
-        }
-      } else if (scopeChoices.size > 2) {
-        item {
-          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-              text = "Editing App List Profile",
-              style = MaterialTheme.typography.labelLarge,
-              color = MaterialTheme.colorScheme.primary,
-            )
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              scopeChoices.forEach { choice ->
-                val selected = effectiveScopeKey == choice.key
-                val isBlockChip = AllowlistScope.isBlockedScope(choice.key)
-                FilterChip(
-                  selected = selected,
-                  onClick = { onSelectScopeKey(choice.key) },
-                  label = { SingleLineFitText("${choice.label} (${choice.count})") },
-                  colors =
-                    FilterChipDefaults.filterChipColors(
-                      selectedContainerColor =
-                        if (isBlockChip) MaterialTheme.colorScheme.errorContainer
-                        else MaterialTheme.colorScheme.primaryContainer,
-                      selectedLabelColor =
-                        if (isBlockChip) MaterialTheme.colorScheme.onErrorContainer
-                        else MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
-                  modifier = Modifier.testTag("scope_chip_${choice.key}"),
-                )
-              }
-            }
-          }
-        }
-      }
-
-      // Search & Filters
-      item {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          OutlinedTextField(
-            value = uiState.allowlistSearchQuery,
-            onValueChange = onSearchQueryChange,
-            placeholder = { Text("Search installed apps or packages...") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            trailingIcon = {
-              if (uiState.allowlistSearchQuery.isNotEmpty()) {
-                IconButton(onClick = { onSearchQueryChange("") }) {
-                  Icon(Icons.Filled.Clear, contentDescription = "Clear search")
-                }
-              }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth().testTag("allowlist_search_input"),
-          )
-
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            FilterChip(
-              selected = uiState.showOnlyAllowedInAllowlist,
-              onClick = { onToggleShowOnlyAllowed(!uiState.showOnlyAllowedInAllowlist) },
-              label = { SingleLineFitText(if (isBlockedModeScope) "Blocked Only" else "Allowed Only") },
-            )
-            FilterChip(
-              selected = uiState.showSystemAppsInAllowlist,
-              onClick = { onToggleShowSystemApps(!uiState.showSystemAppsInAllowlist) },
-              label = { SingleLineFitText("Include System Apps") },
-            )
-          }
-
-          AdaptiveButtonRow(
-            first = { btnMod ->
-              OutlinedButton(
-                onClick = {
-                  onSelectAll(
-                    filteredApps.map { it.packageName },
-                    effectiveScopeKey,
-                    activeChoice.label,
-                  )
-                },
-                modifier = btnMod.testTag("select_all_apps_button"),
-                shape = RoundedCornerShape(12.dp),
-              ) {
-                Icon(Icons.Filled.AllInclusive, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.size(6.dp))
-                SingleLineFitText("Select All (${filteredApps.size})")
-              }
-            },
-            second = { btnMod ->
-              OutlinedButton(
-                onClick = { onSelectNone(effectiveScopeKey, activeChoice.label) },
-                modifier = btnMod.testTag("select_none_apps_button"),
-                shape = RoundedCornerShape(12.dp),
-              ) {
-                SingleLineFitText("Select None")
-              }
-            },
-          )
-
-          if (scopeChoices.size > 1) {
-            val copySource =
-              scopeChoices.firstOrNull {
-                it.key != effectiveScopeKey &&
-                  AllowlistScope.isBlockedScope(it.key) == isBlockedModeScope
-              } ?: scopeChoices.firstOrNull { it.key != effectiveScopeKey }
-            if (copySource != null) {
-              TextButton(
-                onClick = {
-                  onCopyAllowlist(
-                    copySource.key,
-                    effectiveScopeKey,
-                    copySource.label,
-                    activeChoice.label,
-                  )
-                },
-                modifier = Modifier.align(Alignment.End),
-              ) {
-                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.size(6.dp))
-                SingleLineFitText("Copy from ${copySource.label}")
-              }
-            }
-          }
-        }
-      }
-
-      if (uiState.isLoadingApps) {
-        item {
-          Box(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            CircularProgressIndicator()
-          }
-        }
-      } else if (filteredApps.isEmpty()) {
-        item {
-          Surface(
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceContainer,
+      LazyColumn(
+        modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        item(contentType = "header") {
+          Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            Column(
-              modifier = Modifier.fillMaxWidth().padding(28.dp),
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Text("No matching apps", style = MaterialTheme.typography.titleMedium)
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
               Text(
-                text = "Try clearing your search or enabling 'Include System Apps'.",
+                text = "Lists",
+                style = MaterialTheme.typography.displaySmall,
+                color = MaterialTheme.colorScheme.onBackground,
+              )
+              Text(
+                text =
+                  "Create reusable Allowlists and Blocklists for Lock Now and Schedules. Star a list to make it your default.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
+            StatusPill(
+              text = "${uiState.appLists.size} ${if (uiState.appLists.size == 1) "list" else "lists"}",
+              containerColor = MaterialTheme.colorScheme.primaryContainer,
+              contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
           }
         }
-      } else {
-        items(
-          items = filteredApps,
-          key = { it.packageName },
-          contentType = { "allowlist_app_row" },
-        ) { app ->
-          val isAlwaysAllowed = uiState.alwaysAllowedPackages.contains(app.packageName)
-          val isSelected =
-            if (isBlockedModeScope) {
-              !isAlwaysAllowed && currentSelectedSet.contains(app.packageName)
-            } else {
-              isAlwaysAllowed || currentSelectedSet.contains(app.packageName)
-            }
-          val isSettingsGuarded =
-            uiState.preferences.guardAndroidSettings &&
-              SETTINGS_GUARD_PACKAGES.contains(app.packageName)
-          val borderColor by
-            animateColorAsState(
-              targetValue =
-                when {
-                  isSettingsGuarded -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
-                  isBlockedModeScope && isSelected -> MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
-                  !isBlockedModeScope && isSelected -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
-                  else -> MaterialTheme.colorScheme.outlineVariant
-                },
-              animationSpec = tween(200),
-              label = "allowlist_row_border",
-            )
 
-          Surface(
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, borderColor),
-            modifier =
-              Modifier.fillMaxWidth()
-                .animateItem()
-                .clip(MaterialTheme.shapes.medium)
-                .clickable(enabled = !isAlwaysAllowed) {
-                  onToggleAppAllowed(app.packageName, effectiveScopeKey, !isSelected)
-                }
-                .testTag("app_row_${app.packageName}"),
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
+        if (uiState.appLists.isEmpty()) {
+          item(contentType = "empty") {
+            Surface(
+              shape = MaterialTheme.shapes.large,
+              color = MaterialTheme.colorScheme.surfaceContainer,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             ) {
-              AppIconThumbnail(
-                packageName = app.packageName,
-                contentDescription = app.label,
-              )
-              Column(modifier = Modifier.weight(1f)) {
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Checklist,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(44.dp),
+                )
                 Text(
-                  text = app.label,
-                  style = MaterialTheme.typography.titleMedium,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
+                  text = "No lists created yet",
+                  style = MaterialTheme.typography.titleLarge,
                 )
                 Text(
                   text =
-                    when {
-                      isSettingsGuarded -> "Guarded while locked (Advanced Settings)"
-                      isAlwaysAllowed && isBlockedModeScope ->
-                        "Emergency/Keyboard exemption (never blocked)"
-                      isAlwaysAllowed -> "Pre-allowed (Emergency & Keyboards)"
-                      isBlockedModeScope && isSelected -> "Blocked during this lock"
-                      else -> app.packageName
-                    },
+                    "Tap + to create an Allowlist (green outline) or Blocklist (red outline). You can assign any list to Lock Now or Schedules and set one as your default.",
                   style = MaterialTheme.typography.bodyMedium,
-                  color =
-                    when {
-                      isSettingsGuarded -> MaterialTheme.colorScheme.error
-                      isBlockedModeScope && isSelected -> MaterialTheme.colorScheme.error
-                      isAlwaysAllowed -> MaterialTheme.colorScheme.primary
-                      else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                  maxLines = 1,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Button(
+                  onClick = { showCreateDialog = true },
+                  shape = RoundedCornerShape(14.dp),
+                  modifier = Modifier.testTag("empty_create_list_button"),
+                ) {
+                  Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(Modifier.size(6.dp))
+                  SingleLineFitText(text = "Create First List")
+                }
+              }
+            }
+          }
+        } else {
+          items(
+            items = uiState.appLists,
+            key = { it.id },
+            contentType = { "app_list_card" },
+          ) { list ->
+            val isDefault = uiState.defaultAppList?.id == list.id
+            val isEnforcing =
+              uiState.activeLockState.isAnyLockActive && uiState.activeLockState.activeListId == list.id
+            val packages = uiState.allowedPackagesByScope[AllowlistScope.listScopeKey(list.id)].orEmpty()
+            val previewNames =
+              remember(packages, appLabelByPackage) {
+                packages
+                  .mapNotNull { pkg -> appLabelByPackage[pkg] }
+                  .sorted()
+                  .take(4)
+              }
+            val accentColor by
+              animateColorAsState(
+                targetValue =
+                  if (list.isBlocklistMode) MaterialTheme.colorScheme.error
+                  else MaterialTheme.colorScheme.secondary,
+                animationSpec = tween(220),
+                label = "list_card_outline",
+              )
+
+            Surface(
+              onClick = { editingList = list },
+              shape = MaterialTheme.shapes.large,
+              color = MaterialTheme.colorScheme.surfaceContainer,
+              border = BorderStroke(width = 1.75.dp, color = accentColor.copy(alpha = 0.82f)),
+              modifier =
+                Modifier.fillMaxWidth()
+                  .animateItem()
+                  .testTag("app_list_card_${list.id}"),
+            ) {
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.Top,
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f),
+                  ) {
+                    Icon(
+                      imageVector =
+                        if (list.isBlocklistMode) Icons.Filled.Block else Icons.Filled.CheckCircle,
+                      contentDescription = null,
+                      tint = accentColor,
+                      modifier = Modifier.size(22.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                      Text(
+                        text = list.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                      FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                      ) {
+                        StatusPill(
+                          text = if (list.isBlocklistMode) "BLOCKLIST" else "ALLOWLIST",
+                          containerColor =
+                            if (list.isBlocklistMode) MaterialTheme.colorScheme.errorContainer
+                            else MaterialTheme.colorScheme.secondaryContainer,
+                          contentColor =
+                            if (list.isBlocklistMode) MaterialTheme.colorScheme.onErrorContainer
+                            else MaterialTheme.colorScheme.onSecondaryContainer,
+                          dotColor = accentColor,
+                        )
+                        if (isDefault) {
+                          StatusPill(
+                            text = "DEFAULT",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                          )
+                        }
+                        if (isEnforcing) {
+                          StatusPill(
+                            text = "ENFORCING",
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                            dotColor = MaterialTheme.colorScheme.tertiary,
+                          )
+                        }
+                      }
+                    }
+                  }
+
+                  IconButton(
+                    onClick = { pendingDeleteConfirm = list },
+                    modifier = Modifier.testTag("delete_list_${list.id}"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.DeleteOutline,
+                      contentDescription = "Delete ${list.name}",
+                      tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+
+                val countText =
+                  if (list.isBlocklistMode) {
+                    "${packages.size} blocked ${if (packages.size == 1) "app" else "apps"}"
+                  } else {
+                    "${packages.size} allowed ${if (packages.size == 1) "app" else "apps"}"
+                  }
+                val previewSuffix =
+                  when {
+                    previewNames.isEmpty() -> ""
+                    packages.size > previewNames.size -> " • ${previewNames.joinToString(", ")}, +${packages.size - previewNames.size}"
+                    else -> " • ${previewNames.joinToString(", ")}"
+                  }
+
+                Text(
+                  text = "$countText$previewSuffix",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 2,
                   overflow = TextOverflow.Ellipsis,
                 )
+
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  if (isDefault) {
+                    FilledTonalButton(
+                      onClick = { onSetDefaultList(null) },
+                      shape = RoundedCornerShape(12.dp),
+                      modifier = Modifier.weight(1f).testTag("set_default_list_${list.id}"),
+                    ) {
+                      Icon(Icons.Filled.Star, contentDescription = null, modifier = Modifier.size(16.dp))
+                      Spacer(Modifier.size(6.dp))
+                      SingleLineFitText(text = "Default ✓")
+                    }
+                  } else {
+                    OutlinedButton(
+                      onClick = { onSetDefaultList(list.id) },
+                      shape = RoundedCornerShape(12.dp),
+                      modifier = Modifier.weight(1f).testTag("set_default_list_${list.id}"),
+                    ) {
+                      Icon(
+                        Icons.Outlined.StarOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                      )
+                      Spacer(Modifier.size(6.dp))
+                      SingleLineFitText(text = "Set Default")
+                    }
+                  }
+
+                  OutlinedButton(
+                    onClick = { editingList = list },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f).testTag("edit_list_${list.id}"),
+                  ) {
+                    Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.size(6.dp))
+                    SingleLineFitText(text = "Edit Apps")
+                  }
+                }
               }
-              Switch(
-                checked = isSelected,
-                enabled = !isAlwaysAllowed,
-                onCheckedChange = { checked ->
-                  onToggleAppAllowed(app.packageName, effectiveScopeKey, checked)
-                },
-              )
             }
           }
         }
+
+        item(contentType = "bottom_spacer") { Spacer(Modifier.height(72.dp)) }
+      }
+    }
+  }
+
+  if (showCreateDialog) {
+    AppListEditorDialog(
+      initialList = null,
+      initialPackages = emptySet(),
+      isInitiallyDefault = uiState.appLists.isEmpty(),
+      isFirstListEver = uiState.appLists.isEmpty(),
+      installedApps = uiState.installedApps,
+      alwaysAllowedPackages = uiState.alwaysAllowedPackages,
+      guardAndroidSettings = uiState.preferences.guardAndroidSettings,
+      requiresPasswordToSave = false,
+      onDismiss = { showCreateDialog = false },
+      onSave = { name, isBlocklistMode, selectedPackages, setAsDefault ->
+        onCreateList(name, isBlocklistMode, selectedPackages, setAsDefault)
+        showCreateDialog = false
+      },
+    )
+  }
+
+  val targetEdit = editingList
+  if (targetEdit != null) {
+    val isEnforcing =
+      uiState.activeLockState.isAnyLockActive && uiState.activeLockState.activeListId == targetEdit.id
+    val initialPkgs =
+      uiState.allowedPackagesByScope[AllowlistScope.listScopeKey(targetEdit.id)].orEmpty()
+
+    AppListEditorDialog(
+      initialList = targetEdit,
+      initialPackages = initialPkgs,
+      isInitiallyDefault = uiState.defaultAppList?.id == targetEdit.id,
+      isFirstListEver = false,
+      installedApps = uiState.installedApps,
+      alwaysAllowedPackages = uiState.alwaysAllowedPackages,
+      guardAndroidSettings = uiState.preferences.guardAndroidSettings,
+      requiresPasswordToSave = isEnforcing && hasPassword,
+      onDismiss = { editingList = null },
+      onSave = { name, isBlocklistMode, selectedPackages, setAsDefault ->
+        editingList = null
+        if (isEnforcing && hasPassword) {
+          passwordError = null
+          passwordGate =
+            ListsPasswordGate.UpdateList(
+              listId = targetEdit.id,
+              name = name,
+              isBlocklistMode = isBlocklistMode,
+              packages = selectedPackages,
+              setAsDefault = setAsDefault,
+            )
+        } else {
+          onVerifyAndUpdateList(
+            targetEdit.id,
+            name,
+            isBlocklistMode,
+            selectedPackages,
+            setAsDefault,
+            null,
+          ) {}
+        }
+      },
+    )
+  }
+
+  val deleteTarget = pendingDeleteConfirm
+  if (deleteTarget != null) {
+    val linkedScheduleCount = uiState.schedules.count { it.appListId == deleteTarget.id }
+    val isEnforcing =
+      uiState.activeLockState.isAnyLockActive && uiState.activeLockState.activeListId == deleteTarget.id
+    AlertDialog(
+      onDismissRequest = { pendingDeleteConfirm = null },
+      title = { Text("Delete \"${deleteTarget.name}\"?") },
+      text = {
+        Text(
+          text =
+            buildString {
+              append("This will remove \"${deleteTarget.name}\" permanently.")
+              if (linkedScheduleCount > 0) {
+                append(
+                  " $linkedScheduleCount ${if (linkedScheduleCount == 1) "schedule uses" else "schedules use"} it and will fall back to your default list."
+                )
+              }
+              if (uiState.defaultAppList?.id == deleteTarget.id) {
+                append(" Another remaining list (if any) will become your fallback.")
+              }
+            }
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            pendingDeleteConfirm = null
+            if (isEnforcing && hasPassword) {
+              passwordError = null
+              passwordGate = ListsPasswordGate.DeleteList(deleteTarget)
+            } else {
+              onVerifyAndDeleteList(deleteTarget.id, null) {}
+            }
+          },
+          colors =
+            ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.error,
+              contentColor = MaterialTheme.colorScheme.onError,
+            ),
+          modifier = Modifier.testTag("confirm_delete_list_button"),
+        ) {
+          Text("Delete")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { pendingDeleteConfirm = null }) { Text("Cancel") }
+      },
+    )
+  }
+
+  val gate = passwordGate
+  if (gate != null) {
+    val (title, subtitle, confirmLabel) =
+      when (gate) {
+        is ListsPasswordGate.UpdateList ->
+          Triple(
+            "Modify Active List",
+            "\"${gate.name}\" is currently enforcing an active lock. Enter your deactivation password to save changes.",
+            "Save List",
+          )
+        is ListsPasswordGate.DeleteList ->
+          Triple(
+            "Delete Active List",
+            "\"${gate.list.name}\" is currently enforcing an active lock. Enter your deactivation password to delete it.",
+            "Delete",
+          )
       }
 
-      item { Spacer(Modifier.height(16.dp)) }
-    }
+    VerifyPasswordDialog(
+      title = title,
+      subtitle = subtitle,
+      confirmLabel = confirmLabel,
+      isDestructive = gate is ListsPasswordGate.DeleteList,
+      errorMessage = passwordError,
+      isVerifying = isVerifying,
+      onDismiss = {
+        passwordGate = null
+        passwordError = null
+      },
+      onConfirm = { candidate ->
+        isVerifying = true
+        val callback: (String?) -> Unit = { error ->
+          isVerifying = false
+          if (error == null) {
+            passwordGate = null
+            passwordError = null
+          } else {
+            passwordError = error
+          }
+        }
+        when (gate) {
+          is ListsPasswordGate.UpdateList ->
+            onVerifyAndUpdateList(
+              gate.listId,
+              gate.name,
+              gate.isBlocklistMode,
+              gate.packages,
+              gate.setAsDefault,
+              candidate,
+              callback,
+            )
+          is ListsPasswordGate.DeleteList ->
+            onVerifyAndDeleteList(gate.list.id, candidate, callback)
+        }
+      },
+    )
   }
 }

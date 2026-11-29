@@ -16,13 +16,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.QueryStats
@@ -31,10 +32,14 @@ import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,7 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import com.example.domain.EnforcementLevel
+import com.example.data.VaultLockPreferences
 
 private data class TutorialPoint(
   val lead: String,
@@ -73,57 +78,52 @@ private val TUTORIAL_STEPS =
   listOf(
     TutorialStep(
       icon = Icons.Filled.Build,
-      title = "Quick Setup",
-      summary = "Grant core permissions once so Allagí can enforce your focus locks.",
+      title = "Setup",
+      summary = "Grant permissions so Allagí can enforce your focus locks.",
       points =
         listOf(
-          TutorialPoint("Accessibility & Notifications", "Required to lock blocked apps and show your Allowed Drawer."),
-          TutorialPoint("Device Admin", "Disables Face Unlock while locked and blocks accidental uninstall."),
-          TutorialPoint("Smart Reminders", "Incomplete setup stays pinned at the top of Settings until ready."),
+          TutorialPoint("Accessibility & Notifications", "Enforces blocked apps and shows your Allowed Drawer."),
+          TutorialPoint("Device Admin", "Blocks accidental uninstall and disables Face Unlock while locked."),
         ),
     ),
     TutorialStep(
       icon = Icons.Filled.Lock,
-      title = "Two Ways to Lock",
-      summary = "Start a quick lock anytime with either an Allowlist or Blocklist.",
+      title = "Lists & Quick Lock",
+      summary = "Build app lists once and lock with them anytime.",
       points =
         listOf(
-          TutorialPoint("Allowlist vs. Blocklist", "Allow only picked apps, or block only specific distracting apps."),
-          TutorialPoint("Timers & Extend", "Tap a preset or Custom duration; add +15m, +1h, or +1d mid-lock."),
-          TutorialPoint("Cancel & Quick Launch", "Undo during the 10s countdown, or start via Quick Tile & Widgets."),
+          TutorialPoint("Allowlists & Blocklists", "Create lists in the Lists tab and optionally star one as your Default."),
+          TutorialPoint("Quick Lock", "Pick a list and duration on the Lock tab to start or extend a session."),
         ),
     ),
     TutorialStep(
       icon = Icons.Filled.Schedule,
-      title = "Schedules & Protection",
-      summary = "Automate recurring focus windows and keep locks tamper-resistant.",
+      title = "Schedules",
+      summary = "Automate recurring focus hours on selected days.",
       points =
         listOf(
-          TutorialPoint("Schedules", "Set daily or overnight windows with optional per-schedule app lists."),
-          TutorialPoint("Deactivation Password", "Set a code in Advanced Settings to stop active locks or unlock early."),
-          TutorialPoint("Built-in Safety", "Calls & keyboards stay allowed by default, and locks survive reboots."),
+          TutorialPoint("Per-Schedule Lists", "Attach an existing list or create one while setting up a schedule."),
+          TutorialPoint("Automatic Protection", "Active locks survive reboots and exempt emergency calls and keyboards by default."),
         ),
     ),
     TutorialStep(
       icon = Icons.Filled.QueryStats,
-      title = "Stats & Milestones",
-      summary = "See your streaks, consistency, and time saved in the Stats tab.",
+      title = "Stats",
+      summary = "Track your lock streaks and screen-time progress.",
       points =
         listOf(
-          TutorialPoint("Streaks & Consistency", "Track focus days, blocked taps, and unbroken schedule streaks."),
-          TutorialPoint("App Breakdown", "Enable Usage Access to view per-app screen-time percentages."),
-          TutorialPoint("Before vs. After", "Compare your pre-Allagí daily average against your current usage."),
+          TutorialPoint("Streaks & Milestones", "Monitor focus days, blocked taps, and schedule streaks."),
+          TutorialPoint("Screen Time Comparison", "Grant Usage Access to view per-app breakdowns and before-vs-after daily averages."),
         ),
     ),
     TutorialStep(
       icon = Icons.Filled.Palette,
-      title = "Cosmetics, Rules & Backups",
-      summary = "Customize your drawer, themes, advanced rules, and backups in Settings.",
+      title = "Settings & Security",
+      summary = "Protect active locks and customize how Allagí behaves.",
       points =
         listOf(
-          TutorialPoint("Cosmetics", "Organize folders, customize quick presets, split Lock/Schedule lists & pick themes."),
-          TutorialPoint("Advanced Settings", "Adjust enforcement levels, password rules, multi-day caps & Settings Guard."),
-          TutorialPoint("JSON Backups", "Export and restore your schedules, app lists, folders, and stats anytime."),
+          TutorialPoint("Deactivation Password", "Require a code in Advanced Settings to stop active locks or schedules early."),
+          TutorialPoint("Drawer, Themes & Backups", "Organize drawer folders, adjust rules, and export JSON backups in Settings."),
         ),
     ),
   )
@@ -355,15 +355,47 @@ fun AppTutorialDialog(
   )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun EnforcementSetupDialog(
-  onSelectLevel: (EnforcementLevel) -> Unit,
-  onSkip: () -> Unit,
+fun InitialLockSettingsDialog(
+  initialPreferences: VaultLockPreferences,
+  isDeviceAdminEnabled: Boolean,
+  onSaveSettings: (
+    allowEmergencyAndKeyboards: Boolean,
+    disableFaceUnlockWhileLocked: Boolean,
+    guardAndroidSettings: Boolean,
+    lockAtScheduleStart: Boolean,
+    delayScheduleLockUntilAppCloses: Boolean,
+    warnZeroAllowedApps: Boolean,
+    preLockDelaySeconds: Int,
+  ) -> Unit,
+  onOpenSetup: () -> Unit,
+  onKeepDefaults: () -> Unit,
 ) {
-  var selectedLevel by remember { mutableStateOf(EnforcementLevel.BALANCED) }
+  var allowEmergencyAndKeyboards by remember {
+    mutableStateOf(initialPreferences.allowEmergencyAndKeyboards)
+  }
+  var disableFaceUnlockWhileLocked by remember {
+    mutableStateOf(initialPreferences.disableFaceUnlockWhileLocked)
+  }
+  var guardAndroidSettings by remember {
+    mutableStateOf(initialPreferences.guardAndroidSettings)
+  }
+  var lockAtScheduleStart by remember {
+    mutableStateOf(initialPreferences.lockAtScheduleStart)
+  }
+  var delayScheduleLockUntilAppCloses by remember {
+    mutableStateOf(initialPreferences.delayScheduleLockUntilAppCloses)
+  }
+  var warnZeroAllowedApps by remember {
+    mutableStateOf(initialPreferences.warnZeroAllowedApps)
+  }
+  var preLockDelaySeconds by remember {
+    mutableIntStateOf(initialPreferences.preLockDelaySeconds)
+  }
 
   AlertDialog(
-    onDismissRequest = onSkip,
+    onDismissRequest = onKeepDefaults,
     icon = {
       Box(
         contentAlignment = Alignment.Center,
@@ -382,7 +414,7 @@ fun EnforcementSetupDialog(
     },
     title = {
       Text(
-        text = "Choose Enforcement Level",
+        text = "Configure Lock Settings",
         style = MaterialTheme.typography.headlineSmall,
         fontWeight = FontWeight.SemiBold,
         textAlign = TextAlign.Center,
@@ -394,91 +426,126 @@ fun EnforcementSetupDialog(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text(
-          text = "Pick how strict your locks should feel. You can fine-tune every rule anytime in Settings → Advanced Settings.",
+          text = "Review and adjust your lock behavior settings below. You can change any of these anytime in Settings → Advanced Settings.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        EnforcementLevel.entries.forEach { level ->
-          val isSelected = selectedLevel == level
+        SetupSettingToggleRow(
+          title = "Disable Face Unlock while locked",
+          subtitle = "Uses Device Guard to require your PIN, pattern, or password instead of Face Unlock during active locks.",
+          checked = disableFaceUnlockWhileLocked,
+          testTag = "initial_setup_disable_face_unlock",
+          onCheckedChange = { disableFaceUnlockWhileLocked = it },
+        )
+
+        if (disableFaceUnlockWhileLocked && !isDeviceAdminEnabled) {
           Surface(
-            onClick = { selectedLevel = level },
-            shape = RoundedCornerShape(14.dp),
-            color =
-              if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-              else MaterialTheme.colorScheme.surfaceContainerHigh,
-            border =
-              BorderStroke(
-                width = if (isSelected) 2.dp else 1.dp,
-                color =
-                  if (isSelected) MaterialTheme.colorScheme.primary
-                  else MaterialTheme.colorScheme.outlineVariant,
-              ),
-            modifier = Modifier.fillMaxWidth().testTag("enforcement_level_option_${level.name.lowercase()}"),
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth(),
           ) {
-            Column(
-              modifier = Modifier.fillMaxWidth().padding(12.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-              ) {
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
-                  modifier = Modifier.weight(1f),
-                ) {
-                  RadioButton(
-                    selected = isSelected,
-                    onClick = { selectedLevel = level },
-                  )
-                  Text(
-                    text = level.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                  )
-                }
-                StatusPill(
-                  text = level.badge,
-                  containerColor =
-                    if (level == EnforcementLevel.BALANCED) MaterialTheme.colorScheme.secondaryContainer
-                    else if (level == EnforcementLevel.STRICT) MaterialTheme.colorScheme.tertiaryContainer
-                    else MaterialTheme.colorScheme.surfaceContainer,
-                  contentColor =
-                    if (level == EnforcementLevel.BALANCED) MaterialTheme.colorScheme.onSecondaryContainer
-                    else if (level == EnforcementLevel.STRICT) MaterialTheme.colorScheme.onTertiaryContainer
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-
               Text(
-                text = level.summary,
+                text = "Requires Device Admin enabled in Setup.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.weight(1f),
               )
-
-              level.bulletPoints.forEach { bullet ->
-                Row(
-                  horizontalArrangement = Arrangement.spacedBy(6.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  Icon(
-                    imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = null,
-                    tint =
-                      if (isSelected) MaterialTheme.colorScheme.primary
-                      else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(13.dp),
-                  )
-                  Text(
-                    text = bullet,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                  )
-                }
+              OutlinedButton(
+                onClick = onOpenSetup,
+                shape = RoundedCornerShape(8.dp),
+              ) {
+                SingleLineFitText(text = "Setup", style = MaterialTheme.typography.labelMedium)
               }
+            }
+          }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+        SetupSettingToggleRow(
+          title = "Guard Android Settings during lock",
+          subtitle = "Strictly blocks Android System Settings while a lock is active.",
+          checked = guardAndroidSettings,
+          testTag = "initial_setup_guard_settings",
+          onCheckedChange = { guardAndroidSettings = it },
+        )
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+        SetupSettingToggleRow(
+          title = "Allow Emergency Calls & Keyboards",
+          subtitle = "Automatically exempts emergency calls, dialer apps, and active keyboards.",
+          checked = allowEmergencyAndKeyboards,
+          testTag = "initial_setup_emergency_keyboards",
+          onCheckedChange = { allowEmergencyAndKeyboards = it },
+        )
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+        SetupSettingToggleRow(
+          title = "Lock right at schedule start time",
+          subtitle = "Immediately locks the screen when a scheduled focus window begins.",
+          checked = lockAtScheduleStart,
+          testTag = "initial_setup_lock_at_schedule_start",
+          onCheckedChange = { lockAtScheduleStart = it },
+        )
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+        SetupSettingToggleRow(
+          title = "Wait to lock until app closes",
+          subtitle = "If enabling an already-active schedule, wait until you leave Allagí before locking.",
+          checked = delayScheduleLockUntilAppCloses,
+          testTag = "initial_setup_delay_schedule_lock",
+          onCheckedChange = { delayScheduleLockUntilAppCloses = it },
+        )
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+        SetupSettingToggleRow(
+          title = "Warn on zero allowed apps",
+          subtitle = "Confirm before starting a lock or schedule with 0 selected apps.",
+          checked = warnZeroAllowedApps,
+          testTag = "initial_setup_warn_zero_allowed",
+          onCheckedChange = { warnZeroAllowedApps = it },
+        )
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = "Pre-Lock Countdown Delay",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Text(
+            text = "Brief grace timer before Lock Now engages.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            listOf(0, 5, 10, 15, 30).forEach { seconds ->
+              FilterChip(
+                selected = preLockDelaySeconds == seconds,
+                onClick = { preLockDelaySeconds = seconds },
+                label = { Text(if (seconds == 0) "Off" else "${seconds}s") },
+                colors =
+                  FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                  ),
+                modifier = Modifier.testTag("initial_setup_delay_${seconds}s"),
+              )
             }
           }
         }
@@ -486,19 +553,62 @@ fun EnforcementSetupDialog(
     },
     confirmButton = {
       Button(
-        onClick = { onSelectLevel(selectedLevel) },
-        modifier = Modifier.testTag("enforcement_setup_confirm_button"),
+        onClick = {
+          onSaveSettings(
+            allowEmergencyAndKeyboards,
+            disableFaceUnlockWhileLocked,
+            guardAndroidSettings,
+            lockAtScheduleStart,
+            delayScheduleLockUntilAppCloses,
+            warnZeroAllowedApps,
+            preLockDelaySeconds,
+          )
+        },
+        modifier = Modifier.testTag("initial_setup_save_button"),
       ) {
-        SingleLineFitText(text = "Apply ${selectedLevel.title}")
+        SingleLineFitText(text = "Save Settings")
       }
     },
     dismissButton = {
       TextButton(
-        onClick = onSkip,
-        modifier = Modifier.testTag("enforcement_setup_skip_button"),
+        onClick = onKeepDefaults,
+        modifier = Modifier.testTag("initial_setup_keep_defaults_button"),
       ) {
         SingleLineFitText(text = "Keep Defaults")
       }
     },
   )
+}
+
+@Composable
+private fun SetupSettingToggleRow(
+  title: String,
+  subtitle: String,
+  checked: Boolean,
+  testTag: String,
+  onCheckedChange: (Boolean) -> Unit,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+      )
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+    Switch(
+      checked = checked,
+      onCheckedChange = onCheckedChange,
+      modifier = Modifier.testTag(testTag),
+    )
+  }
 }

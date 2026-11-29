@@ -3,6 +3,7 @@ package com.example
 import com.example.data.AllowlistScope
 import com.example.data.AllowedAppEntity
 import com.example.data.AppFilterMode
+import com.example.data.AppListEntity
 import com.example.data.DrawerAppConfigEntity
 import com.example.data.DrawerFolderEntity
 import com.example.data.DrawerSortMode
@@ -27,7 +28,7 @@ import org.robolectric.annotation.Config
 class BackupManagerTest {
 
   @Test
-  fun `serializeToJson and parseFromJson preserve all preferences schedules allowlists folders and stats`() {
+  fun `serializeToJson and parseFromJson preserve all preferences appLists schedules folders and stats`() {
     val original =
       VaultLockBackupData(
         exportedAtMillis = 1_795_000_000_000L,
@@ -51,6 +52,13 @@ class BackupManagerTest {
             baselineDailyUsageMillis = 12_345_000L,
             baselineRecordedAtMillis = 1_794_000_000_000L,
             delayScheduleLockUntilAppCloses = true,
+            defaultAppListId = 10L,
+            lockNowAppListId = 11L,
+          ),
+        appLists =
+          listOf(
+            AppListEntity(id = 10L, name = "Essentials", isBlocklistMode = false, createdAtMillis = 111L),
+            AppListEntity(id = 11L, name = "Distractions", isBlocklistMode = true, createdAtMillis = 222L),
           ),
         schedules =
           listOf(
@@ -63,15 +71,16 @@ class BackupManagerTest {
               enabled = true,
               lockAtStart = false,
               reminderMinutesBefore = 20,
-              useCustomAllowlist = true,
+              useCustomAllowlist = false,
               isBlocklistMode = true,
               enabledSinceMillis = 1_793_000_000_000L,
+              appListId = 11L,
             )
           ),
         allowedApps =
           listOf(
-            AllowedAppEntity("com.example.notes", AllowlistScope.LOCK_NOW.storageKey, 100L),
-            AllowedAppEntity("com.example.alarm", AllowlistScope.scheduleBlockedScopeKey(7L), 200L),
+            AllowedAppEntity("com.example.notes", AllowlistScope.listScopeKey(10L), 100L),
+            AllowedAppEntity("com.example.social", AllowlistScope.listScopeKey(11L), 200L),
           ),
         drawerFolders =
           listOf(
@@ -111,6 +120,7 @@ class BackupManagerTest {
     val json = BackupManager.serializeToJson(original)
     val parsed = BackupManager.parseFromJson(json).getOrThrow()
 
+    assertEquals(VaultLockBackupData.CURRENT_BACKUP_VERSION, parsed.backupVersion)
     assertEquals(original.preferences.separateAllowlists, parsed.preferences.separateAllowlists)
     assertEquals(original.preferences.preferDeviceAdminLock, parsed.preferences.preferDeviceAdminLock)
     assertEquals(original.preferences.cooldownMillis, parsed.preferences.cooldownMillis)
@@ -138,16 +148,24 @@ class BackupManagerTest {
     assertEquals(12_345_000L, parsed.preferences.baselineDailyUsageMillis)
     assertEquals(1_794_000_000_000L, parsed.preferences.baselineRecordedAtMillis)
     assertTrue(parsed.preferences.delayScheduleLockUntilAppCloses)
+    assertEquals(10L, parsed.preferences.defaultAppListId)
+    assertEquals(11L, parsed.preferences.lockNowAppListId)
+
+    assertEquals(2, parsed.appLists.size)
+    assertEquals("Essentials", parsed.appLists[0].name)
+    assertFalse(parsed.appLists[0].isBlocklistMode)
+    assertEquals("Distractions", parsed.appLists[1].name)
+    assertTrue(parsed.appLists[1].isBlocklistMode)
 
     assertEquals(1, parsed.schedules.size)
     assertEquals("Sleep Vault", parsed.schedules[0].label)
-    assertTrue(parsed.schedules[0].useCustomAllowlist)
     assertTrue(parsed.schedules[0].isBlocklistMode)
+    assertEquals(11L, parsed.schedules[0].appListId)
     assertEquals(1_793_000_000_000L, parsed.schedules[0].enabledSinceMillis)
     assertEquals(20, parsed.schedules[0].reminderMinutesBefore)
 
     assertEquals(2, parsed.allowedApps.size)
-    assertEquals(AllowlistScope.scheduleBlockedScopeKey(7L), parsed.allowedApps[1].scope)
+    assertEquals(AllowlistScope.listScopeKey(11L), parsed.allowedApps[1].scope)
 
     assertEquals(1, parsed.drawerFolders.size)
     assertEquals("Utilities", parsed.drawerFolders[0].name)
@@ -166,7 +184,22 @@ class BackupManagerTest {
   }
 
   @Test
-  fun `parseFromJson rejects unsupported backup version and malformed input`() {
+  fun `parseFromJson supports legacy v2 backups and rejects unsupported versions`() {
+    val legacyV2Json =
+      """
+      {
+        "backupVersion": 2,
+        "exportedAtMillis": 1794000000000,
+        "preferences": { "lockNowFilterMode": "allowlist" },
+        "schedules": [],
+        "allowedApps": [{"packageName": "com.example.notes", "scope": "lock_now", "addedAtMillis": 100}]
+      }
+      """.trimIndent()
+    val v2Result = BackupManager.parseFromJson(legacyV2Json).getOrThrow()
+    assertEquals(2, v2Result.backupVersion)
+    assertTrue(v2Result.appLists.isEmpty())
+    assertEquals(1, v2Result.allowedApps.size)
+
     assertTrue(BackupManager.parseFromJson("{not-json").isFailure)
     assertTrue(BackupManager.parseFromJson("""{"backupVersion": 999}""").isFailure)
   }

@@ -24,7 +24,7 @@ import org.robolectric.annotation.Config
 class AppUpgradePreservationTest {
 
   @Test
-  fun `migrating Room database from v1 to v5 preserves schedules and allowlist cleanly`() =
+  fun `migrating Room database from v1 to v6 preserves schedules and converts allowlists cleanly`() =
     runBlocking {
       val context = ApplicationProvider.getApplicationContext<Context>()
       val dbName = "upgrade_v1_test_${System.nanoTime()}.db"
@@ -84,20 +84,28 @@ class AppUpgradePreservationTest {
             VaultLockDatabase.MIGRATION_2_3,
             VaultLockDatabase.MIGRATION_3_4,
             VaultLockDatabase.MIGRATION_4_5,
+            VaultLockDatabase.MIGRATION_5_6,
           )
           .allowMainThreadQueries()
           .build()
 
       try {
         val dao = migratedDb.vaultLockDao()
+        val appLists = dao.getAllAppLists()
         val allowed = dao.getAllAllowedApps()
         val schedules = dao.getAllSchedules()
+        assertEquals(1, appLists.size)
+        val migratedList = appLists.first()
+        assertEquals("Lock Now Allowlist", migratedList.name)
+        assertFalse(migratedList.isBlocklistMode)
         assertEquals(1, allowed.size)
         assertEquals("com.example.dialer", allowed.first().packageName)
+        assertEquals(AllowlistScope.listScopeKey(migratedList.id), allowed.first().scope)
         assertEquals(1, schedules.size)
         assertEquals("Work Focus", schedules.first().label)
         assertTrue(schedules.first().enabledSinceMillis > 0L)
         assertFalse(schedules.first().isBlocklistMode)
+        assertEquals(migratedList.id, schedules.first().appListId)
       } finally {
         migratedDb.close()
         context.deleteDatabase(dbName)

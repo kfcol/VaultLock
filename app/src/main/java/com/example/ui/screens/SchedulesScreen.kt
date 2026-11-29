@@ -1,12 +1,7 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,10 +27,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.NightsStay
@@ -45,7 +42,6 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -55,9 +51,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -79,10 +72,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AllowlistScope
+import com.example.data.AppListEntity
+import com.example.data.InstalledAppInfo
 import com.example.data.ScheduleEntity
 import com.example.domain.Weekday
 import com.example.domain.formatMinutesAsTime
 import com.example.ui.VaultLockUiState
+import com.example.ui.components.AppListEditorDialog
+import com.example.ui.components.AppListPickerDialog
 import com.example.ui.components.FirstLockSafetyDialog
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
@@ -91,24 +88,31 @@ import com.example.ui.components.ZeroAllowedAppsWarningDialog
 import kotlin.math.roundToInt
 
 private sealed interface PendingFirstScheduleAction {
-  data class Save(val schedule: ScheduleEntity, val copyAllowlist: Boolean) :
-    PendingFirstScheduleAction
-
+  data class Save(val schedule: ScheduleEntity) : PendingFirstScheduleAction
   data class Enable(val id: Long) : PendingFirstScheduleAction
 }
 
 private sealed interface SchedulePasswordGate {
   data class ToggleOff(val schedule: ScheduleEntity) : SchedulePasswordGate
   data class Delete(val schedule: ScheduleEntity) : SchedulePasswordGate
-  data class SaveEdit(val updated: ScheduleEntity, val copyAllowlist: Boolean) :
-    SchedulePasswordGate
+  data class SaveEdit(val updated: ScheduleEntity) : SchedulePasswordGate
+  data class UpdateList(
+    val listId: Long,
+    val name: String,
+    val isBlocklistMode: Boolean,
+    val packages: Set<String>,
+    val setAsDefault: Boolean,
+  ) : SchedulePasswordGate
 
   data object DeactivateAll : SchedulePasswordGate
 }
 
-private fun effectiveScheduleScopeKey(schedule: ScheduleEntity): String =
-  if (schedule.isBlocklistMode) AllowlistScope.scheduleBlockedScopeKey(schedule.id)
-  else AllowlistScope.scheduleScopeKey(schedule.id)
+private data class ResolvedScheduleListInfo(
+  val list: AppListEntity?,
+  val isBlocklistMode: Boolean,
+  val appCount: Int,
+  val isUsingDefaultFallback: Boolean,
+)
 
 @Composable
 fun SchedulesScreen(
@@ -120,10 +124,19 @@ fun SchedulesScreen(
   onVerifyAndSaveSchedule: (ScheduleEntity, String?, Boolean, (String?) -> Unit) -> Unit,
   onVerifyAndDeleteSchedule: (ScheduleEntity, String?, (String?) -> Unit) -> Unit,
   onVerifyAndDeactivateAll: (String?, (String?) -> Unit) -> Unit,
+  onCreateAppList: (String, Boolean, Set<String>, Boolean, (Long) -> Unit) -> Unit,
+  onVerifyAndUpdateAppList: (
+    Long,
+    String,
+    Boolean,
+    Set<String>,
+    Boolean?,
+    String?,
+    (String?) -> Unit,
+  ) -> Unit,
   onMarkFirstLockConfirmed: () -> Unit,
   onSetWarnZeroAllowedApps: (Boolean) -> Unit,
   onOpenSetup: () -> Unit,
-  onOpenScheduleAllowlist: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var editingSchedule by remember { mutableStateOf<ScheduleEntity?>(null) }
@@ -152,7 +165,8 @@ fun SchedulesScreen(
               lockAtStart = true,
               reminderMinutesBefore = 10,
               useCustomAllowlist = false,
-              isBlocklistMode = false,
+              isBlocklistMode = uiState.defaultAppList?.isBlocklistMode ?: false,
+              appListId = null,
             )
           showEditor = true
         },
@@ -182,7 +196,7 @@ fun SchedulesScreen(
             )
             Text(
               text =
-                "Recurring windows evaluated live by the Accessibility Service. Choose Allowlist or Specific App Blocking per schedule.",
+                "Recurring windows evaluated live by the Accessibility Service. Attach an Allowlist or Blocklist to each schedule.",
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -280,7 +294,7 @@ fun SchedulesScreen(
                 )
                 Text(
                   text =
-                    "Tap + to add a daily bedtime lock, deep work block, or specific app blocking window.",
+                    "Tap + to add a daily bedtime lock, deep work block, or focus window with an allowlist or blocklist.",
                   style = MaterialTheme.typography.bodyMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -294,18 +308,14 @@ fun SchedulesScreen(
             contentType = { "schedule_card" },
           ) { schedule ->
             val isActiveNow = uiState.activeScheduleIds.contains(schedule.id)
-            val customKey = effectiveScheduleScopeKey(schedule)
-            val customAppCount = uiState.allowedPackagesByScope[customKey]?.size ?: 0
+            val resolvedInfo = resolveScheduleListInfo(schedule, uiState)
             ScheduleCard(
               schedule = schedule,
               isActiveNow = isActiveNow,
-              customProfileAppCount = customAppCount,
+              resolvedListInfo = resolvedInfo,
               onClick = {
                 editingSchedule = schedule
                 showEditor = true
-              },
-              onOpenCustomAllowlist = {
-                onOpenScheduleAllowlist(customKey)
               },
               onToggle = { enabled ->
                 if (!enabled && isActiveNow && hasPassword) {
@@ -313,7 +323,7 @@ fun SchedulesScreen(
                   passwordGate = SchedulePasswordGate.ToggleOff(schedule)
                 } else if (enabled &&
                   uiState.preferences.warnZeroAllowedApps &&
-                  resolveScheduleAppCount(schedule, copyAllowlist = false, uiState = uiState) == 0
+                  resolvedInfo.appCount == 0
                 ) {
                   pendingZeroWarningAction = PendingFirstScheduleAction.Enable(schedule.id)
                 } else if (enabled && !uiState.preferences.hasConfirmedFirstLockWarning) {
@@ -344,55 +354,61 @@ fun SchedulesScreen(
     val currentInitial = editingSchedule!!
     val isEditingActive =
       currentInitial.id != 0L && uiState.activeScheduleIds.contains(currentInitial.id)
-    val customAllowedCount =
-      if (currentInitial.id != 0L) {
-        uiState.allowedPackagesByScope[AllowlistScope.scheduleScopeKey(currentInitial.id)]?.size ?: 0
-      } else {
-        0
-      }
-    val customBlockedCount =
-      if (currentInitial.id != 0L) {
-        uiState.allowedPackagesByScope[AllowlistScope.scheduleBlockedScopeKey(currentInitial.id)]?.size
-          ?: 0
-      } else {
-        0
-      }
 
     ScheduleEditorDialog(
       initial = currentInitial,
-      customAllowedCount = customAllowedCount,
-      customBlockedCount = customBlockedCount,
+      appLists = uiState.appLists,
+      defaultAppList = uiState.defaultAppList,
+      allowedPackagesByScope = uiState.allowedPackagesByScope,
+      installedApps = uiState.installedApps,
+      alwaysAllowedPackages = uiState.alwaysAllowedPackages,
+      guardAndroidSettings = uiState.preferences.guardAndroidSettings,
+      activeEnforcingListId =
+        if (uiState.activeLockState.isAnyLockActive) uiState.activeLockState.activeListId else null,
+      hasDeactivationPassword = hasPassword,
       notificationsGranted = uiState.systemStatus.isNotificationsGranted,
       requiresPasswordToSave = isEditingActive && hasPassword,
-      onOpenCustomAllowlist =
-        if (currentInitial.id != 0L) {
-          { blocklistMode ->
-            showEditor = false
-            val targetKey =
-              if (blocklistMode) AllowlistScope.scheduleBlockedScopeKey(currentInitial.id)
-              else AllowlistScope.scheduleScopeKey(currentInitial.id)
-            onOpenScheduleAllowlist(targetKey)
-          }
+      onCreateAppList = onCreateAppList,
+      onRequestListUpdate = { listId, name, isBlocklistMode, packages, setAsDefault, needsPassword ->
+        if (needsPassword) {
+          passwordError = null
+          passwordGate =
+            SchedulePasswordGate.UpdateList(
+              listId = listId,
+              name = name,
+              isBlocklistMode = isBlocklistMode,
+              packages = packages,
+              setAsDefault = setAsDefault,
+            )
         } else {
-          null
-        },
+          onVerifyAndUpdateAppList(
+            listId,
+            name,
+            isBlocklistMode,
+            packages,
+            setAsDefault,
+            null,
+          ) {}
+        }
+      },
       onDismiss = { showEditor = false },
-      onSave = { updated, copyAllowlist ->
+      onSave = { updated ->
+        val resolvedInfo = resolveScheduleListInfo(updated, uiState)
         if (isEditingActive && hasPassword) {
           showEditor = false
           passwordError = null
-          passwordGate = SchedulePasswordGate.SaveEdit(updated, copyAllowlist)
+          passwordGate = SchedulePasswordGate.SaveEdit(updated)
         } else if (updated.enabled &&
           uiState.preferences.warnZeroAllowedApps &&
-          resolveScheduleAppCount(updated, copyAllowlist = copyAllowlist, uiState = uiState) == 0
+          resolvedInfo.appCount == 0
         ) {
           showEditor = false
-          pendingZeroWarningAction = PendingFirstScheduleAction.Save(updated, copyAllowlist)
+          pendingZeroWarningAction = PendingFirstScheduleAction.Save(updated)
         } else if (updated.enabled && !uiState.preferences.hasConfirmedFirstLockWarning) {
           showEditor = false
-          pendingFirstLockAction = PendingFirstScheduleAction.Save(updated, copyAllowlist)
+          pendingFirstLockAction = PendingFirstScheduleAction.Save(updated)
         } else {
-          onSaveSchedule(updated, copyAllowlist)
+          onSaveSchedule(updated, false)
           showEditor = false
         }
       },
@@ -420,6 +436,12 @@ fun SchedulesScreen(
             "Modify Active Schedule",
             "\"${gate.updated.label.ifBlank { "Focus Schedule" }}\" is currently active. Enter your deactivation password to save changes.",
             "Save Changes",
+          )
+        is SchedulePasswordGate.UpdateList ->
+          Triple(
+            "Modify Active List",
+            "\"${gate.name}\" is currently enforcing an active lock. Enter your deactivation password to save changes.",
+            "Save List",
           )
         SchedulePasswordGate.DeactivateAll ->
           Triple(
@@ -457,7 +479,17 @@ fun SchedulesScreen(
           is SchedulePasswordGate.Delete ->
             onVerifyAndDeleteSchedule(gate.schedule, candidate, callback)
           is SchedulePasswordGate.SaveEdit ->
-            onVerifyAndSaveSchedule(gate.updated, candidate, gate.copyAllowlist, callback)
+            onVerifyAndSaveSchedule(gate.updated, candidate, false, callback)
+          is SchedulePasswordGate.UpdateList ->
+            onVerifyAndUpdateAppList(
+              gate.listId,
+              gate.name,
+              gate.isBlocklistMode,
+              gate.packages,
+              gate.setAsDefault,
+              candidate,
+              callback,
+            )
           SchedulePasswordGate.DeactivateAll -> onVerifyAndDeactivateAll(candidate, callback)
         }
       },
@@ -466,15 +498,16 @@ fun SchedulesScreen(
 
   val zeroWarningAction = pendingZeroWarningAction
   if (zeroWarningAction != null) {
-    val targetIsBlocklist =
+    val targetSchedule =
       when (zeroWarningAction) {
-        is PendingFirstScheduleAction.Save -> zeroWarningAction.schedule.isBlocklistMode
+        is PendingFirstScheduleAction.Save -> zeroWarningAction.schedule
         is PendingFirstScheduleAction.Enable ->
-          uiState.schedules.find { it.id == zeroWarningAction.id }?.isBlocklistMode == true
+          uiState.schedules.find { it.id == zeroWarningAction.id }
       }
+    val resolvedTargetInfo = targetSchedule?.let { resolveScheduleListInfo(it, uiState) }
     ZeroAllowedAppsWarningDialog(
       allowEmergencyAndKeyboards = uiState.preferences.allowEmergencyAndKeyboards,
-      isBlocklistMode = targetIsBlocklist,
+      isBlocklistMode = resolvedTargetInfo?.isBlocklistMode ?: false,
       onProceed = { doNotShowAgain ->
         pendingZeroWarningAction = null
         if (doNotShowAgain) {
@@ -485,7 +518,7 @@ fun SchedulesScreen(
         } else {
           when (zeroWarningAction) {
             is PendingFirstScheduleAction.Save ->
-              onSaveSchedule(zeroWarningAction.schedule, zeroWarningAction.copyAllowlist)
+              onSaveSchedule(zeroWarningAction.schedule, false)
             is PendingFirstScheduleAction.Enable ->
               onToggleSchedule(zeroWarningAction.id, true)
           }
@@ -497,23 +530,13 @@ fun SchedulesScreen(
 
   val firstAction = pendingFirstLockAction
   if (firstAction != null) {
-    val (allowedForScheduleCount, isBlocklist) =
+    val targetSchedule =
       when (firstAction) {
-        is PendingFirstScheduleAction.Save ->
-          resolveScheduleAppCount(firstAction.schedule, firstAction.copyAllowlist, uiState) to
-            firstAction.schedule.isBlocklistMode
-        is PendingFirstScheduleAction.Enable -> {
-          val target = uiState.schedules.find { it.id == firstAction.id }
-          if (target != null) {
-            resolveScheduleAppCount(target, false, uiState) to target.isBlocklistMode
-          } else {
-            val count =
-              if (uiState.preferences.separateAllowlists) uiState.scheduledAllowedPackages.size
-              else uiState.lockNowAllowedPackages.size
-            count to false
-          }
-        }
+        is PendingFirstScheduleAction.Save -> firstAction.schedule
+        is PendingFirstScheduleAction.Enable ->
+          uiState.schedules.find { it.id == firstAction.id }
       }
+    val resolvedInfo = targetSchedule?.let { resolveScheduleListInfo(it, uiState) }
     FirstLockSafetyDialog(
       actionSummary =
         when (firstAction) {
@@ -521,19 +544,19 @@ fun SchedulesScreen(
             "Activate schedule \"${firstAction.schedule.label.ifBlank { "Focus Schedule" }}\""
           is PendingFirstScheduleAction.Enable -> "Enable Lock Schedule"
         },
-      allowedCount = allowedForScheduleCount,
+      allowedCount = resolvedInfo?.appCount ?: 0,
       allowEmergencyAndKeyboards = uiState.preferences.allowEmergencyAndKeyboards,
       emergencyAndKeyboardCount = uiState.alwaysAllowedPackages.size,
       hasDeactivationPassword = uiState.preferences.hasDeactivationPassword,
-      separateAllowlists = uiState.preferences.separateAllowlists,
       lockAtScheduleStart = uiState.preferences.lockAtScheduleStart,
       preferDeviceAdminLock = uiState.preferences.preferDeviceAdminLock,
-      isBlocklistMode = isBlocklist,
+      isBlocklistMode = resolvedInfo?.isBlocklistMode ?: false,
+      activeListName = resolvedInfo?.list?.name,
       onConfirmYes = {
         onMarkFirstLockConfirmed()
         when (firstAction) {
           is PendingFirstScheduleAction.Save ->
-            onSaveSchedule(firstAction.schedule, firstAction.copyAllowlist)
+            onSaveSchedule(firstAction.schedule, false)
           is PendingFirstScheduleAction.Enable -> onToggleSchedule(firstAction.id, true)
         }
         pendingFirstLockAction = null
@@ -543,13 +566,13 @@ fun SchedulesScreen(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScheduleCard(
   schedule: ScheduleEntity,
   isActiveNow: Boolean,
-  customProfileAppCount: Int,
+  resolvedListInfo: ResolvedScheduleListInfo,
   onClick: () -> Unit,
-  onOpenCustomAllowlist: () -> Unit,
   onToggle: (Boolean) -> Unit,
   onDelete: () -> Unit,
   modifier: Modifier = Modifier,
@@ -583,33 +606,39 @@ private fun ScheduleCard(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          modifier = Modifier.weight(1f),
-        ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
           Text(
             text = schedule.label.ifBlank { "Focus Schedule" },
             style = MaterialTheme.typography.titleMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
           )
-          if (isActiveNow) {
-            StatusPill(
-              text = "ACTIVE",
-              containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-              contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-              dotColor = MaterialTheme.colorScheme.tertiary,
-            )
-          }
-          if (schedule.isBlocklistMode) {
-            StatusPill(
-              text = "BLOCKLIST",
-              containerColor = MaterialTheme.colorScheme.errorContainer,
-              contentColor = MaterialTheme.colorScheme.onErrorContainer,
-              dotColor = MaterialTheme.colorScheme.error,
-            )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            if (isActiveNow) {
+              StatusPill(
+                text = "ACTIVE",
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                dotColor = MaterialTheme.colorScheme.tertiary,
+              )
+            }
+            if (resolvedListInfo.list != null || schedule.isBlocklistMode) {
+              StatusPill(
+                text = if (resolvedListInfo.isBlocklistMode) "BLOCKLIST" else "ALLOWLIST",
+                containerColor =
+                  if (resolvedListInfo.isBlocklistMode) MaterialTheme.colorScheme.errorContainer
+                  else MaterialTheme.colorScheme.secondaryContainer,
+                contentColor =
+                  if (resolvedListInfo.isBlocklistMode) MaterialTheme.colorScheme.onErrorContainer
+                  else MaterialTheme.colorScheme.onSecondaryContainer,
+                dotColor =
+                  if (resolvedListInfo.isBlocklistMode) MaterialTheme.colorScheme.error
+                  else MaterialTheme.colorScheme.secondary,
+              )
+            }
           }
         }
 
@@ -707,41 +736,65 @@ private fun ScheduleCard(
         }
       }
 
-      if (schedule.useCustomAllowlist) {
-        Surface(
-          onClick = onOpenCustomAllowlist,
-          shape = RoundedCornerShape(10.dp),
-          color =
-            if (schedule.isBlocklistMode) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
-            else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-          modifier = Modifier.testTag("schedule_custom_profile_chip_${schedule.id}"),
+      // Attached Allowlist / Blocklist Badge
+      val chipAccent =
+        when {
+          resolvedListInfo.list == null -> MaterialTheme.colorScheme.outlineVariant
+          resolvedListInfo.isBlocklistMode -> MaterialTheme.colorScheme.error
+          else -> MaterialTheme.colorScheme.secondary
+        }
+      val chipContainer =
+        when {
+          resolvedListInfo.list == null -> MaterialTheme.colorScheme.surfaceContainerHigh
+          resolvedListInfo.isBlocklistMode ->
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
+          else -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+        }
+      val chipContentColor =
+        when {
+          resolvedListInfo.list == null -> MaterialTheme.colorScheme.onSurfaceVariant
+          resolvedListInfo.isBlocklistMode -> MaterialTheme.colorScheme.onErrorContainer
+          else -> MaterialTheme.colorScheme.onSecondaryContainer
+        }
+
+      Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = chipContainer,
+        border = BorderStroke(1.dp, chipAccent.copy(alpha = 0.7f)),
+        modifier = Modifier.testTag("schedule_list_badge_${schedule.id}"),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
         ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-          ) {
-            Icon(
-              imageVector = if (schedule.isBlocklistMode) Icons.Filled.Block else Icons.Filled.Apps,
-              contentDescription = null,
-              tint =
-                if (schedule.isBlocklistMode) MaterialTheme.colorScheme.onErrorContainer
-                else MaterialTheme.colorScheme.onPrimaryContainer,
-              modifier = Modifier.size(15.dp),
-            )
-            SingleLineFitText(
-              text =
-                if (schedule.isBlocklistMode) {
-                  "Blocked Apps Profile ($customProfileAppCount) • Edit"
-                } else {
-                  "Custom App Profile ($customProfileAppCount apps) • Edit"
-                },
-              style = MaterialTheme.typography.labelMedium,
-              color =
-                if (schedule.isBlocklistMode) MaterialTheme.colorScheme.onErrorContainer
-                else MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-          }
+          Icon(
+            imageVector =
+              when {
+                resolvedListInfo.list == null -> Icons.Filled.Checklist
+                resolvedListInfo.isBlocklistMode -> Icons.Filled.Block
+                else -> Icons.Filled.CheckCircle
+              },
+            contentDescription = null,
+            tint = chipContentColor,
+            modifier = Modifier.size(15.dp),
+          )
+          SingleLineFitText(
+            text =
+              when {
+                resolvedListInfo.list != null && resolvedListInfo.isUsingDefaultFallback -> {
+                  val noun = if (resolvedListInfo.isBlocklistMode) "blocked" else "allowed"
+                  "Default: ${resolvedListInfo.list.name} (${resolvedListInfo.appCount} $noun)"
+                }
+                resolvedListInfo.list != null -> {
+                  val noun = if (resolvedListInfo.isBlocklistMode) "blocked" else "allowed"
+                  "${resolvedListInfo.list.name} (${resolvedListInfo.appCount} $noun)"
+                }
+                else -> "No list selected • Tap to assign"
+              },
+            style = MaterialTheme.typography.labelMedium,
+            color = chipContentColor,
+          )
         }
       }
 
@@ -771,13 +824,20 @@ private fun ScheduleCard(
 @Composable
 private fun ScheduleEditorDialog(
   initial: ScheduleEntity,
-  customAllowedCount: Int,
-  customBlockedCount: Int,
+  appLists: List<AppListEntity>,
+  defaultAppList: AppListEntity?,
+  allowedPackagesByScope: Map<String, Set<String>>,
+  installedApps: List<InstalledAppInfo>,
+  alwaysAllowedPackages: Set<String>,
+  guardAndroidSettings: Boolean,
+  activeEnforcingListId: Long?,
+  hasDeactivationPassword: Boolean,
   notificationsGranted: Boolean,
   requiresPasswordToSave: Boolean,
-  onOpenCustomAllowlist: ((isBlocklistMode: Boolean) -> Unit)?,
+  onCreateAppList: (String, Boolean, Set<String>, Boolean, (Long) -> Unit) -> Unit,
+  onRequestListUpdate: (Long, String, Boolean, Set<String>, Boolean, Boolean) -> Unit,
   onDismiss: () -> Unit,
-  onSave: (ScheduleEntity, Boolean) -> Unit,
+  onSave: (ScheduleEntity) -> Unit,
 ) {
   var label by remember { mutableStateOf(initial.label) }
   var daysMask by remember { mutableIntStateOf(initial.daysMask) }
@@ -785,11 +845,26 @@ private fun ScheduleEditorDialog(
   var endMinutes by remember { mutableIntStateOf(initial.endMinutes) }
   var lockAtStart by remember { mutableStateOf(initial.lockAtStart) }
   var reminderMinutesBefore by remember { mutableIntStateOf(initial.reminderMinutesBefore.coerceIn(0, 120)) }
-  var isBlocklistMode by remember { mutableStateOf(initial.isBlocklistMode) }
-  var useCustomAllowlist by remember { mutableStateOf(initial.useCustomAllowlist) }
-  val activeCustomCount = if (isBlocklistMode) customBlockedCount else customAllowedCount
-  var copyCurrentOnEnable by remember(isBlocklistMode) { mutableStateOf(activeCustomCount == 0) }
+  var selectedListId by remember(initial.id) { mutableStateOf(initial.appListId) }
   var pickingStart by remember { mutableStateOf<Boolean?>(null) }
+
+  var showListPicker by remember { mutableStateOf(false) }
+  var showCreateListEditor by remember { mutableStateOf(false) }
+  var editingList by remember { mutableStateOf<AppListEntity?>(null) }
+
+  val resolvedList =
+    selectedListId?.let { id -> appLists.firstOrNull { it.id == id } } ?: defaultAppList
+  val isUsingDefault = selectedListId == null && defaultAppList != null
+  val resolvedAccent =
+    when {
+      resolvedList == null -> MaterialTheme.colorScheme.outlineVariant
+      resolvedList.isBlocklistMode -> MaterialTheme.colorScheme.error
+      else -> MaterialTheme.colorScheme.secondary
+    }
+  val resolvedCount =
+    resolvedList?.let { list ->
+      allowedPackagesByScope[AllowlistScope.listScopeKey(list.id)]?.size ?: 0
+    } ?: 0
 
   val reminderPresets = listOf(0, 5, 10, 15, 30, 60)
 
@@ -893,155 +968,92 @@ private fun ScheduleEditorDialog(
           }
         }
 
-        // Locking Mode Selector (Allowlist vs Specific App Blocking)
+        // Allowlist / Blocklist Assignment Card
         Surface(
+          onClick = { showListPicker = true },
           shape = RoundedCornerShape(14.dp),
-          color = MaterialTheme.colorScheme.surfaceContainerHigh,
-          modifier = Modifier.fillMaxWidth(),
+          color =
+            when {
+              resolvedList == null -> MaterialTheme.colorScheme.surfaceContainerHigh
+              resolvedList.isBlocklistMode ->
+                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.42f)
+              else -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f)
+            },
+          border = BorderStroke(1.5.dp, resolvedAccent.copy(alpha = 0.8f)),
+          modifier = Modifier.fillMaxWidth().testTag("schedule_select_list_card"),
         ) {
-          Column(
+          Row(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            Text("Locking Mode", style = MaterialTheme.typography.titleMedium)
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-              SegmentedButton(
-                selected = !isBlocklistMode,
-                onClick = { isBlocklistMode = false },
-                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                label = { SingleLineFitText("Allowlist") },
-                modifier = Modifier.testTag("schedule_mode_allowlist"),
-              )
-              SegmentedButton(
-                selected = isBlocklistMode,
-                onClick = { isBlocklistMode = true },
-                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                label = { SingleLineFitText("Block Specific") },
-                modifier = Modifier.testTag("schedule_mode_blocklist"),
-              )
-            }
-            Text(
-              text =
-                if (isBlocklistMode) {
-                  "Specific App Blocking: use your entire phone like normal except the specific apps on this schedule's blocklist."
-                } else {
-                  "Allowlist: only allowed apps work during this schedule; all others lock the screen."
+            Icon(
+              imageVector =
+                when {
+                  resolvedList == null -> Icons.Filled.Checklist
+                  resolvedList.isBlocklistMode -> Icons.Filled.Block
+                  else -> Icons.Filled.CheckCircle
                 },
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              contentDescription = null,
+              tint =
+                if (resolvedList == null) MaterialTheme.colorScheme.primary else resolvedAccent,
             )
-          }
-        }
-
-        // Per-Schedule App Profile configuration
-        Surface(
-          shape = RoundedCornerShape(14.dp),
-          color = MaterialTheme.colorScheme.surfaceContainerHigh,
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(
+                text = "Allowlist / Blocklist",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Text(
+                text = resolvedList?.name ?: "Add Allowlist or Blocklist",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              if (resolvedList != null) {
+                FlowRow(
                   horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                  Icon(
-                    imageVector = if (isBlocklistMode) Icons.Filled.Block else Icons.Filled.Apps,
-                    contentDescription = null,
-                    tint =
-                      if (isBlocklistMode) MaterialTheme.colorScheme.error
-                      else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
+                  StatusPill(
+                    text = if (resolvedList.isBlocklistMode) "BLOCKLIST" else "ALLOWLIST",
+                    containerColor =
+                      if (resolvedList.isBlocklistMode) MaterialTheme.colorScheme.errorContainer
+                      else MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor =
+                      if (resolvedList.isBlocklistMode) MaterialTheme.colorScheme.onErrorContainer
+                      else MaterialTheme.colorScheme.onSecondaryContainer,
+                    dotColor = resolvedAccent,
                   )
-                  Text("Custom App Profile", style = MaterialTheme.typography.titleMedium)
+                  if (isUsingDefault) {
+                    StatusPill(
+                      text = "DEFAULT",
+                      containerColor = MaterialTheme.colorScheme.primaryContainer,
+                      contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                  }
                 }
                 Text(
                   text =
-                    when {
-                      useCustomAllowlist && isBlocklistMode ->
-                        "This schedule uses its own dedicated blocked apps list."
-                      useCustomAllowlist ->
-                        "This schedule uses its own dedicated allowlist."
-                      isBlocklistMode ->
-                        "Uses your shared Scheduled Blocked list."
-                      else ->
-                        "Uses your shared or global Scheduled allowlist."
-                    },
+                    if (resolvedList.isBlocklistMode) "$resolvedCount blocked • Tap to switch or create"
+                    else "$resolvedCount allowed • Tap to switch or create",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              } else {
+                Text(
+                  text = "Create a new allowlist/blocklist or choose an existing one.",
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
-              Switch(
-                checked = useCustomAllowlist,
-                onCheckedChange = { useCustomAllowlist = it },
-                modifier = Modifier.testTag("schedule_custom_profile_switch"),
-              )
             }
-
-            AnimatedVisibility(
-              visible = useCustomAllowlist,
-              enter = fadeIn() + expandVertically(),
-              exit = fadeOut() + shrinkVertically(),
-            ) {
-              Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (activeCustomCount == 0) {
-                  Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier =
-                      Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { copyCurrentOnEnable = !copyCurrentOnEnable },
-                  ) {
-                    Checkbox(
-                      checked = copyCurrentOnEnable,
-                      onCheckedChange = { copyCurrentOnEnable = it },
-                    )
-                    Text(
-                      text =
-                        if (isBlocklistMode) "Copy currently blocked apps into this profile"
-                        else "Copy currently allowed apps into this profile",
-                      style = MaterialTheme.typography.bodySmall,
-                    )
-                  }
-                }
-                if (onOpenCustomAllowlist != null &&
-                  initial.useCustomAllowlist &&
-                  initial.isBlocklistMode == isBlocklistMode
-                ) {
-                  OutlinedButton(
-                    onClick = { onOpenCustomAllowlist(isBlocklistMode) },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("schedule_edit_custom_apps_button"),
-                  ) {
-                    Icon(
-                      imageVector = if (isBlocklistMode) Icons.Filled.Block else Icons.Filled.Apps,
-                      contentDescription = null,
-                      modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.size(6.dp))
-                    SingleLineFitText(
-                      text =
-                        if (isBlocklistMode) "Edit Blocked Apps ($activeCustomCount)"
-                        else "Edit Custom Apps ($activeCustomCount)"
-                    )
-                  }
-                } else {
-                  Text(
-                    text = "After saving, configure this schedule's apps in the Apps tab.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                  )
-                }
-              }
-            }
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+              contentDescription = "Choose list",
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
           }
         }
 
@@ -1159,10 +1171,10 @@ private fun ScheduleEditorDialog(
               endMinutes = endMinutes,
               lockAtStart = lockAtStart,
               reminderMinutesBefore = reminderMinutesBefore.coerceIn(0, 120),
-              useCustomAllowlist = useCustomAllowlist,
-              isBlocklistMode = isBlocklistMode,
-            ),
-            useCustomAllowlist && activeCustomCount == 0 && copyCurrentOnEnable,
+              useCustomAllowlist = if (selectedListId != null) false else initial.useCustomAllowlist,
+              isBlocklistMode = resolvedList?.isBlocklistMode ?: initial.isBlocklistMode,
+              appListId = selectedListId,
+            )
           )
         },
         modifier = Modifier.testTag("save_schedule_button"),
@@ -1174,6 +1186,79 @@ private fun ScheduleEditorDialog(
       TextButton(onClick = onDismiss) { Text("Cancel") }
     },
   )
+
+  if (showListPicker) {
+    AppListPickerDialog(
+      title = "Schedule App List",
+      appLists = appLists,
+      defaultAppListId = defaultAppList?.id,
+      selectedListId = selectedListId,
+      allowUseDefaultOption = true,
+      allowedPackagesByScope = allowedPackagesByScope,
+      onSelectList = { listId ->
+        selectedListId = listId
+        showListPicker = false
+      },
+      onCreateNewList = {
+        showListPicker = false
+        showCreateListEditor = true
+      },
+      onEditList = { list ->
+        showListPicker = false
+        editingList = list
+      },
+      onDismiss = { showListPicker = false },
+    )
+  }
+
+  if (showCreateListEditor) {
+    AppListEditorDialog(
+      initialList = null,
+      initialPackages = emptySet(),
+      isInitiallyDefault = appLists.isEmpty(),
+      isFirstListEver = appLists.isEmpty(),
+      installedApps = installedApps,
+      alwaysAllowedPackages = alwaysAllowedPackages,
+      guardAndroidSettings = guardAndroidSettings,
+      requiresPasswordToSave = false,
+      onDismiss = { showCreateListEditor = false },
+      onSave = { name, isBlocklistMode, packages, setAsDefault ->
+        showCreateListEditor = false
+        onCreateAppList(name, isBlocklistMode, packages, setAsDefault) { newId ->
+          selectedListId = newId
+        }
+      },
+    )
+  }
+
+  val targetEditList = editingList
+  if (targetEditList != null) {
+    val isEnforcing = activeEnforcingListId == targetEditList.id
+    val initialPkgs =
+      allowedPackagesByScope[AllowlistScope.listScopeKey(targetEditList.id)].orEmpty()
+    AppListEditorDialog(
+      initialList = targetEditList,
+      initialPackages = initialPkgs,
+      isInitiallyDefault = defaultAppList?.id == targetEditList.id,
+      isFirstListEver = false,
+      installedApps = installedApps,
+      alwaysAllowedPackages = alwaysAllowedPackages,
+      guardAndroidSettings = guardAndroidSettings,
+      requiresPasswordToSave = isEnforcing && hasDeactivationPassword,
+      onDismiss = { editingList = null },
+      onSave = { name, isBlocklistMode, packages, setAsDefault ->
+        editingList = null
+        onRequestListUpdate(
+          targetEditList.id,
+          name,
+          isBlocklistMode,
+          packages,
+          setAsDefault,
+          isEnforcing && hasDeactivationPassword,
+        )
+      },
+    )
+  }
 
   val isPickingStart = pickingStart
   if (isPickingStart != null) {
@@ -1216,25 +1301,39 @@ private fun formatReminderLabel(minutes: Int): String {
   }
 }
 
-private fun resolveScheduleAppCount(
+private fun resolveScheduleListInfo(
   schedule: ScheduleEntity,
-  copyAllowlist: Boolean,
   uiState: VaultLockUiState,
-): Int {
-  val sharedOrScheduledCount =
+): ResolvedScheduleListInfo {
+  val explicitList = schedule.appListId?.let { id -> uiState.appLists.firstOrNull { it.id == id } }
+  val resolvedList = explicitList ?: uiState.defaultAppList
+  if (resolvedList != null) {
+    val count = uiState.allowedPackagesByScope[AllowlistScope.listScopeKey(resolvedList.id)]?.size ?: 0
+    return ResolvedScheduleListInfo(
+      list = resolvedList,
+      isBlocklistMode = resolvedList.isBlocklistMode,
+      appCount = count,
+      isUsingDefaultFallback = explicitList == null,
+    )
+  }
+  val legacyCount =
     when {
+      schedule.useCustomAllowlist && schedule.id != 0L -> {
+        val customKey =
+          if (schedule.isBlocklistMode) AllowlistScope.scheduleBlockedScopeKey(schedule.id)
+          else AllowlistScope.scheduleScopeKey(schedule.id)
+        uiState.allowedPackagesByScope[customKey]?.size ?: 0
+      }
       schedule.isBlocklistMode && uiState.preferences.separateAllowlists ->
         uiState.scheduledBlockedPackages.size
       schedule.isBlocklistMode -> uiState.lockNowBlockedPackages.size
       uiState.preferences.separateAllowlists -> uiState.scheduledAllowedPackages.size
       else -> uiState.lockNowAllowedPackages.size
     }
-  val customKey = effectiveScheduleScopeKey(schedule)
-  return when {
-    schedule.useCustomAllowlist && copyAllowlist -> sharedOrScheduledCount
-    schedule.useCustomAllowlist && schedule.id != 0L ->
-      uiState.allowedPackagesByScope[customKey]?.size ?: 0
-    schedule.useCustomAllowlist -> 0
-    else -> sharedOrScheduledCount
-  }
+  return ResolvedScheduleListInfo(
+    list = null,
+    isBlocklistMode = schedule.isBlocklistMode,
+    appCount = legacyCount,
+    isUsingDefaultFallback = false,
+  )
 }

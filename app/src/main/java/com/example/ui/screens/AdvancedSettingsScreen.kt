@@ -32,6 +32,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,7 +54,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.AlwaysAllowedPackages
-import com.example.domain.EnforcementLevel
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.ConfigurePasswordDialog
@@ -74,7 +74,6 @@ fun AdvancedSettingsScreen(
   onSetGuardAndroidSettings: (Boolean) -> Unit,
   onSetPreLockDelaySeconds: (Int) -> Unit,
   onSetWarnZeroAllowedApps: (Boolean) -> Unit,
-  onApplyEnforcementLevel: (EnforcementLevel) -> Unit,
   onSetLockAtScheduleStart: (Boolean) -> Unit,
   onSetDelayScheduleLockUntilAppCloses: (Boolean) -> Unit,
   onSetPreferDeviceAdminLock: (Boolean) -> Unit,
@@ -456,8 +455,9 @@ fun AdvancedSettingsScreen(
         }
       }
 
-      // C. Enforcement Behavior & Biometric Protection
-      item(contentType = "enforcement_behavior_card") {
+      // C. Security & System Guard
+      item(contentType = "security_guard_card") {
+        val guardCount = (if (disableFaceUnlock) 1 else 0) + (if (guardSettings) 1 else 0)
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -468,113 +468,83 @@ fun AdvancedSettingsScreen(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            val activeLevel = EnforcementLevel.matchingOrNull(uiState.preferences)
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Text(
-                text = "Enforcement Behavior",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-              )
-              StatusPill(
-                text = activeLevel?.title?.uppercase() ?: "CUSTOM",
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-              )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-              Text(
-                text = "Enforcement Level Preset",
-                style = MaterialTheme.typography.titleMedium,
-              )
-              Text(
-                text = "Quickly apply a preset enforcement profile, or adjust any individual rule below.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-              FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
-                EnforcementLevel.entries.forEach { level ->
-                  FilterChip(
-                    selected = activeLevel == level,
-                    onClick = { onApplyEnforcementLevel(level) },
-                    label = { Text(level.title) },
-                    colors =
-                      FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                      ),
-                    modifier = Modifier.testTag("enforcement_preset_${level.name.lowercase()}"),
-                  )
-                }
-              }
-            }
-
-            // Disable Face Unlock while locked
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
               Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
               ) {
                 Icon(
                   imageVector = Icons.Filled.FaceRetouchingOff,
                   contentDescription = null,
-                  tint =
-                    if (disableFaceUnlock) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                  tint = MaterialTheme.colorScheme.primary,
                   modifier = Modifier.size(18.dp),
                 )
                 Text(
-                  text = "Lockscreen Biometric Guard",
-                  style = MaterialTheme.typography.labelLarge,
+                  text = "Lockscreen & System Guard",
+                  style = MaterialTheme.typography.titleSmall,
                   color = MaterialTheme.colorScheme.primary,
                 )
               }
-
-              SettingsToggleRow(
-                title = "Disable Face Unlock while locked",
-                subtitle =
-                  "Blocks Face Unlock on the lock screen during active locks so your face doesn't auto-unlock into an immediate re-lock loop before you can tap the notification drawer.",
-                checked = disableFaceUnlock,
-                testTag = "toggle_disable_face_unlock",
-                onCheckedChange = onSetDisableFaceUnlockWhileLocked,
+              StatusPill(
+                text = if (guardCount == 0) "OFF" else "$guardCount/2 ON",
+                containerColor =
+                  if (guardCount > 0) MaterialTheme.colorScheme.secondaryContainer
+                  else MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor =
+                  if (guardCount > 0) MaterialTheme.colorScheme.onSecondaryContainer
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+                dotColor =
+                  if (guardCount > 0) MaterialTheme.colorScheme.secondary
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
               )
+            }
 
-              if (disableFaceUnlock && !uiState.systemStatus.isDeviceAdminEnabled) {
-                Surface(
-                  shape = RoundedCornerShape(10.dp),
-                  color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
-                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
-                  modifier = Modifier.fillMaxWidth(),
+            SettingsToggleRow(
+              title = "Disable Face Unlock while locked",
+              subtitle =
+                "Uses Device Guard when locking so your phone requires PIN, pattern, or password instead of Face Unlock.",
+              checked = disableFaceUnlock,
+              testTag = "toggle_disable_face_unlock",
+              onCheckedChange = onSetDisableFaceUnlockWhileLocked,
+            )
+
+            if (disableFaceUnlock && !uiState.systemStatus.isDeviceAdminEnabled) {
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                  Row(
-                    modifier = Modifier.fillMaxWidth().padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  Text(
+                    text = "Requires Device Admin enabled in Setup to disable Face Unlock.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.weight(1f),
+                  )
+                  OutlinedButton(
+                    onClick = onOpenSetup,
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                   ) {
-                    Text(
-                      text = "Android requires Device Admin enabled for Allagí to disable Face Unlock on the lock screen.",
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onTertiaryContainer,
-                      modifier = Modifier.weight(1f),
-                    )
-                    OutlinedButton(
-                      onClick = onOpenSetup,
-                      shape = RoundedCornerShape(8.dp),
-                      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                      SingleLineFitText(text = "Setup", style = MaterialTheme.typography.labelMedium)
-                    }
+                    SingleLineFitText(text = "Setup", style = MaterialTheme.typography.labelMedium)
                   }
                 }
               }
             }
+
+            HorizontalDivider(
+              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
 
             SettingsToggleRow(
               title = "Guard Android Settings during lock",
@@ -584,6 +554,39 @@ fun AdvancedSettingsScreen(
               testTag = "toggle_guard_android_settings",
               onCheckedChange = onSetGuardAndroidSettings,
             )
+          }
+        }
+      }
+
+      // D. Confirmation & Delays
+      item(contentType = "confirmation_delays_card") {
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "Confirmation & Delays",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+              )
+              StatusPill(
+                text = if (preLockDelaySeconds == 0) "INSTANT" else "${preLockDelaySeconds}S DELAY",
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+            }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
               Text(
@@ -592,7 +595,7 @@ fun AdvancedSettingsScreen(
               )
               Text(
                 text =
-                  "Brief grace window before Lock Now engages, giving you time to cancel if tapped accidentally.",
+                  "Brief grace timer before Lock Now starts so you can cancel accidental taps.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -616,36 +619,118 @@ fun AdvancedSettingsScreen(
               }
             }
 
+            HorizontalDivider(
+              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
+
             SettingsToggleRow(
               title = "Warn on zero allowed apps",
               subtitle =
-                "Ask before starting a lock or schedule with 0 user-selected apps (pre-allowed exemptions aren't counted).",
+                "Confirm before starting a lock or schedule when 0 user-selected apps are chosen.",
               checked = warnZeroAllowed,
               testTag = "toggle_warn_zero_allowed_apps",
               onCheckedChange = onSetWarnZeroAllowedApps,
             )
+          }
+        }
+      }
+
+      // E. Schedule Locking Behavior
+      item(contentType = "schedule_locking_card") {
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "Schedule Locking Behavior",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+              )
+              StatusPill(
+                text = if (uiState.preferences.lockAtScheduleStart) "AUTO-LOCK" else "PASSIVE",
+                containerColor =
+                  if (uiState.preferences.lockAtScheduleStart) MaterialTheme.colorScheme.secondaryContainer
+                  else MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor =
+                  if (uiState.preferences.lockAtScheduleStart) MaterialTheme.colorScheme.onSecondaryContainer
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
 
             SettingsToggleRow(
               title = "Lock right at schedule start time",
-              subtitle = "Trigger an immediate screen lock when a schedule window opens.",
+              subtitle = "Immediately lock the screen when a scheduled window begins.",
               checked = uiState.preferences.lockAtScheduleStart,
               onCheckedChange = onSetLockAtScheduleStart,
+            )
+
+            HorizontalDivider(
+              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
             )
 
             SettingsToggleRow(
               title = "Wait to lock until app closes",
               subtitle =
-                "Off by default — if you enable or save a schedule whose window is active right now, keep Allagí open and wait to lock until you leave or close the app.",
+                "If saving or enabling a currently active schedule, keep Allagí open until you leave or close it.",
               checked = uiState.preferences.delayScheduleLockUntilAppCloses,
               testTag = "toggle_delay_schedule_lock_until_close",
               onCheckedChange = onSetDelayScheduleLockUntilAppCloses,
             )
+          }
+        }
+      }
+
+      // F. Lock Engine & Timing
+      item(contentType = "lock_engine_card") {
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "Lock Engine & Timing",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+              )
+              StatusPill(
+                text = if (uiState.preferences.preferDeviceAdminLock) "ADMIN" else "ACCESSIBILITY",
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
 
             SettingsToggleRow(
               title = "Prefer Device Admin lockNow()",
               subtitle = "Use DevicePolicyManager instead of Accessibility lock action when Admin is enabled.",
               checked = uiState.preferences.preferDeviceAdminLock,
               onCheckedChange = onSetPreferDeviceAdminLock,
+            )
+
+            HorizontalDivider(
+              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
