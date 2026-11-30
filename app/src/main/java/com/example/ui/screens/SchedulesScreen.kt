@@ -732,21 +732,24 @@ private fun ScheduleCard(
               tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
-          Box(
-            modifier =
-              if (isMultiDayDisabled) {
-                Modifier.clickable(onClick = onClick)
-                  .testTag("disabled_multiday_switch_overlay_${schedule.id}")
-              } else {
-                Modifier
-              }
-          ) {
+          Box {
             Switch(
               checked = if (isMultiDayDisabled) false else schedule.enabled,
-              onCheckedChange = if (isMultiDayDisabled) null else onToggle,
+              onCheckedChange = if (isMultiDayDisabled) ({}) else onToggle,
               enabled = !isMultiDayDisabled,
               modifier = Modifier.testTag("toggle_schedule_${schedule.id}"),
             )
+            if (isMultiDayDisabled) {
+              Box(
+                modifier =
+                  Modifier.matchParentSize()
+                    .clickable(
+                      onClickLabel = "Enable multi-day locks",
+                      onClick = onClick,
+                    )
+                    .testTag("disabled_multiday_switch_overlay_${schedule.id}")
+              )
+            }
           }
         }
       }

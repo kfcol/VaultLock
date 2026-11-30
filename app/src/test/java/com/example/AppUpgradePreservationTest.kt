@@ -87,6 +87,7 @@ class AppUpgradePreservationTest {
             VaultLockDatabase.MIGRATION_4_5,
             VaultLockDatabase.MIGRATION_5_6,
             VaultLockDatabase.MIGRATION_6_7,
+            VaultLockDatabase.MIGRATION_7_8,
           )
           .allowMainThreadQueries()
           .build()
@@ -105,6 +106,7 @@ class AppUpgradePreservationTest {
         assertEquals(AllowlistScope.listScopeKey(migratedList.id), allowed.first().scope)
         assertEquals(1, schedules.size)
         assertEquals("Work Focus", schedules.first().label)
+        assertEquals(0, schedules.first().extraDays)
         assertTrue(schedules.first().enabledSinceMillis > 0L)
         assertFalse(schedules.first().isBlocklistMode)
         assertEquals(migratedList.id, schedules.first().appListId)
@@ -252,7 +254,7 @@ class AppUpgradePreservationTest {
 
       val migratedDb =
         Room.databaseBuilder(context, VaultLockDatabase::class.java, dbName)
-          .addMigrations(VaultLockDatabase.MIGRATION_6_7)
+          .addMigrations(VaultLockDatabase.MIGRATION_6_7, VaultLockDatabase.MIGRATION_7_8)
           .allowMainThreadQueries()
           .build()
 
