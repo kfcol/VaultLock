@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.BlocklistBlockAction
 import com.example.domain.AlwaysAllowedPackages
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AdaptiveButtonRow
@@ -68,6 +69,7 @@ fun AdvancedSettingsScreen(
   onBack: () -> Unit,
   onOpenSetup: () -> Unit,
   onSetAllowExtendedLockDuration: (Boolean) -> Unit,
+  onVerifyAndDisableExtendedLockDuration: (String, (String?) -> Unit) -> Unit,
   onSetAllowEmergencyAndKeyboards: (Boolean) -> Unit,
   onVerifyAndEnableEmergencyAndKeyboards: (String, (String?) -> Unit) -> Unit,
   onSetDisableFaceUnlockWhileLocked: (Boolean) -> Unit,
@@ -76,8 +78,11 @@ fun AdvancedSettingsScreen(
   onSetWarnZeroAllowedApps: (Boolean) -> Unit,
   onSetLockAtScheduleStart: (Boolean) -> Unit,
   onSetDelayScheduleLockUntilAppCloses: (Boolean) -> Unit,
+  onSetRequirePasswordToDisableActiveSchedule: (Boolean) -> Unit,
+  onVerifyAndDisableActiveSchedulePassword: (String, (String?) -> Unit) -> Unit,
   onSetPreferDeviceAdminLock: (Boolean) -> Unit,
   onSetCooldownMillis: (Long) -> Unit,
+  onSetBlocklistBlockAction: (BlocklistBlockAction) -> Unit,
   onSetOrChangeDeactivationPassword: (String?, String, (String?) -> Unit) -> Unit,
   onDisableDeactivationPassword: (String, (String?) -> Unit) -> Unit,
   modifier: Modifier = Modifier,
@@ -85,6 +90,8 @@ fun AdvancedSettingsScreen(
   val isAnyLockActive = uiState.activeLockState.isAnyLockActive
   val hasPassword = uiState.preferences.hasDeactivationPassword
   val allowExtendedDuration = uiState.preferences.allowExtendedLockDuration
+  val hasActiveMultiDaySchedule =
+    uiState.schedules.any { it.isMultiDay && uiState.activeScheduleIds.contains(it.id) }
   val allowEmergency = uiState.preferences.allowEmergencyAndKeyboards
   val disableFaceUnlock = uiState.preferences.disableFaceUnlockWhileLocked
   val guardSettings = uiState.preferences.guardAndroidSettings
@@ -97,6 +104,8 @@ fun AdvancedSettingsScreen(
   var showDisablePasswordDialog by remember { mutableStateOf(false) }
   var showPreAllowedPackagesDialog by remember { mutableStateOf(false) }
   var showVerifyEmergencyEnable by remember { mutableStateOf(false) }
+  var showVerifyDisableSchedulePassword by remember { mutableStateOf(false) }
+  var showVerifyDisableExtendedDuration by remember { mutableStateOf(false) }
   var verifyPasswordError by remember { mutableStateOf<String?>(null) }
   var isVerifying by remember { mutableStateOf(false) }
 
@@ -320,13 +329,25 @@ fun AdvancedSettingsScreen(
               title = "Allow multi-day locks (over 24 hours)",
               subtitle =
                 if (allowExtendedDuration) {
-                  "Unlocked up to 30 days. Allows setting Days, Hours, and Minutes inside Custom on the Lock screen."
+                  "Unlocked up to 30 days for Quick Locks and Schedules. Turning this off reverts multi-day Quick Locks to 30m and grays out multi-day schedules."
                 } else {
-                  "Safety cap active: one-time Lock Now sessions are capped at 24 hours max. Turn on to allow multi-day locks."
+                  "Safety cap active (24h max). Multi-day Quick Locks revert to 30m and multi-day schedules stay paused and grayed out."
                 },
               checked = allowExtendedDuration,
               testTag = "toggle_extended_lock_duration",
-              onCheckedChange = onSetAllowExtendedLockDuration,
+              onCheckedChange = { enable ->
+                if (
+                  !enable &&
+                    hasActiveMultiDaySchedule &&
+                    hasPassword &&
+                    uiState.preferences.requirePasswordToDisableActiveSchedule
+                ) {
+                  verifyPasswordError = null
+                  showVerifyDisableExtendedDuration = true
+                } else {
+                  onSetAllowExtendedLockDuration(enable)
+                }
+              },
             )
 
             if (allowExtendedDuration) {
@@ -688,11 +709,106 @@ fun AdvancedSettingsScreen(
               testTag = "toggle_delay_schedule_lock_until_close",
               onCheckedChange = onSetDelayScheduleLockUntilAppCloses,
             )
+
+            HorizontalDivider(
+              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
+
+            SettingsToggleRow(
+              title = "Require password to disable active schedules",
+              subtitle =
+                if (hasPassword) {
+                  "Ask for your deactivation password before turning off, editing, or deleting a running schedule in Allagí."
+                } else {
+                  "On by default — set a Deactivation Password above for this protection to take effect."
+                },
+              checked = uiState.preferences.requirePasswordToDisableActiveSchedule,
+              testTag = "toggle_require_password_disable_active_schedule",
+              onCheckedChange = { enable ->
+                if (!enable && isAnyLockActive && hasPassword) {
+                  verifyPasswordError = null
+                  showVerifyDisableSchedulePassword = true
+                } else {
+                  onSetRequirePasswordToDisableActiveSchedule(enable)
+                }
+              },
+            )
           }
         }
       }
 
-      // F. Lock Engine & Timing
+      // F. Specific App Blocking (Blocklist) Behavior
+      item(contentType = "blocklist_behavior_card") {
+        val currentAction = uiState.preferences.blocklistBlockAction
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "Specific App Blocking",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+              )
+              StatusPill(
+                text =
+                  if (currentAction == BlocklistBlockAction.FULLSCREEN_POPUP) "FULLSCREEN"
+                  else "HOME & CLOSE",
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+              )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Text(
+                text = "When a blocked app is opened",
+                style = MaterialTheme.typography.titleMedium,
+              )
+              Text(
+                text =
+                  if (currentAction == BlocklistBlockAction.FULLSCREEN_POPUP) {
+                    "Shows a fullscreen Allagí blocked screen with the remaining duration instead of locking your phone."
+                  } else {
+                    "Returns to the home screen and closes the blocked app from Recents without locking your phone."
+                  },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                BlocklistBlockAction.entries.forEach { action ->
+                  FilterChip(
+                    selected = currentAction == action,
+                    onClick = { onSetBlocklistBlockAction(action) },
+                    label = { Text(action.displayLabel) },
+                    colors =
+                      FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                      ),
+                    modifier = Modifier.testTag("blocklist_action_${action.storageKey}_chip"),
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // G. Lock Engine & Timing
       item(contentType = "lock_engine_card") {
         Surface(
           shape = MaterialTheme.shapes.large,
@@ -762,6 +878,62 @@ fun AdvancedSettingsScreen(
 
       item(contentType = "bottom_spacer") { Spacer(Modifier.height(16.dp)) }
     }
+  }
+
+  if (showVerifyDisableExtendedDuration) {
+    VerifyPasswordDialog(
+      title = "Disable Multi-Day Locks",
+      subtitle =
+        "A multi-day schedule is currently active. Enter your deactivation password to turn off multi-day locks and pause multi-day schedules.",
+      confirmLabel = "Disable",
+      isDestructive = true,
+      errorMessage = verifyPasswordError,
+      isVerifying = isVerifying,
+      onDismiss = {
+        showVerifyDisableExtendedDuration = false
+        verifyPasswordError = null
+      },
+      onConfirm = { candidate ->
+        isVerifying = true
+        onVerifyAndDisableExtendedLockDuration(candidate) { error ->
+          isVerifying = false
+          if (error == null) {
+            showVerifyDisableExtendedDuration = false
+            verifyPasswordError = null
+          } else {
+            verifyPasswordError = error
+          }
+        }
+      },
+    )
+  }
+
+  if (showVerifyDisableSchedulePassword) {
+    VerifyPasswordDialog(
+      title = "Allow Disabling Active Schedules",
+      subtitle =
+        "A lock or schedule is currently active. Enter your deactivation password to turn off password protection for active schedules in Allagí.",
+      confirmLabel = "Turn Off",
+      isDestructive = true,
+      errorMessage = verifyPasswordError,
+      isVerifying = isVerifying,
+      onDismiss = {
+        showVerifyDisableSchedulePassword = false
+        verifyPasswordError = null
+      },
+      onConfirm = { candidate ->
+        isVerifying = true
+        onVerifyAndDisableActiveSchedulePassword(candidate) { error ->
+          isVerifying = false
+          if (error == null) {
+            showVerifyDisableSchedulePassword = false
+            verifyPasswordError = null
+          } else {
+            verifyPasswordError = error
+          }
+        }
+      },
+    )
   }
 
   if (showVerifyEmergencyEnable) {

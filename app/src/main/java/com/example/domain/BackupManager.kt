@@ -4,6 +4,7 @@ import com.example.data.AllowlistScope
 import com.example.data.AllowedAppEntity
 import com.example.data.AppFilterMode
 import com.example.data.AppListEntity
+import com.example.data.BlocklistBlockAction
 import com.example.data.DrawerAppConfigEntity
 import com.example.data.DrawerFolderEntity
 import com.example.data.DrawerSortMode
@@ -26,7 +27,7 @@ data class VaultLockBackupData(
   val appLists: List<AppListEntity> = emptyList(),
 ) {
   companion object {
-    const val CURRENT_BACKUP_VERSION = 3
+    const val CURRENT_BACKUP_VERSION = 4
   }
 }
 
@@ -59,6 +60,10 @@ object BackupManager {
           "delayScheduleLockUntilAppCloses",
           data.preferences.delayScheduleLockUntilAppCloses,
         )
+        put(
+          "requirePasswordToDisableActiveSchedule",
+          data.preferences.requirePasswordToDisableActiveSchedule,
+        )
         if (data.preferences.defaultAppListId != null) {
           put("defaultAppListId", data.preferences.defaultAppListId)
         } else {
@@ -69,6 +74,7 @@ object BackupManager {
         } else {
           put("lockNowAppListId", JSONObject.NULL)
         }
+        put("blocklistBlockAction", data.preferences.blocklistBlockAction.storageKey)
         val presetsArr = JSONArray()
         data.preferences.customDurationPresets.forEach { presetsArr.put(it) }
         put("customDurationPresets", presetsArr)
@@ -83,6 +89,7 @@ object BackupManager {
           put("name", list.name)
           put("isBlocklistMode", list.isBlocklistMode)
           put("createdAtMillis", list.createdAtMillis)
+          put("drawerSortMode", list.drawerSortMode)
         }
       )
     }
@@ -103,6 +110,7 @@ object BackupManager {
           put("useCustomAllowlist", s.useCustomAllowlist)
           put("isBlocklistMode", s.isBlocklistMode)
           put("enabledSinceMillis", s.enabledSinceMillis)
+          put("extraDays", s.extraDays)
           if (s.appListId != null) {
             put("appListId", s.appListId)
           } else {
@@ -130,6 +138,7 @@ object BackupManager {
       foldersArr.put(
         JSONObject().apply {
           put("id", f.id)
+          put("appListId", f.appListId)
           put("name", f.name)
           put("sortOrder", f.sortOrder)
           put("isHidden", f.isHidden)
@@ -142,6 +151,7 @@ object BackupManager {
     for (c in data.drawerAppConfigs) {
       configsArr.put(
         JSONObject().apply {
+          put("appListId", c.appListId)
           put("packageName", c.packageName)
           put("sortOrder", c.sortOrder)
           if (c.folderId != null) {
@@ -226,12 +236,19 @@ object BackupManager {
         baselineRecordedAtMillis = prefsObj.optLong("baselineRecordedAtMillis", 0L),
         delayScheduleLockUntilAppCloses =
           prefsObj.optBoolean("delayScheduleLockUntilAppCloses", false),
+        requirePasswordToDisableActiveSchedule =
+          prefsObj.optBoolean("requirePasswordToDisableActiveSchedule", true),
         defaultAppListId =
           if (prefsObj.isNull("defaultAppListId") || !prefsObj.has("defaultAppListId")) null
           else prefsObj.optLong("defaultAppListId").takeIf { it > 0L },
         lockNowAppListId =
           if (prefsObj.isNull("lockNowAppListId") || !prefsObj.has("lockNowAppListId")) null
           else prefsObj.optLong("lockNowAppListId").takeIf { it > 0L },
+        blocklistBlockAction =
+          BlocklistBlockAction.fromStorageKey(
+            if (prefsObj.has("blocklistBlockAction")) prefsObj.optString("blocklistBlockAction")
+            else null
+          ),
       )
 
     val appListsArr = root.optJSONArray("appLists") ?: JSONArray()
@@ -247,6 +264,10 @@ object BackupManager {
               .ifBlank { if (isBlock) "Blocklist" else "Allowlist" },
           isBlocklistMode = isBlock,
           createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+          drawerSortMode =
+            DrawerSortMode.fromStorageKey(
+              if (obj.has("drawerSortMode")) obj.optString("drawerSortMode") else null
+            ).storageKey,
         )
       }
 
@@ -270,6 +291,7 @@ object BackupManager {
           isBlocklistMode = obj.optBoolean("isBlocklistMode", false),
           enabledSinceMillis = obj.optLong("enabledSinceMillis", 0L).coerceAtLeast(0L),
           appListId = appListId,
+          extraDays = obj.optInt("extraDays", 0).coerceIn(0, MAX_SCHEDULE_EXTRA_DAYS),
         )
       }
 
@@ -293,6 +315,7 @@ object BackupManager {
         val obj = foldersArr.getJSONObject(i)
         DrawerFolderEntity(
           id = obj.optLong("id", 0L),
+          appListId = obj.optLong("appListId", 0L).coerceAtLeast(0L),
           name = obj.optString("name", "Folder").trim().ifBlank { "Folder" },
           sortOrder = obj.optInt("sortOrder", i),
           isHidden = obj.optBoolean("isHidden", false),
@@ -309,6 +332,7 @@ object BackupManager {
           if (obj.isNull("folderId") || !obj.has("folderId")) null
           else obj.optLong("folderId")
         DrawerAppConfigEntity(
+          appListId = obj.optLong("appListId", 0L).coerceAtLeast(0L),
           packageName = pkg,
           sortOrder = obj.optInt("sortOrder", Int.MAX_VALUE),
           folderId = folderId,

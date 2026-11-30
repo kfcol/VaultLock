@@ -5,7 +5,10 @@ import com.example.data.AppFilterMode
 import com.example.data.AppListEntity
 import com.example.data.LockSessionEntity
 import com.example.data.ScheduleEntity
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 data class ActiveLockState(
   val isLockNowActive: Boolean = false,
@@ -23,33 +26,68 @@ data class ActiveLockState(
 
 object LockEvaluator {
 
-  fun isScheduleActiveAt(schedule: ScheduleEntity, calendar: Calendar): Boolean {
+  fun baseWindowMinutes(startMinutes: Int, endMinutes: Int): Int =
+    when {
+      startMinutes == endMinutes -> STANDARD_MAX_DURATION_MINUTES
+      startMinutes < endMinutes -> endMinutes - startMinutes
+      else -> (STANDARD_MAX_DURATION_MINUTES - startMinutes) + endMinutes
+    }
+
+  fun totalDurationMinutes(schedule: ScheduleEntity): Int {
+    val extra = schedule.extraDays.coerceIn(0, MAX_SCHEDULE_EXTRA_DAYS)
+    return extra * STANDARD_MAX_DURATION_MINUTES +
+      baseWindowMinutes(schedule.startMinutes, schedule.endMinutes)
+  }
+
+  fun isScheduleActiveAt(
+    schedule: ScheduleEntity,
+    calendar: Calendar,
+    allowExtendedLockDuration: Boolean = true,
+  ): Boolean {
     if (!schedule.enabled || schedule.daysMask == 0) return false
+    if (!allowExtendedLockDuration && schedule.isMultiDay) return false
 
     val today = Weekday.fromCalendarDay(calendar.get(Calendar.DAY_OF_WEEK))
-    val yesterday = Weekday.previousDay(today)
     val currentMinutes =
       calendar.get(Calendar.HOUR_OF_DAY) * 60 + calendar.get(Calendar.MINUTE)
-
     val start = schedule.startMinutes
     val end = schedule.endMinutes
 
-    return when {
-      start == end -> Weekday.isDaySelected(schedule.daysMask, today)
-      start < end -> {
-        Weekday.isDaySelected(schedule.daysMask, today) &&
-          currentMinutes >= start &&
-          currentMinutes < end
-      }
-      else -> {
-        // Window crosses midnight (e.g., 22:00 -> 07:00)
-        val activeFromTodayStart =
-          Weekday.isDaySelected(schedule.daysMask, today) && currentMinutes >= start
-        val activeFromYesterdayWrap =
-          Weekday.isDaySelected(schedule.daysMask, yesterday) && currentMinutes < end
-        activeFromTodayStart || activeFromYesterdayWrap
+    if (!schedule.isMultiDay) {
+      val yesterday = Weekday.previousDay(today)
+      return when {
+        start == end -> Weekday.isDaySelected(schedule.daysMask, today)
+        start < end -> {
+          Weekday.isDaySelected(schedule.daysMask, today) &&
+            currentMinutes >= start &&
+            currentMinutes < end
+        }
+        else -> {
+          val activeFromTodayStart =
+            Weekday.isDaySelected(schedule.daysMask, today) && currentMinutes >= start
+          val activeFromYesterdayWrap =
+            Weekday.isDaySelected(schedule.daysMask, yesterday) && currentMinutes < end
+          activeFromTodayStart || activeFromYesterdayWrap
+        }
       }
     }
+
+    val totalDuration = totalDurationMinutes(schedule)
+    val maxLookbackDays = (totalDuration / STANDARD_MAX_DURATION_MINUTES) + 1
+    for (dayLookback in 0..maxLookbackDays) {
+      val candidateCal =
+        (calendar.clone() as Calendar).apply {
+          if (dayLookback > 0) add(Calendar.DAY_OF_YEAR, -dayLookback)
+        }
+      val startWeekday = Weekday.fromCalendarDay(candidateCal.get(Calendar.DAY_OF_WEEK))
+      if (Weekday.isDaySelected(schedule.daysMask, startWeekday)) {
+        val elapsedMinutes = dayLookback * STANDARD_MAX_DURATION_MINUTES + currentMinutes - start
+        if (elapsedMinutes in 0 until totalDuration) {
+          return true
+        }
+      }
+    }
+    return false
   }
 
   fun evaluateActiveLock(
@@ -61,10 +99,12 @@ object LockEvaluator {
     appLists: List<AppListEntity> = emptyList(),
     lockNowSelectedListId: Long? = null,
     defaultAppListId: Long? = null,
+    allowExtendedLockDuration: Boolean = true,
   ): ActiveLockState {
     val isLockNow = lockSession != null && lockSession.endTimeMillis > nowMillis
     val calendar = Calendar.getInstance().apply { timeInMillis = nowMillis }
-    val activeSchedule = schedules.firstOrNull { isScheduleActiveAt(it, calendar) }
+    val activeSchedule =
+      schedules.firstOrNull { isScheduleActiveAt(it, calendar, allowExtendedLockDuration) }
 
     val listsById = appLists.associateBy { it.id }
 
@@ -151,8 +191,13 @@ object LockEvaluator {
     )
   }
 
-  fun computeNextStartTimeMillis(schedule: ScheduleEntity, nowMillis: Long): Long? {
+  fun computeNextStartTimeMillis(
+    schedule: ScheduleEntity,
+    nowMillis: Long,
+    allowExtendedLockDuration: Boolean = true,
+  ): Long? {
     if (!schedule.enabled || schedule.daysMask == 0) return null
+    if (!allowExtendedLockDuration && schedule.isMultiDay) return null
     val startHour = schedule.startMinutes / 60
     val startMin = schedule.startMinutes % 60
 
@@ -181,10 +226,15 @@ object LockEvaluator {
     return null
   }
 
-  fun computeNextReminderTimeMillis(schedule: ScheduleEntity, nowMillis: Long): Long? {
+  fun computeNextReminderTimeMillis(
+    schedule: ScheduleEntity,
+    nowMillis: Long,
+    allowExtendedLockDuration: Boolean = true,
+  ): Long? {
     if (!schedule.enabled || schedule.daysMask == 0 || schedule.reminderMinutesBefore <= 0) {
       return null
     }
+    if (!allowExtendedLockDuration && schedule.isMultiDay) return null
     val reminderOffsetMillis = schedule.reminderMinutesBefore * 60_000L
     val startHour = schedule.startMinutes / 60
     val startMin = schedule.startMinutes % 60
@@ -213,5 +263,110 @@ object LockEvaluator {
       }
     }
     return null
+  }
+
+  fun computeActiveScheduleEndTimeMillis(
+    schedule: ScheduleEntity,
+    nowMillis: Long,
+    allowExtendedLockDuration: Boolean = true,
+  ): Long? {
+    val calendar = Calendar.getInstance().apply { timeInMillis = nowMillis }
+    if (!isScheduleActiveAt(schedule, calendar, allowExtendedLockDuration)) return null
+    val currentMinutes =
+      calendar.get(Calendar.HOUR_OF_DAY) * 60 + calendar.get(Calendar.MINUTE)
+    val start = schedule.startMinutes
+    val end = schedule.endMinutes
+
+    if (!schedule.isMultiDay) {
+      val endCalendar =
+        (calendar.clone() as Calendar).apply {
+          set(Calendar.SECOND, 0)
+          set(Calendar.MILLISECOND, 0)
+          when {
+            start == end -> {
+              add(Calendar.DAY_OF_YEAR, 1)
+              set(Calendar.HOUR_OF_DAY, end / 60)
+              set(Calendar.MINUTE, end % 60)
+            }
+            start < end -> {
+              set(Calendar.HOUR_OF_DAY, end / 60)
+              set(Calendar.MINUTE, end % 60)
+            }
+            currentMinutes >= start -> {
+              add(Calendar.DAY_OF_YEAR, 1)
+              set(Calendar.HOUR_OF_DAY, end / 60)
+              set(Calendar.MINUTE, end % 60)
+            }
+            else -> {
+              set(Calendar.HOUR_OF_DAY, end / 60)
+              set(Calendar.MINUTE, end % 60)
+            }
+          }
+        }
+      return endCalendar.timeInMillis
+    }
+
+    val extraDays = schedule.extraDays.coerceIn(0, MAX_SCHEDULE_EXTRA_DAYS)
+    val totalDuration = totalDurationMinutes(schedule)
+    val maxLookbackDays = (totalDuration / STANDARD_MAX_DURATION_MINUTES) + 1
+    val endOffsetFromStartDay = extraDays + (if (start >= end) 1 else 0)
+    var latestEndMillis: Long? = null
+
+    for (dayLookback in 0..maxLookbackDays) {
+      val startDateCal =
+        (calendar.clone() as Calendar).apply {
+          if (dayLookback > 0) add(Calendar.DAY_OF_YEAR, -dayLookback)
+        }
+      val startWeekday = Weekday.fromCalendarDay(startDateCal.get(Calendar.DAY_OF_WEEK))
+      if (!Weekday.isDaySelected(schedule.daysMask, startWeekday)) continue
+      val elapsedMinutes = dayLookback * STANDARD_MAX_DURATION_MINUTES + currentMinutes - start
+      if (elapsedMinutes in 0 until totalDuration) {
+        val candidateEnd =
+          (startDateCal.clone() as Calendar).apply {
+            add(Calendar.DAY_OF_YEAR, endOffsetFromStartDay)
+            set(Calendar.HOUR_OF_DAY, end / 60)
+            set(Calendar.MINUTE, end % 60)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+          }
+        val endMillis = candidateEnd.timeInMillis
+        if (latestEndMillis == null || endMillis > latestEndMillis) {
+          latestEndMillis = endMillis
+        }
+      }
+    }
+    return latestEndMillis
+  }
+
+  fun computeActiveScheduleRemainingMillis(
+    schedule: ScheduleEntity,
+    nowMillis: Long,
+    allowExtendedLockDuration: Boolean = true,
+  ): Long {
+    val endMillis =
+      computeActiveScheduleEndTimeMillis(schedule, nowMillis, allowExtendedLockDuration)
+        ?: return 0L
+    return (endMillis - nowMillis).coerceAtLeast(0L)
+  }
+
+  fun formatScheduleActiveUntilLabel(
+    schedule: ScheduleEntity,
+    nowMillis: Long = System.currentTimeMillis(),
+    allowExtendedLockDuration: Boolean = true,
+  ): String {
+    if (!schedule.isMultiDay) {
+      return "Until ${formatMinutesAsTime(schedule.endMinutes)}"
+    }
+    val endMillis =
+      computeActiveScheduleEndTimeMillis(schedule, nowMillis, allowExtendedLockDuration)
+        ?: return "Until ${formatMinutesAsTime(schedule.endMinutes)}"
+    val remainingDays = (endMillis - nowMillis).coerceAtLeast(0L) / 86_400_000L
+    val fmt =
+      if (remainingDays >= 7L) {
+        SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
+      } else {
+        SimpleDateFormat("EEE, h:mm a", Locale.getDefault())
+      }
+    return "Until ${fmt.format(Date(endMillis))}"
   }
 }

@@ -13,6 +13,16 @@ enum class AppFilterMode(val storageKey: String, val displayLabel: String) {
   }
 }
 
+enum class BlocklistBlockAction(val storageKey: String, val displayLabel: String) {
+  GO_HOME_AND_CLOSE("GO_HOME_AND_CLOSE", "Home & Close App"),
+  FULLSCREEN_POPUP("FULLSCREEN_POPUP", "Fullscreen Popup");
+
+  companion object {
+    fun fromStorageKey(key: String?): BlocklistBlockAction =
+      entries.firstOrNull { it.storageKey == key } ?: GO_HOME_AND_CLOSE
+  }
+}
+
 enum class AllowlistScope(val storageKey: String, val displayTitle: String) {
   LOCK_NOW("LOCK_NOW", "Lock Now"),
   SCHEDULED("SCHEDULED", "Scheduled"),
@@ -64,7 +74,10 @@ data class AppListEntity(
   val name: String,
   val isBlocklistMode: Boolean = false,
   val createdAtMillis: Long = System.currentTimeMillis(),
-)
+  val drawerSortMode: String = DrawerSortMode.CUSTOM.storageKey,
+) {
+  fun resolvedDrawerSortMode(): DrawerSortMode = DrawerSortMode.fromStorageKey(drawerSortMode)
+}
 
 @Entity(tableName = "allowed_apps", primaryKeys = ["packageName", "scope"])
 data class AllowedAppEntity(

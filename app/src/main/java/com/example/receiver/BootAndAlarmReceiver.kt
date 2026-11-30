@@ -42,6 +42,7 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
             appLists = appLists,
             lockNowSelectedListId = prefs.lockNowAppListId,
             defaultAppListId = prefs.defaultAppListId,
+            allowExtendedLockDuration = prefs.allowExtendedLockDuration,
           )
 
         ScreenLockController.syncKeyguardBiometricRestriction(
@@ -59,47 +60,68 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
           Intent.ACTION_MY_PACKAGE_REPLACED -> {
             if (activeState.isAnyLockActive) {
               LockSessionForegroundService.ensureRunning(context)
-              ScreenLockController.triggerImmediateLock(
-                context = context,
-                preferDeviceAdmin = prefs.preferDeviceAdminLock,
-                disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
-                cooldownMillis = prefs.cooldownMillis,
-                respectCooldown = false,
-              )
+              if (!activeState.isBlocklistMode) {
+                ScreenLockController.triggerImmediateLock(
+                  context = context,
+                  preferDeviceAdmin = prefs.preferDeviceAdminLock,
+                  disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+                  cooldownMillis = prefs.cooldownMillis,
+                  respectCooldown = false,
+                )
+              }
             }
             ScreenLockController.syncScheduleAlarms(
               context = context,
               schedules = schedules,
               lockAtScheduleStart = prefs.lockAtScheduleStart,
+              allowExtendedLockDuration = prefs.allowExtendedLockDuration,
             )
           }
           ACTION_SCHEDULE_START_LOCK -> {
             if (activeState.isAnyLockActive) {
               LockSessionForegroundService.ensureRunning(context)
-              ScreenLockController.triggerImmediateLock(
-                context = context,
-                preferDeviceAdmin = prefs.preferDeviceAdminLock,
-                disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
-                cooldownMillis = prefs.cooldownMillis,
-                respectCooldown = false,
-              )
+              if (!activeState.isBlocklistMode) {
+                val shouldDefer =
+                  prefs.delayScheduleLockUntilAppCloses &&
+                    ScreenLockController.isMainActivityForeground &&
+                    activeState.activeSchedule != null &&
+                    !activeState.isLockNowActive
+                if (shouldDefer) {
+                  ScreenLockController.setDeferredScheduleLockPending(true)
+                } else {
+                  ScreenLockController.triggerImmediateLock(
+                    context = context,
+                    preferDeviceAdmin = prefs.preferDeviceAdminLock,
+                    disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+                    cooldownMillis = prefs.cooldownMillis,
+                    respectCooldown = false,
+                  )
+                }
+              }
             }
             ScreenLockController.syncScheduleAlarms(
               context = context,
               schedules = schedules,
               lockAtScheduleStart = prefs.lockAtScheduleStart,
+              allowExtendedLockDuration = prefs.allowExtendedLockDuration,
             )
           }
           ACTION_SCHEDULE_REMINDER -> {
             val scheduleId = intent.getLongExtra(EXTRA_SCHEDULE_ID, -1L)
             val schedule = if (scheduleId > 0L) repo.getScheduleById(scheduleId) else null
-            if (schedule != null && schedule.enabled && schedule.reminderMinutesBefore > 0) {
+            if (
+              schedule != null &&
+                schedule.enabled &&
+                schedule.reminderMinutesBefore > 0 &&
+                (prefs.allowExtendedLockDuration || !schedule.isMultiDay)
+            ) {
               com.example.service.ScheduleReminderNotifier.showReminder(context, schedule)
             }
             ScreenLockController.syncScheduleAlarms(
               context = context,
               schedules = schedules,
               lockAtScheduleStart = prefs.lockAtScheduleStart,
+              allowExtendedLockDuration = prefs.allowExtendedLockDuration,
             )
           }
         }

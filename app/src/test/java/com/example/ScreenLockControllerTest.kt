@@ -63,4 +63,57 @@ class ScreenLockControllerTest {
     ShadowSystemClock.advanceBy(Duration.ofSeconds(3))
     assertTrue(ScreenLockController.enforceStrongAuthOnScreenOff(context))
   }
+
+  @Test
+  fun `drawer launch grace pauses briefly without changing cooldown and clears cleanly`() {
+    ScreenLockController.clearDrawerLaunchGrace()
+    assertFalse(ScreenLockController.isInDrawerLaunchGrace())
+
+    ScreenLockController.beginDrawerLaunchGrace("com.example.allowed", durationMs = 1800L)
+    assertTrue(ScreenLockController.isInDrawerLaunchGrace())
+
+    ShadowSystemClock.advanceBy(Duration.ofMillis(1200))
+    assertTrue(ScreenLockController.isInDrawerLaunchGrace())
+
+    ShadowSystemClock.advanceBy(Duration.ofMillis(700))
+    assertFalse(ScreenLockController.isInDrawerLaunchGrace())
+
+    ScreenLockController.beginDrawerLaunchGrace("com.example.allowed", durationMs = 1800L)
+    assertTrue(ScreenLockController.isInDrawerLaunchGrace())
+    ScreenLockController.clearDrawerLaunchGrace()
+    assertFalse(ScreenLockController.isInDrawerLaunchGrace())
+  }
+
+  @Test
+  fun `deferred schedule lock does not fire while MainActivity is foreground`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    val admin = ComponentName(context, VaultLockDeviceAdminReceiver::class.java)
+    shadowOf(dpm).setActiveAdmin(admin)
+    shadowOf(pm).setIsInteractive(true)
+
+    ScreenLockController.setDeferredScheduleLockPending(true)
+    ScreenLockController.isMainActivityForeground = true
+    assertFalse(
+      ScreenLockController.tryConsumeAndTriggerDeferredScheduleLock(
+        context = context,
+        preferDeviceAdmin = true,
+        disableFaceUnlock = false,
+        cooldownMillis = 1500L,
+      )
+    )
+    assertTrue(ScreenLockController.isDeferredScheduleLockPending())
+
+    ScreenLockController.isMainActivityForeground = false
+    assertTrue(
+      ScreenLockController.tryConsumeAndTriggerDeferredScheduleLock(
+        context = context,
+        preferDeviceAdmin = true,
+        disableFaceUnlock = false,
+        cooldownMillis = 1500L,
+      )
+    )
+    assertFalse(ScreenLockController.isDeferredScheduleLockPending())
+  }
 }

@@ -4,6 +4,8 @@ import android.app.KeyguardManager
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -48,6 +50,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -74,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.VaultLockApp
+import com.example.data.AllowlistScope
 import com.example.data.InstalledAppInfo
 import com.example.data.VaultLockPreferences
 import com.example.domain.ActiveLockState
@@ -102,6 +106,16 @@ import kotlinx.coroutines.launch
 class AllowedLauncherActivity : ComponentActivity() {
 
   private var openDeactivatePrompt by mutableStateOf(false)
+  private var previewListId by mutableStateOf<Long?>(null)
+  private var forcePreview by mutableStateOf(false)
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private var pendingFinishAfterLaunch = false
+  private val delayedFinishRunnable = Runnable {
+    if (pendingFinishAfterLaunch && !isFinishing && !isDestroyed) {
+      pendingFinishAfterLaunch = false
+      finish()
+    }
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -113,6 +127,8 @@ class AllowedLauncherActivity : ComponentActivity() {
     }
 
     openDeactivatePrompt = intent?.getBooleanExtra(EXTRA_PROMPT_DEACTIVATE, false) == true
+    previewListId = intent?.getLongExtra(EXTRA_PREVIEW_LIST_ID, -1L)?.takeIf { it > 0L }
+    forcePreview = intent?.getBooleanExtra(EXTRA_PREVIEW_FORCE, false) == true
 
     val app = application as VaultLockApp
     setContent {
@@ -126,9 +142,11 @@ class AllowedLauncherActivity : ComponentActivity() {
       ) {
         AllowedDrawerContent(
           app = app,
+          previewListId = previewListId,
+          forcePreview = forcePreview,
           autoOpenDeactivateDialog = openDeactivatePrompt,
           onConsumedAutoDeactivate = { openDeactivatePrompt = false },
-          onLaunchPackage = { pkg -> launchPackageCleanly(app, pkg) },
+          onLaunchPackage = { pkg, profileListId -> launchPackageCleanly(app, pkg, profileListId) },
           onLaunchDialer = { launchDialerCleanly() },
           onDeactivatedAll = { finishAfterDeactivation() },
           onClose = { finish() },
@@ -140,29 +158,48 @@ class AllowedLauncherActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    pendingFinishAfterLaunch = false
+    mainHandler.removeCallbacks(delayedFinishRunnable)
+    previewListId = intent.getLongExtra(EXTRA_PREVIEW_LIST_ID, -1L).takeIf { it > 0L }
+    forcePreview = intent.getBooleanExtra(EXTRA_PREVIEW_FORCE, false)
     if (intent.getBooleanExtra(EXTRA_PROMPT_DEACTIVATE, false)) {
       openDeactivatePrompt = true
     }
   }
 
-  override fun onResume() {
-    super.onResume()
+  override fun onStart() {
+    super.onStart()
     isDrawerVisible = true
+    pendingFinishAfterLaunch = false
+    mainHandler.removeCallbacks(delayedFinishRunnable)
   }
 
-  override fun onPause() {
+  override fun onStop() {
     isDrawerVisible = false
-    super.onPause()
+    super.onStop()
+    if (pendingFinishAfterLaunch) {
+      pendingFinishAfterLaunch = false
+      mainHandler.removeCallbacks(delayedFinishRunnable)
+      if (!isFinishing && !isDestroyed) {
+        finish()
+      }
+    }
   }
 
-  private fun launchPackageCleanly(app: VaultLockApp, packageName: String) {
+  override fun onDestroy() {
+    mainHandler.removeCallbacksAndMessages(null)
+    super.onDestroy()
+  }
+
+  private fun launchPackageCleanly(app: VaultLockApp, packageName: String, profileListId: Long) {
     val launchIntent = packageManager.getLaunchIntentForPackage(packageName) ?: return
     launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
     launchWithOptionalKeyguardDismiss(
       intent = launchIntent,
+      targetPackage = packageName,
       onLaunched = {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-          app.repository.recordDrawerAppLaunch(packageName)
+          app.repository.recordDrawerAppLaunch(profileListId, packageName)
         }
       },
     )
@@ -170,7 +207,7 @@ class AllowedLauncherActivity : ComponentActivity() {
 
   private fun launchDialerCleanly() {
     val dialIntent = Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    launchWithOptionalKeyguardDismiss(dialIntent)
+    launchWithOptionalKeyguardDismiss(intent = dialIntent, targetPackage = null)
   }
 
   private fun finishAfterDeactivation() {
@@ -200,39 +237,57 @@ class AllowedLauncherActivity : ComponentActivity() {
 
   private fun launchWithOptionalKeyguardDismiss(
     intent: Intent,
+    targetPackage: String?,
     onLaunched: () -> Unit = {},
   ) {
+    ScreenLockController.beginDrawerLaunchGrace(targetPackage = targetPackage, durationMs = 1800L)
+
+    fun startAndDeferFinish() {
+      ScreenLockController.beginDrawerLaunchGrace(targetPackage = targetPackage, durationMs = 1800L)
+      onLaunched()
+      val started = runCatching {
+        startActivity(intent)
+        true
+      }.getOrDefault(false)
+      if (started) {
+        pendingFinishAfterLaunch = true
+        mainHandler.removeCallbacks(delayedFinishRunnable)
+        mainHandler.postDelayed(delayedFinishRunnable, 1200L)
+      } else {
+        pendingFinishAfterLaunch = false
+        ScreenLockController.clearDrawerLaunchGrace()
+      }
+    }
+
     val km = getSystemService(KeyguardManager::class.java)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && km?.isKeyguardLocked == true) {
       km.requestDismissKeyguard(
         this,
         object : KeyguardManager.KeyguardDismissCallback() {
           override fun onDismissSucceeded() {
-            onLaunched()
-            runCatching { startActivity(intent) }
-            finish()
+            startAndDeferFinish()
           }
 
           override fun onDismissCancelled() {
-            // Stay in drawer if user cancelled unlock
+            pendingFinishAfterLaunch = false
+            mainHandler.removeCallbacks(delayedFinishRunnable)
+            ScreenLockController.clearDrawerLaunchGrace()
           }
 
           override fun onDismissError() {
-            onLaunched()
-            runCatching { startActivity(intent) }
-            finish()
+            startAndDeferFinish()
           }
         },
       )
     } else {
-      onLaunched()
-      runCatching { startActivity(intent) }
-      finish()
+      startAndDeferFinish()
     }
   }
 
   companion object {
     const val EXTRA_PROMPT_DEACTIVATE = "extra_prompt_deactivate"
+    const val EXTRA_PREVIEW_LIST_ID = "extra_preview_list_id"
+    const val EXTRA_PREVIEW_FORCE = "extra_preview_force"
 
     @Volatile
     var isDrawerVisible: Boolean = false
@@ -243,9 +298,11 @@ class AllowedLauncherActivity : ComponentActivity() {
 @Composable
 private fun AllowedDrawerContent(
   app: VaultLockApp,
+  previewListId: Long?,
+  forcePreview: Boolean,
   autoOpenDeactivateDialog: Boolean,
   onConsumedAutoDeactivate: () -> Unit,
-  onLaunchPackage: (String) -> Unit,
+  onLaunchPackage: (String, Long) -> Unit,
   onLaunchDialer: () -> Unit,
   onDeactivatedAll: () -> Unit,
   onClose: () -> Unit,
@@ -253,6 +310,8 @@ private fun AllowedDrawerContent(
   val scope = rememberCoroutineScope()
   var scopedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
   var activeState by remember { mutableStateOf(ActiveLockState()) }
+  var isLoadingDrawerApps by remember { mutableStateOf(true) }
+  var isPreviewMode by remember { mutableStateOf(false) }
   var searchQuery by remember { mutableStateOf("") }
   var refreshTrigger by remember { mutableIntStateOf(0) }
   var openedFolderId by remember { mutableStateOf<Long?>(null) }
@@ -264,19 +323,35 @@ private fun AllowedDrawerContent(
 
   val preferences by
     app.repository.preferencesFlow.collectAsStateWithLifecycle(initialValue = VaultLockPreferences())
-  val drawerFolders by
+  val allAppLists by
+    app.repository.observeAppLists().collectAsStateWithLifecycle(initialValue = emptyList())
+  val allDrawerFolders by
     app.repository.observeDrawerFolders().collectAsStateWithLifecycle(initialValue = emptyList())
-  val drawerConfigsList by
+  val allDrawerConfigs by
     app.repository.observeDrawerAppConfigs().collectAsStateWithLifecycle(initialValue = emptyList())
+
+  val activeProfileListId = activeState.activeListId ?: 0L
+  val drawerFolders =
+    remember(allDrawerFolders, activeProfileListId) {
+      allDrawerFolders.filter { it.appListId == activeProfileListId }
+    }
   val drawerConfigsMap =
-    remember(drawerConfigsList) { drawerConfigsList.associateBy { it.packageName } }
+    remember(allDrawerConfigs, activeProfileListId) {
+      allDrawerConfigs.filter { it.appListId == activeProfileListId }.associateBy { it.packageName }
+    }
 
   val hasPassword = preferences.hasDeactivationPassword
   val allowEmergencyAndKeyboards = preferences.allowEmergencyAndKeyboards
-  val sortMode = preferences.drawerSortMode
+  val sortMode =
+    remember(allAppLists, activeProfileListId, preferences.drawerSortMode) {
+      allAppLists.firstOrNull { it.id == activeProfileListId }?.resolvedDrawerSortMode()
+        ?: preferences.drawerSortMode
+    }
 
-  LaunchedEffect(refreshTrigger) {
-    val allApps = app.installedAppsRepository.loadLaunchableApps()
+  LaunchedEffect(refreshTrigger, previewListId, forcePreview) {
+    if (scopedApps.isEmpty()) {
+      isLoadingDrawerApps = true
+    }
     while (isActive) {
       val now = System.currentTimeMillis()
       val session = app.repository.getLockSession()
@@ -293,11 +368,48 @@ private fun AllowedDrawerContent(
           appLists = appLists,
           lockNowSelectedListId = prefs.lockNowAppListId,
           defaultAppListId = prefs.defaultAppListId,
+          allowExtendedLockDuration = prefs.allowExtendedLockDuration,
         )
-      activeState = evaluated
 
-      val scopePackages = app.repository.getAllowedPackages(evaluated.effectiveAllowlistScopeKey)
-      scopedApps = allApps.filter { scopePackages.contains(it.packageName) }
+      val listsById = appLists.associateBy { it.id }
+      val previewList =
+        when {
+          forcePreview && previewListId != null -> listsById[previewListId]
+          !evaluated.isAnyLockActive ->
+            previewListId?.let { listsById[it] }
+              ?: prefs.lockNowAppListId?.let { listsById[it] }
+              ?: prefs.defaultAppListId?.let { listsById[it] }
+              ?: appLists.firstOrNull()
+          else -> null
+        }
+
+      val effectiveState =
+        if (previewList != null) {
+          evaluated.copy(
+            effectiveAllowlistScope =
+              if (previewList.isBlocklistMode) AllowlistScope.LOCK_NOW_BLOCKED
+              else AllowlistScope.LOCK_NOW,
+            effectiveAllowlistScopeKey = AllowlistScope.listScopeKey(previewList.id),
+            isBlocklistMode = previewList.isBlocklistMode,
+            activeListId = previewList.id,
+            activeListName = previewList.name,
+          )
+        } else {
+          evaluated
+        }
+
+      isPreviewMode = previewList != null || !evaluated.isAnyLockActive
+      activeState = effectiveState
+
+      val scopePackages = app.repository.getAllowedPackages(effectiveState.effectiveAllowlistScopeKey)
+      scopedApps =
+        if (!effectiveState.isBlocklistMode) {
+          app.installedAppsRepository.loadLaunchableAppsForPackages(scopePackages)
+        } else {
+          val allApps = app.installedAppsRepository.loadLaunchableApps()
+          allApps.filter { scopePackages.contains(it.packageName) }
+        }
+      isLoadingDrawerApps = false
 
       val nextMinuteWait = (60_000L - (now % 60_000L) + 150L).coerceIn(500L, 15_000L)
       val sessionEndWait =
@@ -458,7 +570,7 @@ private fun AllowedDrawerContent(
                   else "Allagí • Allowed Apps",
                 style = MaterialTheme.typography.titleLarge,
               )
-              DrawerStatusSubtitle(activeState = activeState)
+              DrawerStatusSubtitle(activeState = activeState, isPreviewMode = isPreviewMode)
             }
           }
           IconButton(onClick = onClose, modifier = Modifier.testTag("close_drawer_button")) {
@@ -570,7 +682,38 @@ private fun AllowedDrawerContent(
           }
         }
 
-        if (activeState.isBlocklistMode) {
+        if (isLoadingDrawerApps && scopedApps.isEmpty()) {
+          Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth().testTag("drawer_loading_card"),
+          ) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(24.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Text(
+                text =
+                  if (activeState.isBlocklistMode) "Loading blocked apps..."
+                  else "Loading allowed apps...",
+                style = MaterialTheme.typography.titleMedium,
+              )
+              LinearProgressIndicator(
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(999.dp))
+                    .testTag("drawer_loading_progress"),
+              )
+              Text(
+                text = "Preparing your drawer layout",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        } else if (activeState.isBlocklistMode) {
           Surface(
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
@@ -725,7 +868,7 @@ private fun AllowedDrawerContent(
               ) { appInfo ->
                 DrawerAppTile(
                   appInfo = appInfo,
-                  onClick = { onLaunchPackage(appInfo.packageName) },
+                  onClick = { onLaunchPackage(appInfo.packageName, activeProfileListId) },
                   modifier = Modifier.animateItem(),
                 )
               }
@@ -786,7 +929,7 @@ private fun AllowedDrawerContent(
                   is DrawerTopItem.AppItem ->
                     DrawerAppTile(
                       appInfo = topItem.app,
-                      onClick = { onLaunchPackage(topItem.app.packageName) },
+                      onClick = { onLaunchPackage(topItem.app.packageName, activeProfileListId) },
                       modifier = Modifier.animateItem(),
                     )
                 }
@@ -860,7 +1003,7 @@ private fun AllowedDrawerContent(
                 ) { appInfo ->
                   HiddenDrawerAppTile(
                     appInfo = appInfo,
-                    onLaunch = { onLaunchPackage(appInfo.packageName) },
+                    onLaunch = { onLaunchPackage(appInfo.packageName, activeProfileListId) },
                     modifier = Modifier.animateItem(),
                   )
                 }
@@ -1085,10 +1228,19 @@ private fun HiddenDrawerAppTile(
 }
 
 @Composable
-private fun DrawerStatusSubtitle(activeState: ActiveLockState) {
+private fun DrawerStatusSubtitle(
+  activeState: ActiveLockState,
+  isPreviewMode: Boolean = false,
+) {
   val statusLabel by
-    produceState(initialValue = "Allowed Apps Drawer", key1 = activeState) {
-      if (activeState.isLockNowActive) {
+    produceState(
+      initialValue = "Allowed Apps Drawer",
+      key1 = activeState,
+      key2 = isPreviewMode,
+    ) {
+      if (isPreviewMode && activeState.activeListName != null) {
+        value = "Preview • ${activeState.activeListName}"
+      } else if (activeState.isLockNowActive) {
         while (true) {
           val rem = (activeState.lockNowEndTimeMillis - System.currentTimeMillis()).coerceAtLeast(0L)
           value =
@@ -1104,7 +1256,7 @@ private fun DrawerStatusSubtitle(activeState: ActiveLockState) {
             if (activeState.isBlocklistMode) "$base • Specific Blocking"
             else "$base Active"
           } else {
-            "Allowed Apps Preview"
+            activeState.activeListName?.let { "Preview • $it" } ?: "Allowed Apps Preview"
           }
       }
     }

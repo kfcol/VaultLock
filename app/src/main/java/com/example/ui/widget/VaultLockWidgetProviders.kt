@@ -15,7 +15,6 @@ import com.example.domain.ActiveLockState
 import com.example.domain.LockEvaluator
 import com.example.domain.formatDurationCompact
 import com.example.domain.formatDurationHuman
-import com.example.domain.formatMinutesAsTime
 import com.example.domain.formatRemainingMillis
 import com.example.receiver.WidgetLockReceiver
 import com.example.service.VaultLockTileService
@@ -53,19 +52,34 @@ object VaultLockWidgetUpdater {
         appLists = appLists,
         lockNowSelectedListId = prefs.lockNowAppListId,
         defaultAppListId = prefs.defaultAppListId,
+        allowExtendedLockDuration = prefs.allowExtendedLockDuration,
       )
 
     val manager = AppWidgetManager.getInstance(appContext)
     val compactIds =
       manager.getAppWidgetIds(ComponentName(appContext, CompactLockWidgetProvider::class.java))
     for (widgetId in compactIds) {
-      updateCompactWidget(appContext, manager, widgetId, activeState, now)
+      updateCompactWidget(
+        context = appContext,
+        manager = manager,
+        appWidgetId = widgetId,
+        activeState = activeState,
+        nowMillis = now,
+        allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+      )
     }
 
     val wideIds =
       manager.getAppWidgetIds(ComponentName(appContext, WideLockWidgetProvider::class.java))
     for (widgetId in wideIds) {
-      updateWideWidget(appContext, manager, widgetId, activeState, now)
+      updateWideWidget(
+        context = appContext,
+        manager = manager,
+        appWidgetId = widgetId,
+        activeState = activeState,
+        nowMillis = now,
+        allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+      )
     }
 
     runCatching {
@@ -84,9 +98,15 @@ object VaultLockWidgetUpdater {
     appWidgetId: Int,
     activeState: ActiveLockState,
     nowMillis: Long,
+    allowExtendedLockDuration: Boolean,
   ) {
     val views = RemoteViews(context.packageName, R.layout.widget_compact_lock)
     val config = WidgetConfigStore.getConfig(context, appWidgetId)
+    val effectiveDuration =
+      WidgetConfigStore.resolveEffectiveDurationMinutes(
+        configuredMinutes = config.durationMinutes,
+        allowExtendedDuration = allowExtendedLockDuration,
+      )
 
     if (activeState.isAnyLockActive) {
       val rem = (activeState.lockNowEndTimeMillis - nowMillis).coerceAtLeast(0L)
@@ -112,11 +132,11 @@ object VaultLockWidgetUpdater {
         WidgetTapMode.INSTANT_LOCK -> {
           views.setTextViewText(
             R.id.widget_label,
-            formatDurationCompact(config.durationMinutes),
+            formatDurationCompact(effectiveDuration),
           )
           views.setOnClickPendingIntent(
             R.id.widget_root,
-            buildInstantLockPendingIntent(context, appWidgetId, config.durationMinutes),
+            buildInstantLockPendingIntent(context, appWidgetId, effectiveDuration),
           )
         }
       }
@@ -131,9 +151,15 @@ object VaultLockWidgetUpdater {
     appWidgetId: Int,
     activeState: ActiveLockState,
     nowMillis: Long,
+    allowExtendedLockDuration: Boolean,
   ) {
     val views = RemoteViews(context.packageName, R.layout.widget_wide_lock)
     val config = WidgetConfigStore.getConfig(context, appWidgetId)
+    val effectiveDuration =
+      WidgetConfigStore.resolveEffectiveDurationMinutes(
+        configuredMinutes = config.durationMinutes,
+        allowExtendedDuration = allowExtendedLockDuration,
+      )
 
     if (activeState.isAnyLockActive) {
       views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.widget_bg_active)
@@ -151,8 +177,17 @@ object VaultLockWidgetUpdater {
         )
         views.setTextViewText(
           R.id.widget_subtitle,
-          if (sched != null) "Until ${formatMinutesAsTime(sched.endMinutes)} • Allowed Apps"
-          else "Tap for Allowed Apps",
+          if (sched != null) {
+            val untilText =
+              LockEvaluator.formatScheduleActiveUntilLabel(
+                sched,
+                nowMillis,
+                allowExtendedLockDuration,
+              )
+            "$untilText • Allowed Apps"
+          } else {
+            "Tap for Allowed Apps"
+          },
         )
       }
       views.setOnClickPendingIntent(
@@ -175,13 +210,13 @@ object VaultLockWidgetUpdater {
         WidgetTapMode.INSTANT_LOCK -> {
           views.setTextViewText(
             R.id.widget_title,
-            "Lock ${formatDurationHuman(config.durationMinutes)}",
+            "Lock ${formatDurationHuman(effectiveDuration)}",
           )
           views.setTextViewText(R.id.widget_subtitle, "One-tap screen focus lock")
           views.setTextViewText(R.id.widget_action_pill, "Lock")
           views.setOnClickPendingIntent(
             R.id.widget_root,
-            buildInstantLockPendingIntent(context, appWidgetId, config.durationMinutes),
+            buildInstantLockPendingIntent(context, appWidgetId, effectiveDuration),
           )
         }
       }

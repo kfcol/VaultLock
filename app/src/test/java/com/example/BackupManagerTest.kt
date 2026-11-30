@@ -4,6 +4,7 @@ import com.example.data.AllowlistScope
 import com.example.data.AllowedAppEntity
 import com.example.data.AppFilterMode
 import com.example.data.AppListEntity
+import com.example.data.BlocklistBlockAction
 import com.example.data.DrawerAppConfigEntity
 import com.example.data.DrawerFolderEntity
 import com.example.data.DrawerSortMode
@@ -52,12 +53,20 @@ class BackupManagerTest {
             baselineDailyUsageMillis = 12_345_000L,
             baselineRecordedAtMillis = 1_794_000_000_000L,
             delayScheduleLockUntilAppCloses = true,
+            requirePasswordToDisableActiveSchedule = false,
             defaultAppListId = 10L,
             lockNowAppListId = 11L,
+            blocklistBlockAction = BlocklistBlockAction.FULLSCREEN_POPUP,
           ),
         appLists =
           listOf(
-            AppListEntity(id = 10L, name = "Essentials", isBlocklistMode = false, createdAtMillis = 111L),
+            AppListEntity(
+              id = 10L,
+              name = "Essentials",
+              isBlocklistMode = false,
+              createdAtMillis = 111L,
+              drawerSortMode = DrawerSortMode.MOST_USED.storageKey,
+            ),
             AppListEntity(id = 11L, name = "Distractions", isBlocklistMode = true, createdAtMillis = 222L),
           ),
         schedules =
@@ -68,6 +77,7 @@ class BackupManagerTest {
               daysMask = Weekday.WEEKDAYS_MASK,
               startMinutes = 22 * 60,
               endMinutes = 6 * 60 + 30,
+              extraDays = 2,
               enabled = true,
               lockAtStart = false,
               reminderMinutesBefore = 20,
@@ -84,11 +94,12 @@ class BackupManagerTest {
           ),
         drawerFolders =
           listOf(
-            DrawerFolderEntity(id = 3L, name = "Utilities", sortOrder = 0, isHidden = true)
+            DrawerFolderEntity(id = 3L, appListId = 10L, name = "Utilities", sortOrder = 0, isHidden = true)
           ),
         drawerAppConfigs =
           listOf(
             DrawerAppConfigEntity(
+              appListId = 10L,
               packageName = "com.example.notes",
               sortOrder = 0,
               folderId = 3L,
@@ -97,6 +108,7 @@ class BackupManagerTest {
               lastLaunchedAtMillis = 9999L,
             ),
             DrawerAppConfigEntity(
+              appListId = 10L,
               packageName = "com.example.alarm",
               sortOrder = 1,
               folderId = null,
@@ -148,17 +160,21 @@ class BackupManagerTest {
     assertEquals(12_345_000L, parsed.preferences.baselineDailyUsageMillis)
     assertEquals(1_794_000_000_000L, parsed.preferences.baselineRecordedAtMillis)
     assertTrue(parsed.preferences.delayScheduleLockUntilAppCloses)
+    assertFalse(parsed.preferences.requirePasswordToDisableActiveSchedule)
     assertEquals(10L, parsed.preferences.defaultAppListId)
     assertEquals(11L, parsed.preferences.lockNowAppListId)
+    assertEquals(BlocklistBlockAction.FULLSCREEN_POPUP, parsed.preferences.blocklistBlockAction)
 
     assertEquals(2, parsed.appLists.size)
     assertEquals("Essentials", parsed.appLists[0].name)
     assertFalse(parsed.appLists[0].isBlocklistMode)
+    assertEquals(DrawerSortMode.MOST_USED, parsed.appLists[0].resolvedDrawerSortMode())
     assertEquals("Distractions", parsed.appLists[1].name)
     assertTrue(parsed.appLists[1].isBlocklistMode)
 
     assertEquals(1, parsed.schedules.size)
     assertEquals("Sleep Vault", parsed.schedules[0].label)
+    assertEquals(2, parsed.schedules[0].extraDays)
     assertTrue(parsed.schedules[0].isBlocklistMode)
     assertEquals(11L, parsed.schedules[0].appListId)
     assertEquals(1_793_000_000_000L, parsed.schedules[0].enabledSinceMillis)
@@ -168,10 +184,12 @@ class BackupManagerTest {
     assertEquals(AllowlistScope.listScopeKey(11L), parsed.allowedApps[1].scope)
 
     assertEquals(1, parsed.drawerFolders.size)
+    assertEquals(10L, parsed.drawerFolders[0].appListId)
     assertEquals("Utilities", parsed.drawerFolders[0].name)
     assertTrue(parsed.drawerFolders[0].isHidden)
 
     assertEquals(2, parsed.drawerAppConfigs.size)
+    assertEquals(10L, parsed.drawerAppConfigs[0].appListId)
     assertEquals(3L, parsed.drawerAppConfigs[0].folderId)
     assertNull(parsed.drawerAppConfigs[1].folderId)
     assertTrue(parsed.drawerAppConfigs[1].isHidden)
@@ -199,6 +217,8 @@ class BackupManagerTest {
     assertEquals(2, v2Result.backupVersion)
     assertTrue(v2Result.appLists.isEmpty())
     assertEquals(1, v2Result.allowedApps.size)
+    assertTrue(v2Result.preferences.requirePasswordToDisableActiveSchedule)
+    assertEquals(BlocklistBlockAction.GO_HOME_AND_CLOSE, v2Result.preferences.blocklistBlockAction)
 
     assertTrue(BackupManager.parseFromJson("{not-json").isFailure)
     assertTrue(BackupManager.parseFromJson("""{"backupVersion": 999}""").isFailure)

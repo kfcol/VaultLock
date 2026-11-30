@@ -17,14 +17,16 @@ enum class DrawerSortMode(val storageKey: String, val displayLabel: String) {
 @Entity(tableName = "drawer_folders")
 data class DrawerFolderEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+  val appListId: Long = 0L,
   val name: String,
   val sortOrder: Int = 0,
   val isHidden: Boolean = false,
 )
 
-@Entity(tableName = "drawer_app_configs")
+@Entity(tableName = "drawer_app_configs", primaryKeys = ["appListId", "packageName"])
 data class DrawerAppConfigEntity(
-  @PrimaryKey val packageName: String,
+  val appListId: Long = 0L,
+  val packageName: String,
   val sortOrder: Int = Int.MAX_VALUE,
   val folderId: Long? = null,
   val isHidden: Boolean = false,

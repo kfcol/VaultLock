@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AllowlistScope
+import com.example.data.DrawerSortMode
 import com.example.data.UserPreferencesRepository
 import com.example.data.VaultLockDatabase
 import com.example.data.VaultLockRepository
@@ -85,6 +86,7 @@ class AppUpgradePreservationTest {
             VaultLockDatabase.MIGRATION_3_4,
             VaultLockDatabase.MIGRATION_4_5,
             VaultLockDatabase.MIGRATION_5_6,
+            VaultLockDatabase.MIGRATION_6_7,
           )
           .allowMainThreadQueries()
           .build()
@@ -138,6 +140,137 @@ class AppUpgradePreservationTest {
       } finally {
         prefsRepo.setAllowEmergencyAndKeyboards(true)
         db.close()
+      }
+    }
+
+  @Test
+  fun `migrating Room database from v6 to v7 scopes existing drawer folders and configs to primary allowlist`() =
+    runBlocking {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val dbName = "upgrade_v6_test_${System.nanoTime()}.db"
+      val helper =
+        object : SQLiteOpenHelper(context, dbName, null, 6) {
+          override fun onCreate(db: SQLiteDatabase) {
+            db.execSQL(
+              """
+              CREATE TABLE IF NOT EXISTS `allowed_apps` (
+                `packageName` TEXT NOT NULL,
+                `scope` TEXT NOT NULL,
+                `addedAtMillis` INTEGER NOT NULL,
+                PRIMARY KEY(`packageName`, `scope`)
+              )
+              """.trimIndent()
+            )
+            db.execSQL(
+              """
+              CREATE TABLE IF NOT EXISTS `schedules` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `label` TEXT NOT NULL,
+                `daysMask` INTEGER NOT NULL,
+                `startMinutes` INTEGER NOT NULL,
+                `endMinutes` INTEGER NOT NULL,
+                `enabled` INTEGER NOT NULL,
+                `lockAtStart` INTEGER NOT NULL,
+                `reminderMinutesBefore` INTEGER NOT NULL DEFAULT 0,
+                `useCustomAllowlist` INTEGER NOT NULL DEFAULT 0,
+                `isBlocklistMode` INTEGER NOT NULL DEFAULT 0,
+                `enabledSinceMillis` INTEGER NOT NULL DEFAULT 0,
+                `appListId` INTEGER
+              )
+              """.trimIndent()
+            )
+            db.execSQL(
+              """
+              CREATE TABLE IF NOT EXISTS `lock_session` (
+                `id` INTEGER NOT NULL,
+                `endTimeMillis` INTEGER NOT NULL,
+                `startedAtMillis` INTEGER NOT NULL,
+                `durationMinutes` INTEGER NOT NULL,
+                PRIMARY KEY(`id`)
+              )
+              """.trimIndent()
+            )
+            db.execSQL(
+              """
+              CREATE TABLE IF NOT EXISTS `drawer_folders` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `name` TEXT NOT NULL,
+                `sortOrder` INTEGER NOT NULL,
+                `isHidden` INTEGER NOT NULL DEFAULT 0
+              )
+              """.trimIndent()
+            )
+            db.execSQL(
+              """
+              CREATE TABLE IF NOT EXISTS `drawer_app_configs` (
+                `packageName` TEXT NOT NULL,
+                `sortOrder` INTEGER NOT NULL,
+                `folderId` INTEGER,
+                `isHidden` INTEGER NOT NULL,
+                `launchCount` INTEGER NOT NULL,
+                `lastLaunchedAtMillis` INTEGER NOT NULL,
+                PRIMARY KEY(`packageName`)
+              )
+              """.trimIndent()
+            )
+            db.execSQL(
+              """
+              CREATE TABLE IF NOT EXISTS `lock_day_stats` (
+                `dayKey` TEXT NOT NULL,
+                `lockedMillis` INTEGER NOT NULL,
+                `completedSessions` INTEGER NOT NULL,
+                `blockedAttempts` INTEGER NOT NULL,
+                `hadLockSuccess` INTEGER NOT NULL,
+                PRIMARY KEY(`dayKey`)
+              )
+              """.trimIndent()
+            )
+            db.execSQL(
+              """
+              CREATE TABLE IF NOT EXISTS `app_lists` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `name` TEXT NOT NULL,
+                `isBlocklistMode` INTEGER NOT NULL DEFAULT 0,
+                `createdAtMillis` INTEGER NOT NULL DEFAULT 0
+              )
+              """.trimIndent()
+            )
+            db.execSQL(
+              "INSERT INTO `app_lists` (`id`, `name`, `isBlocklistMode`, `createdAtMillis`) VALUES (5, 'Work', 0, 1000)"
+            )
+            db.execSQL(
+              "INSERT INTO `drawer_folders` (`id`, `name`, `sortOrder`, `isHidden`) VALUES (1, 'Tools', 0, 0)"
+            )
+            db.execSQL(
+              "INSERT INTO `drawer_app_configs` (`packageName`, `sortOrder`, `folderId`, `isHidden`, `launchCount`, `lastLaunchedAtMillis`) VALUES ('com.example.notes', 0, 1, 0, 3, 2000)"
+            )
+          }
+
+          override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+      helper.writableDatabase.close()
+
+      val migratedDb =
+        Room.databaseBuilder(context, VaultLockDatabase::class.java, dbName)
+          .addMigrations(VaultLockDatabase.MIGRATION_6_7)
+          .allowMainThreadQueries()
+          .build()
+
+      try {
+        val dao = migratedDb.vaultLockDao()
+        val lists = dao.getAllAppLists()
+        val folders = dao.getDrawerFolders()
+        val configs = dao.getDrawerAppConfigs()
+        assertEquals(1, lists.size)
+        assertEquals(DrawerSortMode.CUSTOM, lists.first().resolvedDrawerSortMode())
+        assertEquals(1, folders.size)
+        assertEquals(5L, folders.first().appListId)
+        assertEquals(1, configs.size)
+        assertEquals(5L, configs.first().appListId)
+        assertEquals(1L, configs.first().folderId)
+      } finally {
+        migratedDb.close()
+        context.deleteDatabase(dbName)
       }
     }
 }

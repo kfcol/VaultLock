@@ -73,13 +73,13 @@ import com.example.data.AllowlistScope
 import com.example.data.AppFilterMode
 import com.example.data.VaultLockPreferences
 import com.example.domain.ActiveLockState
+import com.example.domain.DEFAULT_QUICK_LOCK_DURATION_MINUTES
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
 import com.example.domain.LockEvaluator
 import com.example.domain.PermissionStatusHelper
 import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import com.example.domain.formatDurationCompact
 import com.example.domain.formatDurationHuman
-import com.example.domain.formatMinutesAsTime
 import com.example.domain.formatRemainingMillis
 import com.example.service.LockSessionForegroundService
 import com.example.service.ScreenLockController
@@ -172,18 +172,12 @@ private fun QuickLockPopupContent(
   var emergencyCount by remember { mutableIntStateOf(0) }
   var loaded by remember { mutableStateOf(false) }
 
-  var selectedMinutes by remember {
-    mutableIntStateOf(
-      if (prefillDurationMinutes > 0) prefillDurationMinutes.coerceIn(1, maxDuration) else 30
-    )
-  }
+  var selectedMinutes by remember { mutableIntStateOf(DEFAULT_QUICK_LOCK_DURATION_MINUTES) }
   val presets =
     remember(prefs.customDurationPresets, maxDuration) {
       prefs.customDurationPresets.filter { it in 1..maxDuration }.ifEmpty { listOf(15, 30, 60) }
     }
-  var showCustomEditor by remember {
-    mutableStateOf(prefillDurationMinutes > 0 && prefillDurationMinutes !in presets)
-  }
+  var showCustomEditor by remember { mutableStateOf(false) }
   var showZeroAllowedWarning by remember { mutableStateOf(triggerZeroWarningOnLaunch) }
   var showFirstLockDialog by remember { mutableStateOf(false) }
 
@@ -193,6 +187,22 @@ private fun QuickLockPopupContent(
     val schedules = app.repository.getEnabledSchedules()
     val currentLists = app.repository.getAppLists()
     val currentPrefs = app.repository.getPreferences()
+    val currentMax =
+      if (currentPrefs.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
+      else STANDARD_MAX_DURATION_MINUTES
+    val currentPresets =
+      currentPrefs.customDurationPresets.filter { it in 1..currentMax }.ifEmpty { listOf(15, 30, 60) }
+    val resolvedTarget =
+      if (prefillDurationMinutes > 0) {
+        WidgetConfigStore.resolveEffectiveDurationMinutes(
+          configuredMinutes = prefillDurationMinutes,
+          allowExtendedDuration = currentPrefs.allowExtendedLockDuration,
+        )
+      } else {
+        DEFAULT_QUICK_LOCK_DURATION_MINUTES
+      }
+    selectedMinutes = resolvedTarget
+    showCustomEditor = prefillDurationMinutes > 0 && resolvedTarget !in currentPresets
     activeState =
       LockEvaluator.evaluateActiveLock(
         lockSession = session,
@@ -203,6 +213,7 @@ private fun QuickLockPopupContent(
         appLists = currentLists,
         lockNowSelectedListId = currentPrefs.lockNowAppListId,
         defaultAppListId = currentPrefs.defaultAppListId,
+        allowExtendedLockDuration = currentPrefs.allowExtendedLockDuration,
       )
     val activeList = app.repository.resolveLockNowList(currentPrefs, currentLists)
     val relevantScopeKey =
@@ -232,9 +243,20 @@ private fun QuickLockPopupContent(
     loaded = true
   }
 
+  LaunchedEffect(loaded, prefs.allowExtendedLockDuration, presets) {
+    if (loaded && !prefs.allowExtendedLockDuration && selectedMinutes > STANDARD_MAX_DURATION_MINUTES) {
+      selectedMinutes = DEFAULT_QUICK_LOCK_DURATION_MINUTES
+      showCustomEditor = DEFAULT_QUICK_LOCK_DURATION_MINUTES !in presets
+    }
+  }
+
   val executeLockNow: () -> Unit = {
     scope.launch {
       val currentPrefs = app.repository.getPreferences()
+      val currentLists = app.repository.getAppLists()
+      val activeList = app.repository.resolveLockNowList(currentPrefs, currentLists)
+      val activeIsBlocklist =
+        activeList?.isBlocklistMode ?: (currentPrefs.lockNowFilterMode == AppFilterMode.BLOCKLIST)
       val cap =
         if (currentPrefs.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
         else STANDARD_MAX_DURATION_MINUTES
@@ -248,13 +270,17 @@ private fun QuickLockPopupContent(
         disableFaceUnlock = currentPrefs.disableFaceUnlockWhileLocked,
       )
       LockSessionForegroundService.ensureRunning(app)
-      ScreenLockController.triggerImmediateLock(
-        context = app,
-        preferDeviceAdmin = currentPrefs.preferDeviceAdminLock,
-        disableFaceUnlock = currentPrefs.disableFaceUnlockWhileLocked,
-        cooldownMillis = currentPrefs.cooldownMillis,
-        respectCooldown = false,
-      )
+      if (!activeIsBlocklist) {
+        ScreenLockController.triggerImmediateLock(
+          context = app,
+          preferDeviceAdmin = currentPrefs.preferDeviceAdminLock,
+          disableFaceUnlock = currentPrefs.disableFaceUnlockWhileLocked,
+          cooldownMillis = currentPrefs.cooldownMillis,
+          respectCooldown = false,
+        )
+      } else {
+        Toast.makeText(app, "Specific app blocking started", Toast.LENGTH_SHORT).show()
+      }
       VaultLockWidgetUpdater.refreshAllNow(app)
       onDismiss()
     }
@@ -324,7 +350,12 @@ private fun QuickLockPopupContent(
                     }
                     activeState.activeSchedule != null -> {
                       val s = activeState.activeSchedule!!
-                      "${s.label.ifBlank { "Scheduled Lock" }} • Until ${formatMinutesAsTime(s.endMinutes)}"
+                      val untilLabel =
+                        LockEvaluator.formatScheduleActiveUntilLabel(
+                          schedule = s,
+                          allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+                        )
+                      "${s.label.ifBlank { "Scheduled Lock" }} • $untilLabel"
                     }
                     !canEnforce -> "Setup required before locking"
                     else -> {
@@ -593,7 +624,9 @@ private fun QuickLockPopupContent(
                 Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.size(8.dp))
                 SingleLineFitText(
-                  text = "Lock Now (${formatDurationCompact(selectedMinutes)})",
+                  text =
+                    if (isBlocklistMode) "Start Blocking (${formatDurationCompact(selectedMinutes)})"
+                    else "Lock Now (${formatDurationCompact(selectedMinutes)})",
                   fontWeight = FontWeight.Bold,
                 )
               }
@@ -639,7 +672,12 @@ private fun QuickLockPopupContent(
 
   if (showFirstLockDialog) {
     FirstLockSafetyDialog(
-      actionSummary = "Lock Phone Now for ${formatDurationHuman(selectedMinutes)}",
+      actionSummary =
+        if (isBlocklistMode) {
+          "Start Specific Blocking for ${formatDurationHuman(selectedMinutes)}"
+        } else {
+          "Lock Phone Now for ${formatDurationHuman(selectedMinutes)}"
+        },
       allowedCount = lockNowScopedCount,
       allowEmergencyAndKeyboards = prefs.allowEmergencyAndKeyboards,
       emergencyAndKeyboardCount = emergencyCount,

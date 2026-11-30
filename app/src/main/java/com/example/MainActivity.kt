@@ -214,8 +214,9 @@ class MainActivity : ComponentActivity() {
             appLists = repo.getAppLists(),
             lockNowSelectedListId = prefs.lockNowAppListId,
             defaultAppListId = prefs.defaultAppListId,
+            allowExtendedLockDuration = prefs.allowExtendedLockDuration,
           )
-        if (active.activeSchedule != null && !active.isLockNowActive) {
+        if (active.activeSchedule != null && !active.isLockNowActive && !active.isBlocklistMode) {
           Handler(Looper.getMainLooper()).post {
             ScreenLockController.tryConsumeAndTriggerDeferredScheduleLock(
               context = appContext,
@@ -436,6 +437,9 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onMarkFirstLockConfirmed = viewModel::markFirstLockConfirmed,
               onSetWarnZeroAllowedApps = viewModel::setWarnZeroAllowedApps,
               onOpenSetup = openSetupScreen,
+              onOpenAdvancedSettings = {
+                navController.navigate(ROUTE_ADVANCED_SETTINGS) { launchSingleTop = true }
+              },
             )
           }
           composable(ROUTE_ALLOWLIST) {
@@ -517,6 +521,8 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onBack = { navController.popBackStack() },
               onOpenSetup = openSetupScreen,
               onSetAllowExtendedLockDuration = viewModel::setAllowExtendedLockDuration,
+              onVerifyAndDisableExtendedLockDuration =
+                viewModel::verifyAndDisableExtendedLockDuration,
               onSetAllowEmergencyAndKeyboards = viewModel::setAllowEmergencyAndKeyboards,
               onVerifyAndEnableEmergencyAndKeyboards = { pwd, cb ->
                 viewModel.verifyAndSetAllowEmergencyAndKeyboards(true, pwd, cb)
@@ -527,8 +533,14 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onSetWarnZeroAllowedApps = viewModel::setWarnZeroAllowedApps,
               onSetLockAtScheduleStart = viewModel::setLockAtScheduleStart,
               onSetDelayScheduleLockUntilAppCloses = viewModel::setDelayScheduleLockUntilAppCloses,
+              onSetRequirePasswordToDisableActiveSchedule =
+                viewModel::setRequirePasswordToDisableActiveSchedule,
+              onVerifyAndDisableActiveSchedulePassword = { pwd, cb ->
+                viewModel.verifyAndSetRequirePasswordToDisableActiveSchedule(false, pwd, cb)
+              },
               onSetPreferDeviceAdminLock = viewModel::setPreferDeviceAdminLock,
               onSetCooldownMillis = viewModel::setCooldownMillis,
+              onSetBlocklistBlockAction = viewModel::setBlocklistBlockAction,
               onSetOrChangeDeactivationPassword = viewModel::setOrChangeDeactivationPassword,
               onDisableDeactivationPassword = viewModel::disableDeactivationPassword,
             )
@@ -538,7 +550,7 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               uiState = uiState,
               onBack = { navController.popBackStack() },
               onOpenAllowlist = { navigateToTab(ROUTE_ALLOWLIST) },
-              onSetSortMode = viewModel::setDrawerSortMode,
+              onSetListSortMode = viewModel::setAppListDrawerSortMode,
               onCreateFolder = viewModel::createDrawerFolder,
               onRenameFolder = viewModel::renameDrawerFolder,
               onSetFolderHidden = viewModel::setDrawerFolderHidden,

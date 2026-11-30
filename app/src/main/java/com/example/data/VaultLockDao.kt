@@ -54,6 +54,9 @@ interface VaultLockDao {
   @Update
   suspend fun updateAppList(list: AppListEntity)
 
+  @Query("UPDATE app_lists SET drawerSortMode = :sortMode WHERE id = :listId")
+  suspend fun setAppListDrawerSortMode(listId: Long, sortMode: String)
+
   @Query("DELETE FROM app_lists WHERE id = :id")
   suspend fun deleteAppListById(id: Long)
 
@@ -105,12 +108,18 @@ interface VaultLockDao {
   @Query("DELETE FROM lock_session")
   suspend fun clearLockSession()
 
-  // Drawer customization: Folders & App Configs
+  // Drawer customization: Folders & App Configs (per-allowlist profiles)
   @Query("SELECT * FROM drawer_folders ORDER BY sortOrder ASC, id ASC")
   fun observeDrawerFolders(): Flow<List<DrawerFolderEntity>>
 
+  @Query("SELECT * FROM drawer_folders WHERE appListId = :appListId ORDER BY sortOrder ASC, id ASC")
+  fun observeDrawerFoldersForList(appListId: Long): Flow<List<DrawerFolderEntity>>
+
   @Query("SELECT * FROM drawer_folders ORDER BY sortOrder ASC, id ASC")
   suspend fun getDrawerFolders(): List<DrawerFolderEntity>
+
+  @Query("SELECT * FROM drawer_folders WHERE appListId = :appListId ORDER BY sortOrder ASC, id ASC")
+  suspend fun getDrawerFoldersForList(appListId: Long): List<DrawerFolderEntity>
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertDrawerFolder(folder: DrawerFolderEntity): Long
@@ -127,6 +136,9 @@ interface VaultLockDao {
   @Query("DELETE FROM drawer_folders WHERE id = :folderId")
   suspend fun deleteDrawerFolderById(folderId: Long)
 
+  @Query("DELETE FROM drawer_folders WHERE appListId = :appListId")
+  suspend fun deleteDrawerFoldersForList(appListId: Long)
+
   @Query("DELETE FROM drawer_folders")
   suspend fun deleteAllDrawerFolders()
 
@@ -136,17 +148,28 @@ interface VaultLockDao {
   @Query("SELECT * FROM drawer_app_configs")
   fun observeDrawerAppConfigs(): Flow<List<DrawerAppConfigEntity>>
 
+  @Query("SELECT * FROM drawer_app_configs WHERE appListId = :appListId")
+  fun observeDrawerAppConfigsForList(appListId: Long): Flow<List<DrawerAppConfigEntity>>
+
   @Query("SELECT * FROM drawer_app_configs")
   suspend fun getDrawerAppConfigs(): List<DrawerAppConfigEntity>
 
-  @Query("SELECT * FROM drawer_app_configs WHERE packageName = :packageName LIMIT 1")
-  suspend fun getDrawerAppConfig(packageName: String): DrawerAppConfigEntity?
+  @Query("SELECT * FROM drawer_app_configs WHERE appListId = :appListId")
+  suspend fun getDrawerAppConfigsForList(appListId: Long): List<DrawerAppConfigEntity>
+
+  @Query(
+    "SELECT * FROM drawer_app_configs WHERE appListId = :appListId AND packageName = :packageName LIMIT 1"
+  )
+  suspend fun getDrawerAppConfig(appListId: Long, packageName: String): DrawerAppConfigEntity?
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsertDrawerAppConfig(config: DrawerAppConfigEntity)
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsertDrawerAppConfigs(configs: List<DrawerAppConfigEntity>)
+
+  @Query("DELETE FROM drawer_app_configs WHERE appListId = :appListId")
+  suspend fun deleteDrawerAppConfigsForList(appListId: Long)
 
   @Query("DELETE FROM drawer_app_configs")
   suspend fun deleteAllDrawerAppConfigs()
@@ -186,20 +209,6 @@ interface VaultLockDao {
     deleteAllAppLists()
     deleteAllLockDayStats()
 
-    val folderIdMap = HashMap<Long, Long>()
-    for (folder in drawerFolders) {
-      val newId = insertDrawerFolder(folder.copy(id = 0L))
-      folderIdMap[folder.id] = newId
-    }
-
-    val remappedConfigs =
-      drawerAppConfigs.map { cfg ->
-        cfg.copy(folderId = cfg.folderId?.let { oldId -> folderIdMap[oldId] })
-      }
-    if (remappedConfigs.isNotEmpty()) {
-      upsertDrawerAppConfigs(remappedConfigs)
-    }
-
     val listIdMap = HashMap<Long, Long>()
     for (appList in appLists) {
       val newId = insertAppList(appList.copy(id = 0L))
@@ -223,6 +232,7 @@ interface VaultLockDao {
     }
 
     val scheduleIdMap = HashMap<Long, Long>()
+    var firstLegacyCustomAllowListId: Long? = null
     for (schedule in schedules) {
       val remappedListId = schedule.appListId?.let { oldListId -> listIdMap[oldListId] }
       val newId =
@@ -249,7 +259,7 @@ interface VaultLockDao {
             schedule.useCustomAllowlist && !schedule.isBlocklistMode && hasCustomAllow ->
               legacyScopeToNewListId.getOrPut(customAllowScope) {
                 insertAppList(AppListEntity(name = "$baseLabel Allowlist", isBlocklistMode = false))
-              }
+              }.also { if (firstLegacyCustomAllowListId == null) firstLegacyCustomAllowListId = it }
             schedule.isBlocklistMode ->
               legacyScopeToNewListId[AllowlistScope.SCHEDULED_BLOCKED.storageKey]
                 ?: legacyScopeToNewListId[AllowlistScope.LOCK_NOW_BLOCKED.storageKey]
@@ -266,6 +276,36 @@ interface VaultLockDao {
           )
         }
       }
+    }
+
+    val fallbackAllowListId =
+      appLists.firstOrNull { !it.isBlocklistMode }?.id?.let { listIdMap[it] }
+        ?: legacyScopeToNewListId[AllowlistScope.LOCK_NOW.storageKey]
+        ?: legacyScopeToNewListId[AllowlistScope.SCHEDULED.storageKey]
+        ?: firstLegacyCustomAllowListId
+        ?: 0L
+
+    val folderIdMap = HashMap<Long, Long>()
+    for (folder in drawerFolders) {
+      val mappedListId =
+        if (folder.appListId > 0L) (listIdMap[folder.appListId] ?: fallbackAllowListId)
+        else fallbackAllowListId
+      val newId = insertDrawerFolder(folder.copy(id = 0L, appListId = mappedListId))
+      folderIdMap[folder.id] = newId
+    }
+
+    val remappedConfigs =
+      drawerAppConfigs.map { cfg ->
+        val mappedListId =
+          if (cfg.appListId > 0L) (listIdMap[cfg.appListId] ?: fallbackAllowListId)
+          else fallbackAllowListId
+        cfg.copy(
+          appListId = mappedListId,
+          folderId = cfg.folderId?.let { oldId -> folderIdMap[oldId] },
+        )
+      }
+    if (remappedConfigs.isNotEmpty()) {
+      upsertDrawerAppConfigs(remappedConfigs)
     }
 
     val remappedAllowedApps =

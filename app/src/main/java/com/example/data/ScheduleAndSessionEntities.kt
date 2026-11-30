@@ -17,9 +17,13 @@ data class ScheduleEntity(
   val isBlocklistMode: Boolean = false,
   val enabledSinceMillis: Long = 0L,
   val appListId: Long? = null,
+  val extraDays: Int = 0,
 ) {
   val crossesMidnight: Boolean
     get() = startMinutes > endMinutes
+
+  val isMultiDay: Boolean
+    get() = extraDays > 0
 }
 
 @Entity(tableName = "lock_session")

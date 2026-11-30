@@ -14,6 +14,7 @@ import com.example.domain.AppThemeOption
 import com.example.domain.DEFAULT_LOCK_DURATION_PRESETS
 import com.example.domain.DeactivationPasswordHelper
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
+import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -101,8 +102,10 @@ data class VaultLockPreferences(
   val hasDismissedNoPasswordNotice: Boolean = false,
   val hasConfiguredInitialEnforcement: Boolean = false,
   val delayScheduleLockUntilAppCloses: Boolean = false,
+  val requirePasswordToDisableActiveSchedule: Boolean = true,
   val defaultAppListId: Long? = null,
   val lockNowAppListId: Long? = null,
+  val blocklistBlockAction: BlocklistBlockAction = BlocklistBlockAction.GO_HOME_AND_CLOSE,
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -133,8 +136,11 @@ class UserPreferencesRepository(private val context: Context) {
     val HAS_CONFIGURED_INITIAL_ENFORCEMENT = HAS_CONFIGURED_INITIAL_ENFORCEMENT_KEY
     val DELAY_SCHEDULE_LOCK_UNTIL_APP_CLOSES =
       booleanPreferencesKey("delay_schedule_lock_until_app_closes")
+    val REQUIRE_PASSWORD_TO_DISABLE_ACTIVE_SCHEDULE =
+      booleanPreferencesKey("require_password_to_disable_active_schedule")
     val DEFAULT_APP_LIST_ID = longPreferencesKey("default_app_list_id")
     val LOCK_NOW_APP_LIST_ID = longPreferencesKey("lock_now_app_list_id")
+    val BLOCKLIST_BLOCK_ACTION = stringPreferencesKey("blocklist_block_action")
   }
 
   val preferencesFlow: Flow<VaultLockPreferences> =
@@ -172,8 +178,12 @@ class UserPreferencesRepository(private val context: Context) {
         hasDismissedNoPasswordNotice = prefs[Keys.HAS_DISMISSED_NO_PASSWORD_NOTICE] ?: false,
         hasConfiguredInitialEnforcement = prefs[Keys.HAS_CONFIGURED_INITIAL_ENFORCEMENT] ?: false,
         delayScheduleLockUntilAppCloses = prefs[Keys.DELAY_SCHEDULE_LOCK_UNTIL_APP_CLOSES] ?: false,
+        requirePasswordToDisableActiveSchedule =
+          prefs[Keys.REQUIRE_PASSWORD_TO_DISABLE_ACTIVE_SCHEDULE] ?: true,
         defaultAppListId = prefs[Keys.DEFAULT_APP_LIST_ID]?.takeIf { it > 0L },
         lockNowAppListId = prefs[Keys.LOCK_NOW_APP_LIST_ID]?.takeIf { it > 0L },
+        blocklistBlockAction =
+          BlocklistBlockAction.fromStorageKey(prefs[Keys.BLOCKLIST_BLOCK_ACTION]),
       )
     }
 
@@ -267,6 +277,12 @@ class UserPreferencesRepository(private val context: Context) {
     context.vaultLockDataStore.edit { it[Keys.DELAY_SCHEDULE_LOCK_UNTIL_APP_CLOSES] = enabled }
   }
 
+  suspend fun setRequirePasswordToDisableActiveSchedule(enabled: Boolean) {
+    context.vaultLockDataStore.edit {
+      it[Keys.REQUIRE_PASSWORD_TO_DISABLE_ACTIVE_SCHEDULE] = enabled
+    }
+  }
+
   suspend fun setDefaultAppListId(listId: Long?) {
     context.vaultLockDataStore.edit {
       if (listId != null && listId > 0L) {
@@ -285,6 +301,10 @@ class UserPreferencesRepository(private val context: Context) {
         it.remove(Keys.LOCK_NOW_APP_LIST_ID)
       }
     }
+  }
+
+  suspend fun setBlocklistBlockAction(action: BlocklistBlockAction) {
+    context.vaultLockDataStore.edit { it[Keys.BLOCKLIST_BLOCK_ACTION] = action.storageKey }
   }
 
   suspend fun markUpgradeOnboardingPreserved(
@@ -307,7 +327,15 @@ class UserPreferencesRepository(private val context: Context) {
   }
 
   suspend fun applyRestoredPreferences(restored: VaultLockPreferences) {
-    val sanitized = sanitizePresets(restored.customDurationPresets)
+    val rawSanitized = sanitizePresets(restored.customDurationPresets)
+    val sanitized =
+      if (restored.allowExtendedLockDuration) {
+        rawSanitized
+      } else {
+        rawSanitized
+          .filter { it <= STANDARD_MAX_DURATION_MINUTES }
+          .ifEmpty { DEFAULT_LOCK_DURATION_PRESETS }
+      }
     context.vaultLockDataStore.edit { prefs ->
       prefs[Keys.SEPARATE_ALLOWLISTS] = restored.separateAllowlists
       prefs[Keys.PREFER_DEVICE_ADMIN_LOCK] = restored.preferDeviceAdminLock
@@ -325,6 +353,8 @@ class UserPreferencesRepository(private val context: Context) {
       prefs[Keys.LOCK_NOW_FILTER_MODE] = restored.lockNowFilterMode.storageKey
       prefs[Keys.DISABLE_FACE_UNLOCK_WHILE_LOCKED] = restored.disableFaceUnlockWhileLocked
       prefs[Keys.DELAY_SCHEDULE_LOCK_UNTIL_APP_CLOSES] = restored.delayScheduleLockUntilAppCloses
+      prefs[Keys.REQUIRE_PASSWORD_TO_DISABLE_ACTIVE_SCHEDULE] =
+        restored.requirePasswordToDisableActiveSchedule
       if (restored.defaultAppListId != null && restored.defaultAppListId > 0L) {
         prefs[Keys.DEFAULT_APP_LIST_ID] = restored.defaultAppListId
       } else {
@@ -335,6 +365,7 @@ class UserPreferencesRepository(private val context: Context) {
       } else {
         prefs.remove(Keys.LOCK_NOW_APP_LIST_ID)
       }
+      prefs[Keys.BLOCKLIST_BLOCK_ACTION] = restored.blocklistBlockAction.storageKey
       prefs[Keys.HAS_SEEN_TUTORIAL_PROMPT] = true
       prefs[Keys.HAS_CONFIGURED_INITIAL_ENFORCEMENT] = true
       prefs[Keys.HAS_CONFIRMED_FIRST_LOCK_WARNING] = true

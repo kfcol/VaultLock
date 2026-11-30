@@ -11,7 +11,9 @@ import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.data.ScheduleEntity
+import com.example.domain.LockEvaluator
 import com.example.domain.PermissionStatusHelper
+import com.example.domain.formatDurationHuman
 import com.example.domain.formatMinutesAsTime
 
 object ScheduleReminderNotifier {
@@ -56,16 +58,24 @@ object ScheduleReminderNotifier {
     val startText = formatMinutesAsTime(schedule.startMinutes)
     val endText = formatMinutesAsTime(schedule.endMinutes)
     val leadText = formatLeadTime(schedule.reminderMinutesBefore)
+    val multiDayNote =
+      if (schedule.isMultiDay) {
+        " (${formatDurationHuman(LockEvaluator.totalDurationMinutes(schedule))} multi-day)"
+      } else {
+        ""
+      }
 
     val notification =
       NotificationCompat.Builder(context, CHANNEL_ID)
         .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
         .setContentTitle("$scheduleName starts in $leadText")
-        .setContentText("Scheduled lockdown $startText – $endText begins soon. Tap to review allowed apps.")
+        .setContentText(
+          "Scheduled lockdown $startText – $endText$multiDayNote begins soon. Tap to review allowed apps."
+        )
         .setStyle(
           NotificationCompat.BigTextStyle()
             .bigText(
-              "Your \"$scheduleName\" lockdown ($startText – $endText) begins in $leadText. Wrap up tasks or adjust your allowed apps now."
+              "Your \"$scheduleName\" lockdown ($startText – $endText$multiDayNote) begins in $leadText. Wrap up tasks or adjust your allowed apps now."
             )
         )
         .setPriority(NotificationCompat.PRIORITY_HIGH)

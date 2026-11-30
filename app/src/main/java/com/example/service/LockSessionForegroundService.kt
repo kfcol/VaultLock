@@ -14,7 +14,6 @@ import androidx.core.content.ContextCompat
 import com.example.VaultLockApp
 import com.example.domain.ActiveLockState
 import com.example.domain.LockEvaluator
-import com.example.domain.formatMinutesAsTime
 import com.example.domain.formatRemainingMillis
 import com.example.ui.drawer.AllowedLauncherActivity
 import com.example.ui.widget.VaultLockWidgetUpdater
@@ -89,6 +88,7 @@ class LockSessionForegroundService : Service() {
               appLists = appLists,
               lockNowSelectedListId = prefs.lockNowAppListId,
               defaultAppListId = prefs.defaultAppListId,
+              allowExtendedLockDuration = prefs.allowExtendedLockDuration,
             )
 
           ScreenLockController.syncKeyguardBiometricRestriction(
@@ -157,7 +157,8 @@ class LockSessionForegroundService : Service() {
     } else if (state.activeSchedule != null) {
       val sched = state.activeSchedule
       val label = sched.label.ifBlank { "Scheduled Lock" }
-      title = "$label Active • Until ${formatMinutesAsTime(sched.endMinutes)}"
+      val untilText = LockEvaluator.formatScheduleActiveUntilLabel(sched, nowMillis)
+      title = "$label Active • $untilText"
       subtitle =
         if (state.isBlocklistMode) "Specific App Blocking • Tap for blocked list or Deactivate All"
         else "Tap for Allowed Apps or use Deactivate All"

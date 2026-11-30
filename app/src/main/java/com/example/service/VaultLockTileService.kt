@@ -11,7 +11,6 @@ import com.example.R
 import com.example.VaultLockApp
 import com.example.domain.LockEvaluator
 import com.example.domain.PermissionStatusHelper
-import com.example.domain.formatMinutesAsTime
 import com.example.domain.formatRemainingMillis
 import com.example.ui.drawer.AllowedLauncherActivity
 import com.example.ui.widget.QuickLockMenuActivity
@@ -55,6 +54,7 @@ class VaultLockTileService : TileService() {
           appLists = appLists,
           lockNowSelectedListId = prefs.lockNowAppListId,
           defaultAppListId = prefs.defaultAppListId,
+          allowExtendedLockDuration = prefs.allowExtendedLockDuration,
         )
 
       val targetIntent =
@@ -94,6 +94,7 @@ class VaultLockTileService : TileService() {
           appLists = appLists,
           lockNowSelectedListId = prefs.lockNowAppListId,
           defaultAppListId = prefs.defaultAppListId,
+          allowExtendedLockDuration = prefs.allowExtendedLockDuration,
         )
 
       val tile = qsTile ?: return@launch
@@ -112,7 +113,12 @@ class VaultLockTileService : TileService() {
           tile.state = Tile.STATE_ACTIVE
           tile.label = sched.label.ifBlank { "Scheduled Lock" }
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.subtitle = "Until ${formatMinutesAsTime(sched.endMinutes)}"
+            tile.subtitle =
+              LockEvaluator.formatScheduleActiveUntilLabel(
+                schedule = sched,
+                nowMillis = now,
+                allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+              )
           }
         }
         !status.canEnforceLock -> {

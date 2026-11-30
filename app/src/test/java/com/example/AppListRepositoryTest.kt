@@ -7,6 +7,7 @@ import com.example.data.AllowlistScope
 import com.example.data.AllowedAppEntity
 import com.example.data.AppFilterMode
 import com.example.data.AppListEntity
+import com.example.data.DrawerSortMode
 import com.example.data.ScheduleEntity
 import com.example.data.UserPreferencesRepository
 import com.example.data.VaultLockDatabase
@@ -230,6 +231,42 @@ class AppListRepositoryTest {
       } finally {
         prefsRepo.setDefaultAppListId(null)
         prefsRepo.setLockNowAppListId(null)
+        db.close()
+      }
+    }
+
+  @Test
+  fun `drawer profiles stay isolated per allowlist and clean up when allowlist is deleted`() =
+    runBlocking {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val db =
+        Room.inMemoryDatabaseBuilder(context, VaultLockDatabase::class.java)
+          .allowMainThreadQueries()
+          .build()
+      val prefsRepo = UserPreferencesRepository(context)
+      val repo = VaultLockRepository(db.vaultLockDao(), prefsRepo)
+
+      try {
+        val workId = repo.createAppList("Work", false, setOf("com.example.docs"))
+        val studyId = repo.createAppList("Study", false, setOf("com.example.docs"))
+
+        repo.setAppListDrawerSortMode(workId, DrawerSortMode.MOST_USED)
+        repo.setAppListDrawerSortMode(studyId, DrawerSortMode.ALPHABETICAL)
+        val workFolderId = repo.createDrawerFolder(workId, "Docs")
+        repo.setDrawerAppFolder(workId, "com.example.docs", workFolderId)
+        repo.recordDrawerAppLaunch(workId, "com.example.docs", 5000L)
+
+        assertEquals(DrawerSortMode.MOST_USED, repo.getAppListById(workId)?.resolvedDrawerSortMode())
+        assertEquals(DrawerSortMode.ALPHABETICAL, repo.getAppListById(studyId)?.resolvedDrawerSortMode())
+        assertEquals(1, db.vaultLockDao().getDrawerFoldersForList(workId).size)
+        assertTrue(db.vaultLockDao().getDrawerFoldersForList(studyId).isEmpty())
+        assertEquals(1, db.vaultLockDao().getDrawerAppConfigsForList(workId).first().launchCount)
+        assertTrue(db.vaultLockDao().getDrawerAppConfigsForList(studyId).isEmpty())
+
+        repo.deleteAppList(workId)
+        assertTrue(db.vaultLockDao().getDrawerFoldersForList(workId).isEmpty())
+        assertTrue(db.vaultLockDao().getDrawerAppConfigsForList(workId).isEmpty())
+      } finally {
         db.close()
       }
     }

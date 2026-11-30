@@ -18,7 +18,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     DrawerAppConfigEntity::class,
     LockDayStatEntity::class,
   ],
-  version = 6,
+  version = 8,
   exportSchema = false,
 )
 abstract class VaultLockDatabase : RoomDatabase() {
@@ -233,6 +233,93 @@ abstract class VaultLockDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_6_7 =
+      object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          addColumnIfMissing(
+            db = db,
+            tableName = "app_lists",
+            columnName = "drawerSortMode",
+            columnDefinition = "TEXT NOT NULL DEFAULT 'CUSTOM'",
+          )
+
+          // Pick the first allowlist (or 0L if none exist) to inherit pre-v7 drawer customization
+          var targetAllowListId = 0L
+          db.query(
+            "SELECT id FROM app_lists WHERE isBlocklistMode = 0 ORDER BY createdAtMillis ASC, id ASC LIMIT 1"
+          ).use { cursor ->
+            if (cursor.moveToFirst()) {
+              targetAllowListId = cursor.getLong(0)
+            }
+          }
+
+          addColumnIfMissing(
+            db = db,
+            tableName = "drawer_folders",
+            columnName = "appListId",
+            columnDefinition = "INTEGER NOT NULL DEFAULT 0",
+          )
+          if (targetAllowListId > 0L) {
+            db.execSQL(
+              "UPDATE drawer_folders SET appListId = ? WHERE appListId = 0",
+              arrayOf(targetAllowListId),
+            )
+          }
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `drawer_app_configs_new` (
+              `appListId` INTEGER NOT NULL DEFAULT 0,
+              `packageName` TEXT NOT NULL,
+              `sortOrder` INTEGER NOT NULL DEFAULT 2147483647,
+              `folderId` INTEGER,
+              `isHidden` INTEGER NOT NULL DEFAULT 0,
+              `launchCount` INTEGER NOT NULL DEFAULT 0,
+              `lastLaunchedAtMillis` INTEGER NOT NULL DEFAULT 0,
+              PRIMARY KEY(`appListId`, `packageName`)
+            )
+            """.trimIndent()
+          )
+          if (hasColumn(db, "drawer_app_configs", "appListId")) {
+            db.execSQL(
+              """
+              INSERT OR REPLACE INTO `drawer_app_configs_new`
+                (`appListId`, `packageName`, `sortOrder`, `folderId`, `isHidden`, `launchCount`, `lastLaunchedAtMillis`)
+              SELECT
+                CASE WHEN `appListId` = 0 THEN $targetAllowListId ELSE `appListId` END,
+                `packageName`, `sortOrder`, `folderId`, `isHidden`, `launchCount`, `lastLaunchedAtMillis`
+              FROM `drawer_app_configs`
+              """.trimIndent()
+            )
+          } else {
+            db.execSQL(
+              """
+              INSERT OR REPLACE INTO `drawer_app_configs_new`
+                (`appListId`, `packageName`, `sortOrder`, `folderId`, `isHidden`, `launchCount`, `lastLaunchedAtMillis`)
+              SELECT
+                $targetAllowListId,
+                `packageName`, `sortOrder`, `folderId`, `isHidden`, `launchCount`, `lastLaunchedAtMillis`
+              FROM `drawer_app_configs`
+              """.trimIndent()
+            )
+          }
+          db.execSQL("DROP TABLE `drawer_app_configs`")
+          db.execSQL("ALTER TABLE `drawer_app_configs_new` RENAME TO `drawer_app_configs`")
+        }
+      }
+
+    val MIGRATION_7_8 =
+      object : Migration(7, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          addColumnIfMissing(
+            db = db,
+            tableName = "schedules",
+            columnName = "extraDays",
+            columnDefinition = "INTEGER NOT NULL DEFAULT 0",
+          )
+        }
+      }
+
     fun getInstance(context: Context): VaultLockDatabase =
       instance
         ?: synchronized(this) {
@@ -248,6 +335,8 @@ abstract class VaultLockDatabase : RoomDatabase() {
                 MIGRATION_3_4,
                 MIGRATION_4_5,
                 MIGRATION_5_6,
+                MIGRATION_6_7,
+                MIGRATION_7_8,
               )
               .build()
               .also { instance = it }

@@ -16,14 +16,30 @@ import com.example.receiver.BootAndAlarmReceiver
 import com.example.receiver.VaultLockDeviceAdminReceiver
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 object ScreenLockController {
 
   private val lastLockElapsedMs = AtomicLong(0L)
   private val lastDpmLockNowElapsedMs = AtomicLong(0L)
   private val deferredScheduleLockPending = AtomicBoolean(false)
+  private val drawerLaunchGraceUntilElapsedMs = AtomicLong(0L)
+  private val drawerLaunchTargetPackage = AtomicReference<String?>(null)
 
   @Volatile var isMainActivityForeground: Boolean = false
+
+  fun beginDrawerLaunchGrace(targetPackage: String?, durationMs: Long = 1800L) {
+    drawerLaunchTargetPackage.set(targetPackage)
+    drawerLaunchGraceUntilElapsedMs.set(SystemClock.elapsedRealtime() + durationMs.coerceAtLeast(0L))
+  }
+
+  fun clearDrawerLaunchGrace() {
+    drawerLaunchGraceUntilElapsedMs.set(0L)
+    drawerLaunchTargetPackage.set(null)
+  }
+
+  fun isInDrawerLaunchGrace(): Boolean =
+    SystemClock.elapsedRealtime() < drawerLaunchGraceUntilElapsedMs.get()
 
   fun setDeferredScheduleLockPending(pending: Boolean) {
     deferredScheduleLockPending.set(pending)
@@ -37,6 +53,7 @@ object ScreenLockController {
     disableFaceUnlock: Boolean = false,
     cooldownMillis: Long,
   ): Boolean {
+    if (isMainActivityForeground) return false
     if (!deferredScheduleLockPending.compareAndSet(true, false)) return false
     val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
     if (pm?.isInteractive == false) return false
@@ -178,6 +195,7 @@ object ScreenLockController {
     context: Context,
     schedules: List<ScheduleEntity>,
     lockAtScheduleStart: Boolean,
+    allowExtendedLockDuration: Boolean = true,
   ) {
     val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
     val nowMillis = System.currentTimeMillis()
@@ -196,7 +214,7 @@ object ScreenLockController {
 
       val nextStart =
         if (lockAtScheduleStart && schedule.enabled && schedule.lockAtStart && schedule.daysMask != 0) {
-          LockEvaluator.computeNextStartTimeMillis(schedule, nowMillis)
+          LockEvaluator.computeNextStartTimeMillis(schedule, nowMillis, allowExtendedLockDuration)
         } else {
           null
         }
@@ -219,7 +237,7 @@ object ScreenLockController {
 
       val nextReminder =
         if (schedule.enabled && schedule.reminderMinutesBefore > 0 && schedule.daysMask != 0) {
-          LockEvaluator.computeNextReminderTimeMillis(schedule, nowMillis)
+          LockEvaluator.computeNextReminderTimeMillis(schedule, nowMillis, allowExtendedLockDuration)
         } else {
           null
         }

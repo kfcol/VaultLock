@@ -37,4 +37,30 @@ class WidgetConfigStoreTest {
     assertEquals(WidgetTapMode.OPEN_MENU, afterDelete.tapMode)
     assertEquals(30, afterDelete.durationMinutes)
   }
+
+  @Test
+  fun `reverts multi-day widget durations back to default 30m when extended locks are disabled`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    WidgetConfigStore.saveConfig(
+      context,
+      2001,
+      WidgetConfig(tapMode = WidgetTapMode.INSTANT_LOCK, durationMinutes = 2880),
+    )
+    WidgetConfigStore.saveConfig(
+      context,
+      2002,
+      WidgetConfig(tapMode = WidgetTapMode.INSTANT_LOCK, durationMinutes = 90),
+    )
+
+    assertEquals(2880, WidgetConfigStore.resolveEffectiveDurationMinutes(2880, allowExtendedDuration = true))
+    assertEquals(30, WidgetConfigStore.resolveEffectiveDurationMinutes(2880, allowExtendedDuration = false))
+
+    WidgetConfigStore.revertMultiDayConfigsToDefault(context)
+
+    assertEquals(30, WidgetConfigStore.getConfig(context, 2001).durationMinutes)
+    assertEquals(90, WidgetConfigStore.getConfig(context, 2002).durationMinutes)
+
+    WidgetConfigStore.deleteConfigs(context, intArrayOf(2001, 2002))
+  }
 }

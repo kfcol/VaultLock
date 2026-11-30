@@ -5,6 +5,8 @@ import java.util.Locale
 
 const val STANDARD_MAX_DURATION_MINUTES = 24 * 60
 const val EXTENDED_MAX_DURATION_MINUTES = 30 * 24 * 60
+const val DEFAULT_QUICK_LOCK_DURATION_MINUTES = 30
+const val MAX_SCHEDULE_EXTRA_DAYS = 29
 val DEFAULT_LOCK_DURATION_PRESETS = listOf(5, 10, 15, 30, 45, 60, 120, 480)
 
 enum class Weekday(

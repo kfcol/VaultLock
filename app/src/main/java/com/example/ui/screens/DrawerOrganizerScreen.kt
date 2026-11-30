@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -25,11 +28,14 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOff
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -50,15 +56,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AllowlistScope
-import com.example.data.AppFilterMode
+import com.example.data.AppListEntity
 import com.example.data.DrawerFolderEntity
 import com.example.data.DrawerSortMode
 import com.example.data.InstalledAppInfo
@@ -68,6 +76,7 @@ import com.example.ui.VaultLockUiState
 import com.example.ui.components.AppIconThumbnail
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
+import com.example.ui.drawer.AllowedLauncherActivity
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -75,71 +84,229 @@ fun DrawerOrganizerScreen(
   uiState: VaultLockUiState,
   onBack: () -> Unit,
   onOpenAllowlist: () -> Unit,
-  onSetSortMode: (DrawerSortMode) -> Unit,
-  onCreateFolder: (String) -> Unit,
+  onSetListSortMode: (Long, DrawerSortMode) -> Unit,
+  onCreateFolder: (Long, String) -> Unit,
   onRenameFolder: (Long, String) -> Unit,
   onSetFolderHidden: (Long, Boolean) -> Unit,
   onDeleteFolder: (Long) -> Unit,
-  onMoveTopLevelItem: (List<String>, String, Int) -> Unit,
-  onSetAppHidden: (String, Boolean) -> Unit,
-  onSetAppFolder: (String, Long?) -> Unit,
-  onMoveApp: (List<String>, String, Int) -> Unit,
+  onMoveTopLevelItem: (Long, List<String>, String, Int) -> Unit,
+  onSetAppHidden: (Long, String, Boolean) -> Unit,
+  onSetAppFolder: (Long, String, Long?) -> Unit,
+  onMoveApp: (Long, List<String>, String, Int) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val sortMode = uiState.preferences.drawerSortMode
-  val usesAnyBlocklist =
-    if (uiState.appLists.isNotEmpty()) {
-      uiState.appLists.any { it.isBlocklistMode }
-    } else {
-      uiState.preferences.lockNowFilterMode == AppFilterMode.BLOCKLIST ||
-        uiState.schedules.any { it.isBlocklistMode }
+  val context = LocalContext.current
+  val allowlists = remember(uiState.appLists) { uiState.appLists.filter { !it.isBlocklistMode } }
+  val blocklistsCount = remember(uiState.appLists) { uiState.appLists.count { it.isBlocklistMode } }
+  var selectedListId by rememberSaveable { mutableStateOf<Long?>(null) }
+  val selectedList =
+    remember(allowlists, selectedListId) {
+      selectedListId?.let { id -> allowlists.firstOrNull { it.id == id } }
     }
 
-  val allowedPackages =
-    remember(
-      uiState.appLists,
-      uiState.preferences.separateAllowlists,
-      uiState.lockNowAllowedPackages,
-      uiState.scheduledAllowedPackages,
-      uiState.schedules,
-      uiState.allowedPackagesByScope,
-    ) {
-      buildSet {
-        if (uiState.appLists.isNotEmpty()) {
-          uiState.appLists
-            .filter { !it.isBlocklistMode }
-            .forEach { list ->
-              addAll(uiState.allowedPackagesByScope[AllowlistScope.listScopeKey(list.id)].orEmpty())
-            }
-        } else {
-          addAll(uiState.lockNowAllowedPackages)
-          if (uiState.preferences.separateAllowlists) {
-            addAll(uiState.scheduledAllowedPackages)
-          }
-          uiState.schedules
-            .filter { it.useCustomAllowlist && !it.isBlocklistMode }
-            .forEach { sched ->
-              addAll(uiState.allowedPackagesByScope[AllowlistScope.scheduleScopeKey(sched.id)].orEmpty())
-            }
+  fun launchDrawerPreview(listId: Long?) {
+    val intent =
+      Intent(context, AllowedLauncherActivity::class.java).apply {
+        if (listId != null && listId > 0L) {
+          putExtra(AllowedLauncherActivity.EXTRA_PREVIEW_LIST_ID, listId)
+          putExtra(AllowedLauncherActivity.EXTRA_PREVIEW_FORCE, true)
         }
       }
+    context.startActivity(intent)
+  }
+
+  BackHandler(enabled = selectedList != null) {
+    selectedListId = null
+  }
+
+  if (selectedList == null) {
+    val defaultPreviewListId =
+      uiState.lockNowAppList?.takeIf { !it.isBlocklistMode }?.id
+        ?: uiState.defaultAppList?.takeIf { !it.isBlocklistMode }?.id
+        ?: allowlists.firstOrNull()?.id
+        ?: uiState.lockNowAppList?.id
+
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+      LazyColumn(
+        modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        item(contentType = "top_bar") {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            IconButton(
+              onClick = onBack,
+              modifier = Modifier.testTag("drawer_organizer_back_button"),
+            ) {
+              Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back",
+              )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Drawer Layout",
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+              )
+              Text(
+                text = "Each allowlist keeps its own folders, ordering, and hidden apps.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        }
+
+        item(contentType = "preview_button") {
+          FilledTonalButton(
+            onClick = { launchDrawerPreview(defaultPreviewListId) },
+            shape = RoundedCornerShape(14.dp),
+            modifier =
+              Modifier.fillMaxWidth().height(48.dp).testTag("drawer_organizer_preview_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Visibility,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.size(8.dp))
+            SingleLineFitText(text = "Preview Drawer")
+          }
+        }
+
+        if (allowlists.isEmpty()) {
+          item(contentType = "empty_allowlists") {
+            Surface(
+              shape = MaterialTheme.shapes.large,
+              color = MaterialTheme.colorScheme.surfaceContainer,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Text("No allowlist profiles yet", style = MaterialTheme.typography.titleMedium)
+                Text(
+                  text =
+                    "Create an Allowlist in the Lists tab to customize its own drawer folders, app order, and hidden apps.",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                  onClick = onOpenAllowlist,
+                  modifier = Modifier.testTag("drawer_profiles_go_to_lists"),
+                ) {
+                  SingleLineFitText(text = "Go to Lists")
+                }
+              }
+            }
+          }
+        } else {
+          item(contentType = "profiles_header") {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Text(
+                  text = "Allowlist Layout Profiles",
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                StatusPill(
+                  text = "${allowlists.size}",
+                  containerColor = MaterialTheme.colorScheme.primaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+              }
+              Text(
+                text = "Tap any allowlist below to edit how its drawer is organized.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+
+          items(
+            items = allowlists,
+            key = { "profile_${it.id}" },
+            contentType = { "drawer_profile_card" },
+          ) { list ->
+            val pkgCount =
+              uiState.allowedPackagesByScope[AllowlistScope.listScopeKey(list.id)].orEmpty().size
+            val profileFolders = uiState.drawerFoldersByListId[list.id].orEmpty()
+            val profileConfigs = uiState.drawerAppConfigsByListId[list.id].orEmpty()
+            val hiddenCount =
+              profileFolders.count { it.isHidden } + profileConfigs.values.count { it.isHidden }
+            val isDefault = uiState.preferences.defaultAppListId == list.id
+            val isLockNow = uiState.lockNowAppList?.id == list.id
+
+            AllowlistLayoutProfileCard(
+              appList = list,
+              appCount = pkgCount,
+              folderCount = profileFolders.size,
+              hiddenCount = hiddenCount,
+              isDefault = isDefault,
+              isLockNowSelected = isLockNow,
+              onSelectProfile = { selectedListId = list.id },
+              onPreviewProfile = { launchDrawerPreview(list.id) },
+            )
+          }
+        }
+
+        if (blocklistsCount > 0) {
+          item(contentType = "blocklist_note") {
+            Surface(
+              shape = MaterialTheme.shapes.medium,
+              color = MaterialTheme.colorScheme.surfaceContainerLow,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text =
+                  "Blocklists let you open apps directly from your phone's home screen, so custom drawer layouts apply to allowlists.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(14.dp),
+              )
+            }
+          }
+        }
+
+        item(contentType = "bottom_spacer") { Spacer(Modifier.height(20.dp)) }
+      }
+    }
+    return
+  }
+
+  val activeListId = selectedList.id
+  val sortMode = selectedList.resolvedDrawerSortMode()
+  val profileFolders = uiState.drawerFoldersByListId[activeListId].orEmpty()
+  val profileConfigs = uiState.drawerAppConfigsByListId[activeListId].orEmpty()
+
+  val allowedPackages =
+    remember(uiState.allowedPackagesByScope, activeListId) {
+      uiState.allowedPackagesByScope[AllowlistScope.listScopeKey(activeListId)].orEmpty()
     }
 
   val eligibleApps =
-    remember(uiState.installedApps, allowedPackages, usesAnyBlocklist) {
-      if (usesAnyBlocklist) {
-        uiState.installedApps.filter { !it.isSystemApp || allowedPackages.contains(it.packageName) }
-      } else {
-        uiState.installedApps.filter { allowedPackages.contains(it.packageName) }
-      }
+    remember(uiState.installedApps, allowedPackages) {
+      uiState.installedApps.filter { allowedPackages.contains(it.packageName) }
     }
 
   val organized =
-    remember(eligibleApps, uiState.drawerAppConfigs, uiState.drawerFolders, sortMode) {
+    remember(eligibleApps, profileConfigs, profileFolders, sortMode) {
       DrawerOrganizer.organize(
         apps = eligibleApps,
-        configs = uiState.drawerAppConfigs,
-        folders = uiState.drawerFolders,
+        configs = profileConfigs,
+        folders = profileFolders,
         sortMode = sortMode,
         includeEmptyFolders = true,
       )
@@ -164,26 +331,46 @@ fun DrawerOrganizerScreen(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           IconButton(
-            onClick = onBack,
+            onClick = { selectedListId = null },
             modifier = Modifier.testTag("drawer_organizer_back_button"),
           ) {
             Icon(
               imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-              contentDescription = "Back",
+              contentDescription = "Back to Allowlist Profiles",
             )
           }
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "Drawer Layout",
+              text = selectedList.name,
               style = MaterialTheme.typography.headlineMedium,
               color = MaterialTheme.colorScheme.onBackground,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
             Text(
-              text = "Mix folders & apps in any order, hide folders or apps, and sort by usage.",
+              text =
+                "${eligibleApps.size} allowed ${if (eligibleApps.size == 1) "app" else "apps"} • Custom drawer layout profile",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
+        }
+      }
+
+      // Quick Preview Button for this Allowlist Profile
+      item(contentType = "profile_preview_button") {
+        FilledTonalButton(
+          onClick = { launchDrawerPreview(activeListId) },
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("drawer_preview_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Visibility,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(Modifier.size(8.dp))
+          SingleLineFitText(text = "Preview Drawer")
         }
       }
 
@@ -210,7 +397,7 @@ fun DrawerOrganizerScreen(
                   style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                  text = "Automatically brings your most frequently opened drawer apps and folders to the top.",
+                  text = "Automatically brings your most frequently opened drawer apps and folders to the top for this list.",
                   style = MaterialTheme.typography.bodyMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -218,7 +405,10 @@ fun DrawerOrganizerScreen(
               Switch(
                 checked = sortMode == DrawerSortMode.MOST_USED,
                 onCheckedChange = { enabled ->
-                  onSetSortMode(if (enabled) DrawerSortMode.MOST_USED else DrawerSortMode.CUSTOM)
+                  onSetListSortMode(
+                    activeListId,
+                    if (enabled) DrawerSortMode.MOST_USED else DrawerSortMode.CUSTOM,
+                  )
                 },
                 modifier = Modifier.testTag("organizer_auto_sort_switch"),
               )
@@ -238,7 +428,7 @@ fun DrawerOrganizerScreen(
                 DrawerSortMode.entries.forEach { mode ->
                   FilterChip(
                     selected = sortMode == mode,
-                    onClick = { onSetSortMode(mode) },
+                    onClick = { onSetListSortMode(activeListId, mode) },
                     label = { SingleLineFitText(text = mode.displayLabel) },
                     modifier = Modifier.testTag("sort_mode_chip_${mode.name.lowercase()}"),
                   )
@@ -290,7 +480,7 @@ fun DrawerOrganizerScreen(
                   tint = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                  text = "Folders (${uiState.drawerFolders.size})",
+                  text = "Folders (${profileFolders.size})",
                   style = MaterialTheme.typography.titleMedium,
                 )
               }
@@ -305,15 +495,15 @@ fun DrawerOrganizerScreen(
               }
             }
 
-            if (uiState.drawerFolders.isEmpty()) {
+            if (profileFolders.isEmpty()) {
               Text(
-                text = "Create folders to group related apps inside your notification drawer.",
+                text = "Create folders to group related apps inside \"${selectedList.name}\".",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             } else {
               Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                uiState.drawerFolders.forEach { folder ->
+                profileFolders.forEach { folder ->
                   val count =
                     organized.folders.find { it.folder.id == folder.id }?.apps?.size
                       ?: organized.hiddenFolders.find { it.folder.id == folder.id }?.apps?.size
@@ -403,9 +593,9 @@ fun DrawerOrganizerScreen(
               horizontalAlignment = Alignment.CenterHorizontally,
               verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-              Text("No drawer apps yet", style = MaterialTheme.typography.titleMedium)
+              Text("No apps in \"${selectedList.name}\" yet", style = MaterialTheme.typography.titleMedium)
               Text(
-                text = "Add apps in your Lists tab first, then come back here to arrange folders, reorder items, or hide apps.",
+                text = "Add apps to this allowlist in the Lists tab first, then come back here to arrange folders, reorder items, or hide apps.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -471,8 +661,8 @@ fun DrawerOrganizerScreen(
                   appCount = item.section.apps.size,
                   canMoveUp = index > 0,
                   canMoveDown = index < organized.visibleTopItems.lastIndex,
-                  onMoveUp = { onMoveTopLevelItem(orderedTopKeys, item.stableKey, -1) },
-                  onMoveDown = { onMoveTopLevelItem(orderedTopKeys, item.stableKey, 1) },
+                  onMoveUp = { onMoveTopLevelItem(activeListId, orderedTopKeys, item.stableKey, -1) },
+                  onMoveDown = { onMoveTopLevelItem(activeListId, orderedTopKeys, item.stableKey, 1) },
                   onHide = { onSetFolderHidden(item.section.folder.id, true) },
                   modifier = Modifier.animateItem(),
                 )
@@ -484,10 +674,10 @@ fun DrawerOrganizerScreen(
                   canMoveUp = index > 0,
                   canMoveDown = index < organized.visibleTopItems.lastIndex,
                   isInFolder = false,
-                  onMoveUp = { onMoveTopLevelItem(orderedTopKeys, item.stableKey, -1) },
-                  onMoveDown = { onMoveTopLevelItem(orderedTopKeys, item.stableKey, 1) },
+                  onMoveUp = { onMoveTopLevelItem(activeListId, orderedTopKeys, item.stableKey, -1) },
+                  onMoveDown = { onMoveTopLevelItem(activeListId, orderedTopKeys, item.stableKey, 1) },
                   onAssignFolder = { assigningApp = item.app },
-                  onHide = { onSetAppHidden(item.app.packageName, true) },
+                  onHide = { onSetAppHidden(activeListId, item.app.packageName, true) },
                   modifier = Modifier.animateItem(),
                 )
               }
@@ -560,17 +750,17 @@ fun DrawerOrganizerScreen(
               key = { _, appInfo -> "folder_${section.folder.id}_${appInfo.packageName}" },
               contentType = { _, _ -> "organizer_app_row" },
             ) { index, appInfo ->
-              val config = uiState.drawerAppConfigs[appInfo.packageName]
+              val config = profileConfigs[appInfo.packageName]
               OrganizerAppRow(
                 appInfo = appInfo,
                 launchCount = config?.launchCount ?: 0,
                 canMoveUp = index > 0,
                 canMoveDown = index < section.apps.lastIndex,
                 isInFolder = true,
-                onMoveUp = { onMoveApp(groupPackages, appInfo.packageName, -1) },
-                onMoveDown = { onMoveApp(groupPackages, appInfo.packageName, 1) },
+                onMoveUp = { onMoveApp(activeListId, groupPackages, appInfo.packageName, -1) },
+                onMoveDown = { onMoveApp(activeListId, groupPackages, appInfo.packageName, 1) },
                 onAssignFolder = { assigningApp = appInfo },
-                onHide = { onSetAppHidden(appInfo.packageName, true) },
+                onHide = { onSetAppHidden(activeListId, appInfo.packageName, true) },
                 modifier = Modifier.animateItem(),
               )
             }
@@ -710,7 +900,7 @@ fun DrawerOrganizerScreen(
                   )
                 }
                 FilledTonalButton(
-                  onClick = { onSetAppHidden(appInfo.packageName, false) },
+                  onClick = { onSetAppHidden(activeListId, appInfo.packageName, false) },
                   shape = RoundedCornerShape(10.dp),
                   modifier = Modifier.testTag("unhide_row_button_${appInfo.packageName}"),
                 ) {
@@ -739,7 +929,7 @@ fun DrawerOrganizerScreen(
       confirmLabel = "Create",
       onDismiss = { showCreateFolderDialog = false },
       onConfirm = { name ->
-        onCreateFolder(name)
+        onCreateFolder(activeListId, name)
         showCreateFolderDialog = false
       },
     )
@@ -787,14 +977,14 @@ fun DrawerOrganizerScreen(
 
   val targetApp = assigningApp
   if (targetApp != null) {
-    val currentFolderId = uiState.drawerAppConfigs[targetApp.packageName]?.folderId
+    val currentFolderId = profileConfigs[targetApp.packageName]?.folderId
     AssignFolderDialog(
       appInfo = targetApp,
-      folders = uiState.drawerFolders,
+      folders = profileFolders,
       currentFolderId = currentFolderId,
       onDismiss = { assigningApp = null },
       onSelectFolder = { folderId ->
-        onSetAppFolder(targetApp.packageName, folderId)
+        onSetAppFolder(activeListId, targetApp.packageName, folderId)
         assigningApp = null
       },
       onCreateNewFolder = {
@@ -802,6 +992,101 @@ fun DrawerOrganizerScreen(
         showCreateFolderDialog = true
       },
     )
+  }
+}
+
+@Composable
+private fun AllowlistLayoutProfileCard(
+  appList: AppListEntity,
+  appCount: Int,
+  folderCount: Int,
+  hiddenCount: Int,
+  isDefault: Boolean,
+  isLockNowSelected: Boolean,
+  onSelectProfile: () -> Unit,
+  onPreviewProfile: () -> Unit,
+) {
+  val accentColor = MaterialTheme.colorScheme.primary
+  Surface(
+    onClick = onSelectProfile,
+    shape = MaterialTheme.shapes.large,
+    color = MaterialTheme.colorScheme.surfaceContainer,
+    border =
+      BorderStroke(
+        width = if (isDefault || isLockNowSelected) 1.5.dp else 1.dp,
+        color =
+          if (isDefault || isLockNowSelected) accentColor.copy(alpha = 0.7f)
+          else MaterialTheme.colorScheme.outlineVariant,
+      ),
+    modifier = Modifier.fillMaxWidth().testTag("drawer_profile_card_${appList.id}"),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Filled.CheckCircle,
+        contentDescription = null,
+        tint = accentColor,
+        modifier = Modifier.size(28.dp),
+      )
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Text(
+            text = appList.name,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+          if (isDefault) {
+            StatusPill(
+              text = "DEFAULT",
+              containerColor = MaterialTheme.colorScheme.primaryContainer,
+              contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+          }
+          if (isLockNowSelected && !isDefault) {
+            StatusPill(
+              text = "LOCK NOW",
+              containerColor = MaterialTheme.colorScheme.secondaryContainer,
+              contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+          }
+        }
+        Text(
+          text =
+            "$appCount ${if (appCount == 1) "app" else "apps"} • $folderCount ${if (folderCount == 1) "folder" else "folders"} • $hiddenCount hidden • ${appList.resolvedDrawerSortMode().displayLabel}",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      IconButton(
+        onClick = onPreviewProfile,
+        modifier = Modifier.testTag("drawer_profile_preview_${appList.id}"),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.OpenInNew,
+          contentDescription = "Preview ${appList.name} drawer",
+          tint = accentColor,
+        )
+      }
+      Icon(
+        imageVector = Icons.Filled.ChevronRight,
+        contentDescription = "Edit ${appList.name} layout",
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
   }
 }
 

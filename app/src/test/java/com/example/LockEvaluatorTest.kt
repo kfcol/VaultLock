@@ -342,4 +342,140 @@ class LockEvaluatorTest {
     assertTrue(lockNowResolved.isBlocklistMode)
     assertEquals(AllowlistScope.listScopeKey(200L), lockNowResolved.effectiveAllowlistScopeKey)
   }
+
+  @Test
+  fun computeActiveScheduleRemainingMillisHandlesSameDayAndOvernightSchedules() {
+    val sameDay =
+      ScheduleEntity(
+        id = 1L,
+        label = "Afternoon",
+        daysMask = Weekday.SATURDAY.bit,
+        startMinutes = 14 * 60,
+        endMinutes = 16 * 60,
+        enabled = true,
+      )
+    val nowSameDay = calendarAt(2026, Calendar.NOVEMBER, 14, 15, 15).timeInMillis
+    assertEquals(45 * 60_000L, LockEvaluator.computeActiveScheduleRemainingMillis(sameDay, nowSameDay))
+
+    val overnight =
+      ScheduleEntity(
+        id = 2L,
+        label = "Night",
+        daysMask = Weekday.FRIDAY.bit,
+        startMinutes = 22 * 60,
+        endMinutes = 7 * 60,
+        enabled = true,
+      )
+    val fridayNight = calendarAt(2026, Calendar.NOVEMBER, 13, 23, 30).timeInMillis
+    assertEquals(
+      (7 * 60 + 30) * 60_000L,
+      LockEvaluator.computeActiveScheduleRemainingMillis(overnight, fridayNight),
+    )
+
+    val saturdayEarlyMorning = calendarAt(2026, Calendar.NOVEMBER, 14, 5, 45).timeInMillis
+    assertEquals(
+      75 * 60_000L,
+      LockEvaluator.computeActiveScheduleRemainingMillis(overnight, saturdayEarlyMorning),
+    )
+  }
+
+  @Test
+  fun multiDayScheduleSpansAcrossExtraDaysAndPausesWhenDisabled() {
+    // 2026-11-13 = Friday 18:00 -> +2 extraDays + Sunday 10:00 = Sunday 2026-11-15 10:00 (40h window)
+    val multiDay =
+      ScheduleEntity(
+        id = 99L,
+        label = "Weekend Retreat",
+        daysMask = Weekday.FRIDAY.bit,
+        startMinutes = 18 * 60,
+        endMinutes = 10 * 60,
+        extraDays = 2,
+        enabled = true,
+      )
+    assertTrue(multiDay.isMultiDay)
+    assertEquals(40 * 60, LockEvaluator.totalDurationMinutes(multiDay))
+
+    val fridayEvening = calendarAt(2026, Calendar.NOVEMBER, 13, 18, 0)
+    val saturdayNoon = calendarAt(2026, Calendar.NOVEMBER, 14, 12, 0)
+    val sundayMorning = calendarAt(2026, Calendar.NOVEMBER, 15, 9, 59)
+    val sundayAtEnd = calendarAt(2026, Calendar.NOVEMBER, 15, 10, 0)
+
+    assertTrue(LockEvaluator.isScheduleActiveAt(multiDay, fridayEvening, allowExtendedLockDuration = true))
+    assertTrue(LockEvaluator.isScheduleActiveAt(multiDay, saturdayNoon, allowExtendedLockDuration = true))
+    assertTrue(LockEvaluator.isScheduleActiveAt(multiDay, sundayMorning, allowExtendedLockDuration = true))
+    assertFalse(LockEvaluator.isScheduleActiveAt(multiDay, sundayAtEnd, allowExtendedLockDuration = true))
+
+    // Note: when startMinutes <= endMinutes, e.g., Friday 09:00 -> 17:00 with extraDays = 1 => Saturday 17:00
+    val morningStartMulti =
+      ScheduleEntity(
+        id = 100L,
+        label = "Two-Day Sprint",
+        daysMask = Weekday.FRIDAY.bit,
+        startMinutes = 9 * 60,
+        endMinutes = 17 * 60,
+        extraDays = 1,
+        enabled = true,
+      )
+    assertEquals(32 * 60, LockEvaluator.totalDurationMinutes(morningStartMulti))
+    assertTrue(
+      LockEvaluator.isScheduleActiveAt(
+        morningStartMulti,
+        calendarAt(2026, Calendar.NOVEMBER, 14, 16, 59),
+        allowExtendedLockDuration = true,
+      )
+    )
+    assertFalse(
+      LockEvaluator.isScheduleActiveAt(
+        morningStartMulti,
+        calendarAt(2026, Calendar.NOVEMBER, 14, 17, 0),
+        allowExtendedLockDuration = true,
+      )
+    )
+
+    val expectedEnd = calendarAt(2026, Calendar.NOVEMBER, 14, 17, 0).timeInMillis
+    assertEquals(
+      expectedEnd,
+      LockEvaluator.computeActiveScheduleEndTimeMillis(
+        morningStartMulti,
+        calendarAt(2026, Calendar.NOVEMBER, 13, 12, 0).timeInMillis,
+        allowExtendedLockDuration = true,
+      ),
+    )
+    assertEquals(
+      29 * 60 * 60_000L,
+      LockEvaluator.computeActiveScheduleRemainingMillis(
+        morningStartMulti,
+        calendarAt(2026, Calendar.NOVEMBER, 13, 12, 0).timeInMillis,
+        allowExtendedLockDuration = true,
+      ),
+    )
+
+    // When multi-day locks are disabled, multi-day schedule is completely inactive & unscheduled
+    assertFalse(
+      LockEvaluator.isScheduleActiveAt(multiDay, saturdayNoon, allowExtendedLockDuration = false)
+    )
+    assertNull(
+      LockEvaluator.computeNextStartTimeMillis(
+        multiDay,
+        calendarAt(2026, Calendar.NOVEMBER, 13, 10, 0).timeInMillis,
+        allowExtendedLockDuration = false,
+      )
+    )
+    assertNull(
+      LockEvaluator.computeNextReminderTimeMillis(
+        multiDay.copy(reminderMinutesBefore = 15),
+        calendarAt(2026, Calendar.NOVEMBER, 13, 10, 0).timeInMillis,
+        allowExtendedLockDuration = false,
+      )
+    )
+    val evaluatedDisabled =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = null,
+        schedules = listOf(multiDay),
+        nowMillis = saturdayNoon.timeInMillis,
+        allowExtendedLockDuration = false,
+      )
+    assertFalse(evaluatedDisabled.isAnyLockActive)
+    assertNull(evaluatedDisabled.activeSchedule)
+  }
 }

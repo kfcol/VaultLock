@@ -66,6 +66,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -75,7 +76,11 @@ import com.example.data.AllowlistScope
 import com.example.data.AppListEntity
 import com.example.data.InstalledAppInfo
 import com.example.data.ScheduleEntity
+import com.example.domain.LockEvaluator
+import com.example.domain.MAX_SCHEDULE_EXTRA_DAYS
 import com.example.domain.Weekday
+import com.example.domain.formatDurationCompact
+import com.example.domain.formatDurationHuman
 import com.example.domain.formatMinutesAsTime
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AppListEditorDialog
@@ -137,12 +142,16 @@ fun SchedulesScreen(
   onMarkFirstLockConfirmed: () -> Unit,
   onSetWarnZeroAllowedApps: (Boolean) -> Unit,
   onOpenSetup: () -> Unit,
+  onOpenAdvancedSettings: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var editingSchedule by remember { mutableStateOf<ScheduleEntity?>(null) }
   var showEditor by remember { mutableStateOf(false) }
+  var showEnableMultiDayDialog by remember { mutableStateOf(false) }
 
   val hasPassword = uiState.preferences.hasDeactivationPassword
+  val requiresPasswordForActiveSchedule =
+    hasPassword && uiState.preferences.requirePasswordToDisableActiveSchedule
   var passwordGate by remember { mutableStateOf<SchedulePasswordGate?>(null) }
   var passwordError by remember { mutableStateOf<String?>(null) }
   var isVerifying by remember { mutableStateOf(false) }
@@ -307,18 +316,28 @@ fun SchedulesScreen(
             key = { it.id },
             contentType = { "schedule_card" },
           ) { schedule ->
-            val isActiveNow = uiState.activeScheduleIds.contains(schedule.id)
+            val isMultiDayDisabled =
+              schedule.isMultiDay && !uiState.preferences.allowExtendedLockDuration
+            val isActiveNow =
+              !isMultiDayDisabled && uiState.activeScheduleIds.contains(schedule.id)
             val resolvedInfo = resolveScheduleListInfo(schedule, uiState)
             ScheduleCard(
               schedule = schedule,
               isActiveNow = isActiveNow,
+              isMultiDayDisabled = isMultiDayDisabled,
               resolvedListInfo = resolvedInfo,
               onClick = {
-                editingSchedule = schedule
-                showEditor = true
+                if (isMultiDayDisabled) {
+                  showEnableMultiDayDialog = true
+                } else {
+                  editingSchedule = schedule
+                  showEditor = true
+                }
               },
               onToggle = { enabled ->
-                if (!enabled && isActiveNow && hasPassword) {
+                if (isMultiDayDisabled) {
+                  showEnableMultiDayDialog = true
+                } else if (!enabled && isActiveNow && requiresPasswordForActiveSchedule) {
                   passwordError = null
                   passwordGate = SchedulePasswordGate.ToggleOff(schedule)
                 } else if (enabled &&
@@ -333,7 +352,7 @@ fun SchedulesScreen(
                 }
               },
               onDelete = {
-                if (isActiveNow && hasPassword) {
+                if (isActiveNow && requiresPasswordForActiveSchedule) {
                   passwordError = null
                   passwordGate = SchedulePasswordGate.Delete(schedule)
                 } else {
@@ -348,6 +367,33 @@ fun SchedulesScreen(
         item(contentType = "spacer") { Spacer(Modifier.height(72.dp)) }
       }
     }
+  }
+
+  if (showEnableMultiDayDialog) {
+    AlertDialog(
+      onDismissRequest = { showEnableMultiDayDialog = false },
+      modifier = Modifier.testTag("enable_multiday_locks_dialog"),
+      title = { Text("Enable multi-day locks") },
+      text = {
+        Text(
+          "This schedule spans more than 24 hours. Multi-day locks are currently turned off in Advanced Settings, so this schedule is paused and grayed out.\n\nTurn on \"Allow multi-day locks (over 24 hours)\" to re-enable it."
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            showEnableMultiDayDialog = false
+            onOpenAdvancedSettings()
+          },
+          modifier = Modifier.testTag("enable_multiday_open_settings_button"),
+        ) {
+          Text("Open Settings")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showEnableMultiDayDialog = false }) { Text("Cancel") }
+      },
+    )
   }
 
   if (showEditor && editingSchedule != null) {
@@ -370,7 +416,9 @@ fun SchedulesScreen(
       usageMillisByPackage = uiState.appUsageMillisByPackage,
       drawerAppConfigs = uiState.drawerAppConfigs,
       hasUsageAccess = uiState.systemStatus.isUsageAccessGranted,
-      requiresPasswordToSave = isEditingActive && hasPassword,
+      allowExtendedLockDuration = uiState.preferences.allowExtendedLockDuration,
+      requiresPasswordToSave = isEditingActive && requiresPasswordForActiveSchedule,
+      onOpenSettings = onOpenAdvancedSettings,
       onCreateAppList = onCreateAppList,
       onRequestListUpdate = { listId, name, isBlocklistMode, packages, setAsDefault, needsPassword ->
         if (needsPassword) {
@@ -397,7 +445,7 @@ fun SchedulesScreen(
       onDismiss = { showEditor = false },
       onSave = { updated ->
         val resolvedInfo = resolveScheduleListInfo(updated, uiState)
-        if (isEditingActive && hasPassword) {
+        if (isEditingActive && requiresPasswordForActiveSchedule) {
           showEditor = false
           passwordError = null
           passwordGate = SchedulePasswordGate.SaveEdit(updated)
@@ -574,6 +622,7 @@ fun SchedulesScreen(
 private fun ScheduleCard(
   schedule: ScheduleEntity,
   isActiveNow: Boolean,
+  isMultiDayDisabled: Boolean,
   resolvedListInfo: ResolvedScheduleListInfo,
   onClick: () -> Unit,
   onToggle: (Boolean) -> Unit,
@@ -583,15 +632,22 @@ private fun ScheduleCard(
   val borderColor by
     animateColorAsState(
       targetValue =
-        if (isActiveNow) MaterialTheme.colorScheme.tertiary
-        else MaterialTheme.colorScheme.outlineVariant,
+        when {
+          isMultiDayDisabled -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+          isActiveNow -> MaterialTheme.colorScheme.tertiary
+          else -> MaterialTheme.colorScheme.outlineVariant
+        },
       animationSpec = tween(220),
       label = "schedule_card_border",
     )
+  val effectivelyEnabled = schedule.enabled && !isMultiDayDisabled
+  val contentAlpha = if (isMultiDayDisabled) 0.48f else 1f
 
   Surface(
     shape = MaterialTheme.shapes.medium,
-    color = MaterialTheme.colorScheme.surfaceContainer,
+    color =
+      if (isMultiDayDisabled) MaterialTheme.colorScheme.surfaceContainerLow
+      else MaterialTheme.colorScheme.surfaceContainer,
     border = BorderStroke(1.dp, borderColor),
     modifier =
       modifier
@@ -609,7 +665,10 @@ private fun ScheduleCard(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(
+          modifier = Modifier.weight(1f).alpha(contentAlpha),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
           Text(
             text = schedule.label.ifBlank { "Focus Schedule" },
             style = MaterialTheme.typography.titleMedium,
@@ -620,12 +679,29 @@ private fun ScheduleCard(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
-            if (isActiveNow) {
+            if (isMultiDayDisabled) {
+              StatusPill(
+                text = "MULTI-DAY OFF",
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                dotColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("schedule_multiday_off_pill_${schedule.id}"),
+              )
+            } else if (isActiveNow) {
               StatusPill(
                 text = "ACTIVE",
                 containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                 contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                 dotColor = MaterialTheme.colorScheme.tertiary,
+              )
+            }
+            if (schedule.isMultiDay) {
+              StatusPill(
+                text = formatDurationCompact(LockEvaluator.totalDurationMinutes(schedule)),
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.8f),
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                dotColor = if (isMultiDayDisabled) null else MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.testTag("schedule_duration_pill_${schedule.id}"),
               )
             }
             if (resolvedListInfo.list != null || schedule.isBlocklistMode) {
@@ -656,27 +732,62 @@ private fun ScheduleCard(
               tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
-          Switch(
-            checked = schedule.enabled,
-            onCheckedChange = onToggle,
-            modifier = Modifier.testTag("toggle_schedule_${schedule.id}"),
-          )
+          Box(
+            modifier =
+              if (isMultiDayDisabled) {
+                Modifier.clickable(onClick = onClick)
+                  .testTag("disabled_multiday_switch_overlay_${schedule.id}")
+              } else {
+                Modifier
+              }
+          ) {
+            Switch(
+              checked = if (isMultiDayDisabled) false else schedule.enabled,
+              onCheckedChange = if (isMultiDayDisabled) null else onToggle,
+              enabled = !isMultiDayDisabled,
+              modifier = Modifier.testTag("toggle_schedule_${schedule.id}"),
+            )
+          }
         }
       }
 
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.alpha(contentAlpha),
       ) {
         SingleLineFitText(
           text =
             "${formatMinutesAsTime(schedule.startMinutes)} → ${formatMinutesAsTime(schedule.endMinutes)}",
           style = MaterialTheme.typography.titleLarge,
           color =
-            if (schedule.enabled) MaterialTheme.colorScheme.onSurface
+            if (effectivelyEnabled) MaterialTheme.colorScheme.onSurface
             else MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (schedule.crossesMidnight) {
+        if (schedule.isMultiDay) {
+          Surface(
+            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+            shape = RoundedCornerShape(8.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.NightsStay,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.size(13.dp),
+              )
+              SingleLineFitText(
+                text = "+${schedule.extraDays}d",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+              )
+            }
+          }
+        } else if (schedule.crossesMidnight) {
           Surface(
             color = MaterialTheme.colorScheme.primaryContainer,
             shape = RoundedCornerShape(8.dp),
@@ -704,7 +815,7 @@ private fun ScheduleCard(
 
       // Responsive 7-day pill row
       Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().alpha(contentAlpha),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         for (day in Weekday.entries) {
@@ -721,7 +832,7 @@ private fun ScheduleCard(
                   .aspectRatio(1f)
                   .clip(CircleShape)
                   .background(
-                    if (selected && schedule.enabled) MaterialTheme.colorScheme.primary
+                    if (selected && effectivelyEnabled) MaterialTheme.colorScheme.primary
                     else if (selected) MaterialTheme.colorScheme.surfaceContainerHigh
                     else MaterialTheme.colorScheme.surface
                   ),
@@ -731,7 +842,7 @@ private fun ScheduleCard(
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 color =
-                  if (selected && schedule.enabled) MaterialTheme.colorScheme.onPrimary
+                  if (selected && effectivelyEnabled) MaterialTheme.colorScheme.onPrimary
                   else MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
@@ -764,7 +875,7 @@ private fun ScheduleCard(
         shape = RoundedCornerShape(10.dp),
         color = chipContainer,
         border = BorderStroke(1.dp, chipAccent.copy(alpha = 0.7f)),
-        modifier = Modifier.testTag("schedule_list_badge_${schedule.id}"),
+        modifier = Modifier.alpha(contentAlpha).testTag("schedule_list_badge_${schedule.id}"),
       ) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
@@ -805,6 +916,7 @@ private fun ScheduleCard(
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.alpha(contentAlpha),
         ) {
           Icon(
             imageVector = Icons.Filled.NotificationsActive,
@@ -839,7 +951,9 @@ private fun ScheduleEditorDialog(
   usageMillisByPackage: Map<String, Long>,
   drawerAppConfigs: Map<String, com.example.data.DrawerAppConfigEntity>,
   hasUsageAccess: Boolean,
+  allowExtendedLockDuration: Boolean,
   requiresPasswordToSave: Boolean,
+  onOpenSettings: () -> Unit,
   onCreateAppList: (String, Boolean, Set<String>, Boolean, (Long) -> Unit) -> Unit,
   onRequestListUpdate: (Long, String, Boolean, Set<String>, Boolean, Boolean) -> Unit,
   onDismiss: () -> Unit,
@@ -849,6 +963,12 @@ private fun ScheduleEditorDialog(
   var daysMask by remember { mutableIntStateOf(initial.daysMask) }
   var startMinutes by remember { mutableIntStateOf(initial.startMinutes) }
   var endMinutes by remember { mutableIntStateOf(initial.endMinutes) }
+  var extraDays by remember(initial.id) {
+    mutableIntStateOf(
+      if (allowExtendedLockDuration) initial.extraDays.coerceIn(0, MAX_SCHEDULE_EXTRA_DAYS)
+      else 0
+    )
+  }
   var lockAtStart by remember { mutableStateOf(initial.lockAtStart) }
   var reminderMinutesBefore by remember { mutableIntStateOf(initial.reminderMinutesBefore.coerceIn(0, 120)) }
   var selectedListId by remember(initial.id) { mutableStateOf(initial.appListId) }
@@ -935,12 +1055,132 @@ private fun ScheduleEditorDialog(
           }
         }
 
-        if (startMinutes > endMinutes) {
+        if (startMinutes > endMinutes && extraDays == 0) {
           Text(
             text = "Crosses midnight: active until ${formatMinutesAsTime(endMinutes)} the following morning.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.primary,
           )
+        }
+
+        val previewTotalMinutes =
+          extraDays * 1440 + LockEvaluator.baseWindowMinutes(startMinutes, endMinutes)
+        if (allowExtendedLockDuration) {
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border =
+              BorderStroke(
+                1.dp,
+                if (extraDays > 0) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.6f)
+                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+              ),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text("Multi-Day Window", style = MaterialTheme.typography.titleMedium)
+                  Text(
+                    text =
+                      if (extraDays > 0) {
+                        "Extends past the end time by +$extraDays day${if (extraDays == 1) "" else "s"}."
+                      } else {
+                        "Add extra days to span more than 24 hours."
+                      },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                Text(
+                  text = "Total: ${formatDurationHuman(previewTotalMinutes)}",
+                  style = MaterialTheme.typography.labelLarge,
+                  color =
+                    if (extraDays > 0) MaterialTheme.colorScheme.tertiary
+                    else MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.testTag("schedule_total_duration_text"),
+                )
+              }
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                IconButton(
+                  onClick = { extraDays = (extraDays - 1).coerceAtLeast(0) },
+                  enabled = extraDays > 0,
+                  modifier = Modifier.testTag("schedule_extra_days_minus"),
+                ) {
+                  Icon(Icons.Filled.Remove, contentDescription = "Decrease extra days")
+                }
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color =
+                    if (extraDays > 0) MaterialTheme.colorScheme.tertiaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                  Text(
+                    text = "+${extraDays}d",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color =
+                      if (extraDays > 0) MaterialTheme.colorScheme.onTertiaryContainer
+                      else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier =
+                      Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
+                        .testTag("schedule_extra_days_value"),
+                  )
+                }
+                IconButton(
+                  onClick = {
+                    extraDays = (extraDays + 1).coerceAtMost(MAX_SCHEDULE_EXTRA_DAYS)
+                  },
+                  enabled = extraDays < MAX_SCHEDULE_EXTRA_DAYS,
+                  modifier = Modifier.testTag("schedule_extra_days_plus"),
+                ) {
+                  Icon(Icons.Filled.Add, contentDescription = "Increase extra days")
+                }
+              }
+            }
+          }
+        } else {
+          Surface(
+            onClick = {
+              onDismiss()
+              onOpenSettings()
+            },
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier =
+              Modifier.fillMaxWidth().testTag("schedule_editor_enable_multiday_link"),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "Multi-day schedules (over 24h) • Enable in Advanced Settings",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+              )
+              Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Open Advanced Settings",
+                tint = MaterialTheme.colorScheme.primary,
+              )
+            }
+          }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1175,6 +1415,9 @@ private fun ScheduleEditorDialog(
               daysMask = if (daysMask == 0) Weekday.ALL_DAYS_MASK else daysMask,
               startMinutes = startMinutes,
               endMinutes = endMinutes,
+              extraDays =
+                if (allowExtendedLockDuration) extraDays.coerceIn(0, MAX_SCHEDULE_EXTRA_DAYS)
+                else 0,
               lockAtStart = lockAtStart,
               reminderMinutesBefore = reminderMinutesBefore.coerceIn(0, 120),
               useCustomAllowlist = if (selectedListId != null) false else initial.useCustomAllowlist,

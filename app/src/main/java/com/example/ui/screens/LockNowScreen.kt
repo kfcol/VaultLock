@@ -76,6 +76,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -100,11 +101,12 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AllowlistScope
 import com.example.data.AppFilterMode
 import com.example.data.AppListEntity
+import com.example.domain.DEFAULT_QUICK_LOCK_DURATION_MINUTES
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
+import com.example.domain.LockEvaluator
 import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import com.example.domain.formatDurationCompact
 import com.example.domain.formatDurationHuman
-import com.example.domain.formatMinutesAsTime
 import com.example.domain.formatRemainingMillis
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AdaptiveButtonRow
@@ -203,6 +205,12 @@ fun LockNowScreen(
   var showListPicker by remember { mutableStateOf(false) }
   var showCreateListDialog by remember { mutableStateOf(false) }
   var editingList by remember { mutableStateOf<AppListEntity?>(null) }
+
+  LaunchedEffect(allowExtended, uiState.selectedDurationMinutes) {
+    if (!allowExtended && uiState.selectedDurationMinutes > STANDARD_MAX_DURATION_MINUTES) {
+      onDurationChange(DEFAULT_QUICK_LOCK_DURATION_MINUTES)
+    }
+  }
 
   Box(
     modifier = modifier.fillMaxSize(),
@@ -502,7 +510,9 @@ fun LockNowScreen(
                     tint = amberColor,
                   )
                   SingleLineFitText(
-                    text = "PREPARING SCREEN LOCK",
+                    text =
+                      if (isBlocklistMode) "PREPARING APP BLOCKING"
+                      else "PREPARING SCREEN LOCK",
                     style = MaterialTheme.typography.labelLarge,
                     color = amberColor,
                   )
@@ -524,7 +534,11 @@ fun LockNowScreen(
 
                 Text(
                   text =
-                    "Locking for ${formatDurationHuman(uiState.selectedDurationMinutes)} when the countdown finishes. You can cancel or lock right away.",
+                    if (isBlocklistMode) {
+                      "Starting specific app blocking for ${formatDurationHuman(uiState.selectedDurationMinutes)} when the countdown finishes."
+                    } else {
+                      "Locking for ${formatDurationHuman(uiState.selectedDurationMinutes)} when the countdown finishes. You can cancel or lock right away."
+                    },
                   style = MaterialTheme.typography.bodyMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -551,7 +565,7 @@ fun LockNowScreen(
                     ) {
                       Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                       Spacer(Modifier.width(6.dp))
-                      SingleLineFitText(text = "Lock Now")
+                      SingleLineFitText(text = if (isBlocklistMode) "Start Now" else "Lock Now")
                     }
                   },
                 )
@@ -727,12 +741,17 @@ fun LockNowScreen(
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                   )
+                  val untilLabel =
+                    LockEvaluator.formatScheduleActiveUntilLabel(
+                      schedule = sched,
+                      allowExtendedLockDuration = allowExtended,
+                    )
                   Text(
                     text =
                       if (activeState.isBlocklistMode) {
-                        "Active until ${formatMinutesAsTime(sched.endMinutes)} • Only specifically blocked apps trigger screen locks."
+                        "Active ${untilLabel.lowercase()} • Blocked apps are stopped without locking your screen."
                       } else {
-                        "Active until ${formatMinutesAsTime(sched.endMinutes)} • Launch allowed apps via the drawer or notification."
+                        "Active ${untilLabel.lowercase()} • Launch allowed apps via the drawer or notification."
                       },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1074,7 +1093,7 @@ fun LockNowScreen(
                 Spacer(Modifier.width(10.dp))
                 SingleLineFitText(
                   text =
-                    if (isBlocklistMode) "Lock Blocked Apps Now"
+                    if (isBlocklistMode) "Start Specific Blocking"
                     else "Lock Phone Now",
                   style = MaterialTheme.typography.titleMedium,
                   fontWeight = FontWeight.Bold,
@@ -1144,9 +1163,15 @@ fun LockNowScreen(
             second = { btnMod ->
               OutlinedButton(
                 onClick = {
-                  context.startActivity(Intent(context, AllowedLauncherActivity::class.java))
+                  val previewIntent =
+                    Intent(context, AllowedLauncherActivity::class.java).apply {
+                      if (!isLocked && lockNowList != null) {
+                        putExtra(AllowedLauncherActivity.EXTRA_PREVIEW_LIST_ID, lockNowList.id)
+                      }
+                    }
+                  context.startActivity(previewIntent)
                 },
-                modifier = btnMod.height(48.dp),
+                modifier = btnMod.height(48.dp).testTag("test_drawer_button"),
                 shape = RoundedCornerShape(12.dp),
               ) {
                 SingleLineFitText(text = "Test Drawer")
@@ -1337,7 +1362,12 @@ fun LockNowScreen(
 
   if (showFirstLockDialog) {
     FirstLockSafetyDialog(
-      actionSummary = "Lock Phone Now for ${formatDurationHuman(uiState.selectedDurationMinutes)}",
+      actionSummary =
+        if (isBlocklistMode) {
+          "Start Specific Blocking for ${formatDurationHuman(uiState.selectedDurationMinutes)}"
+        } else {
+          "Lock Phone Now for ${formatDurationHuman(uiState.selectedDurationMinutes)}"
+        },
       allowedCount = activeTargetPackages.size,
       allowEmergencyAndKeyboards = uiState.preferences.allowEmergencyAndKeyboards,
       emergencyAndKeyboardCount = uiState.alwaysAllowedPackages.size,

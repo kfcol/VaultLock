@@ -28,7 +28,13 @@ class VaultLockRepository(
 
   fun observeDrawerFolders(): Flow<List<DrawerFolderEntity>> = dao.observeDrawerFolders()
 
+  fun observeDrawerFoldersForList(appListId: Long): Flow<List<DrawerFolderEntity>> =
+    dao.observeDrawerFoldersForList(appListId)
+
   fun observeDrawerAppConfigs(): Flow<List<DrawerAppConfigEntity>> = dao.observeDrawerAppConfigs()
+
+  fun observeDrawerAppConfigsForList(appListId: Long): Flow<List<DrawerAppConfigEntity>> =
+    dao.observeDrawerAppConfigsForList(appListId)
 
   fun observeLockDayStats(): Flow<List<LockDayStatEntity>> = dao.observeLockDayStats()
 
@@ -157,6 +163,8 @@ class VaultLockRepository(
   suspend fun deleteAppList(id: Long) {
     dao.clearScheduleAppListReferences(id)
     dao.deleteAllAllowedApps(AllowlistScope.listScopeKey(id))
+    dao.deleteDrawerAppConfigsForList(id)
+    dao.deleteDrawerFoldersForList(id)
     dao.deleteAppListById(id)
     val prefs = getPreferences()
     if (prefs.defaultAppListId == id) {
@@ -170,6 +178,9 @@ class VaultLockRepository(
   suspend fun setDefaultAppListId(listId: Long?) = prefsRepo.setDefaultAppListId(listId)
 
   suspend fun setLockNowAppListId(listId: Long?) = prefsRepo.setLockNowAppListId(listId)
+
+  suspend fun setBlocklistBlockAction(action: BlocklistBlockAction) =
+    prefsRepo.setBlocklistBlockAction(action)
 
   fun resolveLockNowList(prefs: VaultLockPreferences, lists: List<AppListEntity>): AppListEntity? {
     val byId = lists.associateBy { it.id }
@@ -369,18 +380,28 @@ class VaultLockRepository(
     )
   }
 
-  // Drawer customization operations
-  suspend fun createDrawerFolder(name: String): Long {
+  // Drawer customization operations (per-allowlist profile)
+  suspend fun setAppListDrawerSortMode(appListId: Long, mode: DrawerSortMode) {
+    if (appListId > 0L) {
+      dao.setAppListDrawerSortMode(appListId, mode.storageKey)
+    } else {
+      prefsRepo.setDrawerSortMode(mode)
+    }
+  }
+
+  suspend fun createDrawerFolder(appListId: Long, name: String): Long {
     val trimmed = name.trim().ifBlank { "Folder" }
-    val existingFolders = dao.getDrawerFolders()
-    val existingConfigs = dao.getDrawerAppConfigs()
+    val existingFolders = dao.getDrawerFoldersForList(appListId)
+    val existingConfigs = dao.getDrawerAppConfigsForList(appListId)
     val maxFolderSort = existingFolders.maxOfOrNull { it.sortOrder } ?: -1
     val maxAppSort =
       existingConfigs
         .filter { it.sortOrder != Int.MAX_VALUE }
         .maxOfOrNull { it.sortOrder } ?: -1
     val nextSort = maxOf(maxFolderSort, maxAppSort) + 1
-    return dao.insertDrawerFolder(DrawerFolderEntity(name = trimmed, sortOrder = nextSort))
+    return dao.insertDrawerFolder(
+      DrawerFolderEntity(appListId = appListId, name = trimmed, sortOrder = nextSort)
+    )
   }
 
   suspend fun renameDrawerFolder(folderId: Long, name: String) {
@@ -399,8 +420,8 @@ class VaultLockRepository(
     dao.deleteDrawerFolderById(folderId)
   }
 
-  suspend fun moveDrawerFolder(folderId: Long, delta: Int) {
-    val folders = dao.getDrawerFolders().toMutableList()
+  suspend fun moveDrawerFolder(appListId: Long, folderId: Long, delta: Int) {
+    val folders = dao.getDrawerFoldersForList(appListId).toMutableList()
     val idx = folders.indexOfFirst { it.id == folderId }
     val targetIdx = idx + delta
     if (idx < 0 || targetIdx !in folders.indices) return
@@ -410,6 +431,7 @@ class VaultLockRepository(
   }
 
   suspend fun moveTopLevelDrawerItem(
+    appListId: Long,
     orderedTopItemKeys: List<String>,
     itemKey: String,
     delta: Int,
@@ -421,8 +443,8 @@ class VaultLockRepository(
     val moved = mutable.removeAt(idx)
     mutable.add(targetIdx, moved)
 
-    val existingFolders = dao.getDrawerFolders().associateBy { it.id }
-    val existingConfigs = dao.getDrawerAppConfigs().associateBy { it.packageName }
+    val existingFolders = dao.getDrawerFoldersForList(appListId).associateBy { it.id }
+    val existingConfigs = dao.getDrawerAppConfigsForList(appListId).associateBy { it.packageName }
 
     val updatedFolders = ArrayList<DrawerFolderEntity>()
     val updatedApps = ArrayList<DrawerAppConfigEntity>()
@@ -437,7 +459,8 @@ class VaultLockRepository(
         }
         key.startsWith(TOP_KEY_APP_PREFIX) -> {
           val pkg = key.removePrefix(TOP_KEY_APP_PREFIX)
-          val base = existingConfigs[pkg] ?: DrawerAppConfigEntity(packageName = pkg)
+          val base =
+            existingConfigs[pkg] ?: DrawerAppConfigEntity(appListId = appListId, packageName = pkg)
           updatedApps.add(base.copy(sortOrder = index))
         }
       }
@@ -451,17 +474,26 @@ class VaultLockRepository(
     }
   }
 
-  suspend fun setDrawerAppHidden(packageName: String, hidden: Boolean) {
-    val current = dao.getDrawerAppConfig(packageName) ?: DrawerAppConfigEntity(packageName = packageName)
+  suspend fun setDrawerAppHidden(appListId: Long, packageName: String, hidden: Boolean) {
+    val current =
+      dao.getDrawerAppConfig(appListId, packageName)
+        ?: DrawerAppConfigEntity(appListId = appListId, packageName = packageName)
     dao.upsertDrawerAppConfig(current.copy(isHidden = hidden))
   }
 
-  suspend fun setDrawerAppFolder(packageName: String, folderId: Long?) {
-    val current = dao.getDrawerAppConfig(packageName) ?: DrawerAppConfigEntity(packageName = packageName)
+  suspend fun setDrawerAppFolder(appListId: Long, packageName: String, folderId: Long?) {
+    val current =
+      dao.getDrawerAppConfig(appListId, packageName)
+        ?: DrawerAppConfigEntity(appListId = appListId, packageName = packageName)
     dao.upsertDrawerAppConfig(current.copy(folderId = folderId))
   }
 
-  suspend fun moveDrawerApp(orderedGroupPackages: List<String>, packageName: String, delta: Int) {
+  suspend fun moveDrawerApp(
+    appListId: Long,
+    orderedGroupPackages: List<String>,
+    packageName: String,
+    delta: Int,
+  ) {
     val mutable = orderedGroupPackages.toMutableList()
     val idx = mutable.indexOf(packageName)
     val targetIdx = idx + delta
@@ -469,17 +501,24 @@ class VaultLockRepository(
     val moved = mutable.removeAt(idx)
     mutable.add(targetIdx, moved)
 
-    val existingMap = dao.getDrawerAppConfigs().associateBy { it.packageName }
+    val existingMap = dao.getDrawerAppConfigsForList(appListId).associateBy { it.packageName }
     val updated =
       mutable.mapIndexed { index, pkg ->
-        val base = existingMap[pkg] ?: DrawerAppConfigEntity(packageName = pkg)
+        val base =
+          existingMap[pkg] ?: DrawerAppConfigEntity(appListId = appListId, packageName = pkg)
         base.copy(sortOrder = index)
       }
     dao.upsertDrawerAppConfigs(updated)
   }
 
-  suspend fun recordDrawerAppLaunch(packageName: String, nowMillis: Long = System.currentTimeMillis()) {
-    val current = dao.getDrawerAppConfig(packageName) ?: DrawerAppConfigEntity(packageName = packageName)
+  suspend fun recordDrawerAppLaunch(
+    appListId: Long,
+    packageName: String,
+    nowMillis: Long = System.currentTimeMillis(),
+  ) {
+    val current =
+      dao.getDrawerAppConfig(appListId, packageName)
+        ?: DrawerAppConfigEntity(appListId = appListId, packageName = packageName)
     dao.upsertDrawerAppConfig(
       current.copy(
         launchCount = current.launchCount + 1,
@@ -539,6 +578,9 @@ class VaultLockRepository(
 
   suspend fun setDelayScheduleLockUntilAppCloses(enabled: Boolean) =
     prefsRepo.setDelayScheduleLockUntilAppCloses(enabled)
+
+  suspend fun setRequirePasswordToDisableActiveSchedule(enabled: Boolean) =
+    prefsRepo.setRequirePasswordToDisableActiveSchedule(enabled)
 
   suspend fun setDeactivationPassword(password: String) =
     prefsRepo.setDeactivationPassword(password)

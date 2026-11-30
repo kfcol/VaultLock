@@ -106,8 +106,13 @@ fun CosmeticsSettingsScreen(
   val folderCount = uiState.drawerFolders.size
   val hiddenFolderCount = uiState.drawerFolders.count { it.isHidden }
   val hiddenAppCount = uiState.drawerAppConfigs.values.count { it.isHidden }
-  val customPresets = uiState.preferences.customDurationPresets
   val allowExtendedDuration = uiState.preferences.allowExtendedLockDuration
+  val maxDuration =
+    if (allowExtendedDuration) EXTENDED_MAX_DURATION_MINUTES else STANDARD_MAX_DURATION_MINUTES
+  val customPresets =
+    remember(uiState.preferences.customDurationPresets, maxDuration) {
+      uiState.preferences.customDurationPresets.filter { it in 1..maxDuration }
+    }
 
   var showAddPresetDialog by remember { mutableStateOf(false) }
 
@@ -149,6 +154,7 @@ fun CosmeticsSettingsScreen(
 
       // 1. Notification Drawer Layout
       item(contentType = "drawer_customization_card") {
+        val allowlistCount = uiState.appLists.count { !it.isBlocklistMode }
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -181,16 +187,18 @@ fun CosmeticsSettingsScreen(
               }
 
               StatusPill(
-                text = sortMode.displayLabel.uppercase(),
+                text =
+                  if (allowlistCount > 0) "$allowlistCount ${if (allowlistCount == 1) "PROFILE" else "PROFILES"}"
+                  else sortMode.displayLabel.uppercase(),
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
               )
             }
 
             SettingsToggleRow(
-              title = "Auto-sort by most used",
+              title = "Default sort by most used",
               subtitle =
-                "Rank your most frequently launched apps first inside the notification drawer.",
+                "Fallback ranking when no per-allowlist layout profile is active. Configure each allowlist individually below.",
               checked = sortMode == DrawerSortMode.MOST_USED,
               testTag = "settings_auto_sort_drawer_switch",
               onCheckedChange = { enabled ->
@@ -200,7 +208,7 @@ fun CosmeticsSettingsScreen(
 
             Text(
               text =
-                "$folderCount ${if (folderCount == 1) "folder" else "folders"} ($hiddenFolderCount hidden) • $hiddenAppCount hidden ${if (hiddenAppCount == 1) "app" else "apps"}",
+                "$allowlistCount allowlist ${if (allowlistCount == 1) "profile" else "profiles"} • $folderCount ${if (folderCount == 1) "folder" else "folders"} ($hiddenFolderCount hidden) • $hiddenAppCount hidden ${if (hiddenAppCount == 1) "app" else "apps"}",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -212,7 +220,7 @@ fun CosmeticsSettingsScreen(
             ) {
               Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(Modifier.size(8.dp))
-              SingleLineFitText(text = "Customize Order, Folders & Hidden Items")
+              SingleLineFitText(text = "Customize Per-Allowlist Layouts & Preview")
             }
           }
         }

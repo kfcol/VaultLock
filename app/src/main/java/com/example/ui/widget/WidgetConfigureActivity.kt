@@ -48,6 +48,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.VaultLockApp
 import com.example.data.VaultLockPreferences
+import com.example.domain.DEFAULT_QUICK_LOCK_DURATION_MINUTES
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
 import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import com.example.domain.formatDurationCompact
@@ -93,31 +95,39 @@ class WidgetConfigureActivity : ComponentActivity() {
     val app = application as VaultLockApp
 
     setContent {
-      val prefs by
-        app.repository.preferencesFlow.collectAsStateWithLifecycle(
-          initialValue = VaultLockPreferences()
-        )
+      val prefsOrNull by
+        app.repository.preferencesFlow.collectAsStateWithLifecycle(initialValue = null)
+      val prefs = prefsOrNull ?: VaultLockPreferences()
       val scope = rememberCoroutineScope()
 
       VaultLockTheme(
         appTheme = prefs.appTheme,
         followSystemTheme = prefs.followSystemTheme,
       ) {
-        WidgetConfigureScreen(
-          initialConfig = existingConfig,
-          preferences = prefs,
-          onCancel = { finish() },
-          onSave = { config ->
-            WidgetConfigStore.saveConfig(this, appWidgetId, config)
-            scope.launch {
-              VaultLockWidgetUpdater.refreshAllNow(this@WidgetConfigureActivity)
-              val resultIntent =
-                Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
-              setResult(RESULT_OK, resultIntent)
-              finish()
-            }
-          },
-        )
+        if (prefsOrNull == null) {
+          Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets.safeDrawing,
+          ) { innerPadding ->
+            Box(modifier = Modifier.fillMaxSize().padding(innerPadding))
+          }
+        } else {
+          WidgetConfigureScreen(
+            initialConfig = existingConfig,
+            preferences = prefs,
+            onCancel = { finish() },
+            onSave = { config ->
+              WidgetConfigStore.saveConfig(this, appWidgetId, config)
+              scope.launch {
+                VaultLockWidgetUpdater.refreshAllNow(this@WidgetConfigureActivity)
+                val resultIntent =
+                  Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+                setResult(RESULT_OK, resultIntent)
+                finish()
+              }
+            },
+          )
+        }
       }
     }
   }
@@ -135,15 +145,29 @@ private fun WidgetConfigureScreen(
   val maxDuration =
     if (preferences.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
     else STANDARD_MAX_DURATION_MINUTES
+  val initialEffectiveDuration =
+    remember(initialConfig.durationMinutes, preferences.allowExtendedLockDuration) {
+      WidgetConfigStore.resolveEffectiveDurationMinutes(
+        configuredMinutes = initialConfig.durationMinutes,
+        allowExtendedDuration = preferences.allowExtendedLockDuration,
+      )
+    }
   var selectedMinutes by remember {
-    mutableIntStateOf(initialConfig.durationMinutes.coerceIn(1, maxDuration))
+    mutableIntStateOf(initialEffectiveDuration)
   }
   val presets =
     remember(preferences.customDurationPresets, maxDuration) {
       preferences.customDurationPresets.filter { it in 1..maxDuration }.ifEmpty { listOf(15, 30, 60) }
     }
   var showCustomEditor by remember {
-    mutableStateOf(initialConfig.durationMinutes !in presets)
+    mutableStateOf(initialEffectiveDuration !in presets)
+  }
+
+  LaunchedEffect(preferences.allowExtendedLockDuration, presets) {
+    if (!preferences.allowExtendedLockDuration && selectedMinutes > STANDARD_MAX_DURATION_MINUTES) {
+      selectedMinutes = DEFAULT_QUICK_LOCK_DURATION_MINUTES
+      showCustomEditor = DEFAULT_QUICK_LOCK_DURATION_MINUTES !in presets
+    }
   }
 
   Scaffold(

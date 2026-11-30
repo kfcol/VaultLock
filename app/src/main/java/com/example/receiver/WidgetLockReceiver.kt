@@ -10,6 +10,7 @@ import com.example.MainActivity
 import com.example.VaultLockApp
 import com.example.data.AllowlistScope
 import com.example.data.AppFilterMode
+import com.example.domain.DEFAULT_QUICK_LOCK_DURATION_MINUTES
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
 import com.example.domain.LockEvaluator
 import com.example.domain.PermissionStatusHelper
@@ -19,6 +20,7 @@ import com.example.service.ScreenLockController
 import com.example.ui.drawer.AllowedLauncherActivity
 import com.example.ui.widget.QuickLockMenuActivity
 import com.example.ui.widget.VaultLockWidgetUpdater
+import com.example.ui.widget.WidgetConfigStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -27,7 +29,9 @@ class WidgetLockReceiver : BroadcastReceiver() {
 
   override fun onReceive(context: Context, intent: Intent) {
     if (intent.action != ACTION_INSTANT_LOCK) return
-    val durationMinutes = intent.getIntExtra(EXTRA_DURATION_MINUTES, 30).coerceAtLeast(1)
+    val rawDurationMinutes =
+      intent.getIntExtra(EXTRA_DURATION_MINUTES, DEFAULT_QUICK_LOCK_DURATION_MINUTES)
+        .coerceAtLeast(1)
     val pendingResult = goAsync()
     val appContext = context.applicationContext
     val app = appContext as VaultLockApp
@@ -54,6 +58,11 @@ class WidgetLockReceiver : BroadcastReceiver() {
 
         val now = System.currentTimeMillis()
         val prefs = repo.getPreferences()
+        val durationMinutes =
+          WidgetConfigStore.resolveEffectiveDurationMinutes(
+            configuredMinutes = rawDurationMinutes,
+            allowExtendedDuration = prefs.allowExtendedLockDuration,
+          )
         val session = repo.getLockSession()
         val schedules = repo.getEnabledSchedules()
         val appLists = repo.getAppLists()
@@ -67,6 +76,7 @@ class WidgetLockReceiver : BroadcastReceiver() {
             appLists = appLists,
             lockNowSelectedListId = prefs.lockNowAppListId,
             defaultAppListId = prefs.defaultAppListId,
+            allowExtendedLockDuration = prefs.allowExtendedLockDuration,
           )
 
         if (activeState.isAnyLockActive) {
@@ -106,6 +116,8 @@ class WidgetLockReceiver : BroadcastReceiver() {
           return@launch
         }
 
+        val resolvedIsBlocklist =
+          resolvedList?.isBlocklistMode ?: (prefs.lockNowFilterMode == AppFilterMode.BLOCKLIST)
         val maxMinutes =
           if (prefs.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
           else STANDARD_MAX_DURATION_MINUTES
@@ -116,13 +128,23 @@ class WidgetLockReceiver : BroadcastReceiver() {
           disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
         )
         LockSessionForegroundService.ensureRunning(appContext)
-        ScreenLockController.triggerImmediateLock(
-          context = appContext,
-          preferDeviceAdmin = prefs.preferDeviceAdminLock,
-          disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
-          cooldownMillis = prefs.cooldownMillis,
-          respectCooldown = false,
-        )
+        if (!resolvedIsBlocklist) {
+          ScreenLockController.triggerImmediateLock(
+            context = appContext,
+            preferDeviceAdmin = prefs.preferDeviceAdminLock,
+            disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+            cooldownMillis = prefs.cooldownMillis,
+            respectCooldown = false,
+          )
+        } else {
+          Handler(Looper.getMainLooper()).post {
+            Toast.makeText(
+              appContext,
+              "Specific app blocking started",
+              Toast.LENGTH_SHORT,
+            ).show()
+          }
+        }
         VaultLockWidgetUpdater.refreshAllNow(appContext)
       } finally {
         pendingResult.finish()
