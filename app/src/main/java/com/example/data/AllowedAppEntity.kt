@@ -14,12 +14,12 @@ enum class AppFilterMode(val storageKey: String, val displayLabel: String) {
 }
 
 enum class BlocklistBlockAction(val storageKey: String, val displayLabel: String) {
-  GO_HOME_AND_CLOSE("GO_HOME_AND_CLOSE", "Home & Close App"),
-  FULLSCREEN_POPUP("FULLSCREEN_POPUP", "Fullscreen Popup");
+  FULLSCREEN_POPUP("FULLSCREEN_POPUP", "Fullscreen Popup"),
+  GO_HOME_AND_CLOSE("GO_HOME_AND_CLOSE", "Return to Home Screen");
 
   companion object {
     fun fromStorageKey(key: String?): BlocklistBlockAction =
-      entries.firstOrNull { it.storageKey == key } ?: GO_HOME_AND_CLOSE
+      entries.firstOrNull { it.storageKey == key } ?: FULLSCREEN_POPUP
   }
 }
 

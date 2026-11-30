@@ -22,6 +22,9 @@ data class ActiveLockState(
 ) {
   val isAnyLockActive: Boolean
     get() = isLockNowActive || activeSchedule != null
+
+  val isScreenLockModeActive: Boolean
+    get() = isAnyLockActive && !isBlocklistMode
 }
 
 object LockEvaluator {

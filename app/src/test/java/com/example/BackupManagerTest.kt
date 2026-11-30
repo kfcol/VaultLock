@@ -56,7 +56,7 @@ class BackupManagerTest {
             requirePasswordToDisableActiveSchedule = false,
             defaultAppListId = 10L,
             lockNowAppListId = 11L,
-            blocklistBlockAction = BlocklistBlockAction.FULLSCREEN_POPUP,
+            blocklistBlockAction = BlocklistBlockAction.GO_HOME_AND_CLOSE,
           ),
         appLists =
           listOf(
@@ -163,7 +163,7 @@ class BackupManagerTest {
     assertFalse(parsed.preferences.requirePasswordToDisableActiveSchedule)
     assertEquals(10L, parsed.preferences.defaultAppListId)
     assertEquals(11L, parsed.preferences.lockNowAppListId)
-    assertEquals(BlocklistBlockAction.FULLSCREEN_POPUP, parsed.preferences.blocklistBlockAction)
+    assertEquals(BlocklistBlockAction.GO_HOME_AND_CLOSE, parsed.preferences.blocklistBlockAction)
 
     assertEquals(2, parsed.appLists.size)
     assertEquals("Essentials", parsed.appLists[0].name)
@@ -218,7 +218,7 @@ class BackupManagerTest {
     assertTrue(v2Result.appLists.isEmpty())
     assertEquals(1, v2Result.allowedApps.size)
     assertTrue(v2Result.preferences.requirePasswordToDisableActiveSchedule)
-    assertEquals(BlocklistBlockAction.GO_HOME_AND_CLOSE, v2Result.preferences.blocklistBlockAction)
+    assertEquals(BlocklistBlockAction.FULLSCREEN_POPUP, v2Result.preferences.blocklistBlockAction)
 
     assertTrue(BackupManager.parseFromJson("{not-json").isFailure)
     assertTrue(BackupManager.parseFromJson("""{"backupVersion": 999}""").isFailure)

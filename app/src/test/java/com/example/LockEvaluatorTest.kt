@@ -499,4 +499,61 @@ class LockEvaluatorTest {
     assertFalse(evaluatedDisabled.isAnyLockActive)
     assertNull(evaluatedDisabled.activeSchedule)
   }
+
+  @Test
+  fun screenLockModeActiveIsTrueForAllowlistAndFalseForBlocklistOrIdle() {
+    val now = calendarAt(2026, Calendar.NOVEMBER, 14, 15, 0).timeInMillis
+    val session =
+      LockSessionEntity(
+        endTimeMillis = now + 15 * 60_000L,
+        startedAtMillis = now,
+        durationMinutes = 15,
+      )
+    val allowList = AppListEntity(id = 10L, name = "Focus", isBlocklistMode = false)
+    val blockList = AppListEntity(id = 20L, name = "Block", isBlocklistMode = true)
+
+    val idleState = LockEvaluator.evaluateActiveLock(null, emptyList(), now)
+    assertFalse(idleState.isAnyLockActive)
+    assertFalse(idleState.isScreenLockModeActive)
+
+    val allowState =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = session,
+        schedules = emptyList(),
+        nowMillis = now,
+        appLists = listOf(allowList, blockList),
+        lockNowSelectedListId = 10L,
+      )
+    assertTrue(allowState.isAnyLockActive)
+    assertFalse(allowState.isBlocklistMode)
+    assertTrue(allowState.isScreenLockModeActive)
+
+    val blockState =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = session,
+        schedules = emptyList(),
+        nowMillis = now,
+        appLists = listOf(allowList, blockList),
+        lockNowSelectedListId = 20L,
+      )
+    assertTrue(blockState.isAnyLockActive)
+    assertTrue(blockState.isBlocklistMode)
+    assertFalse(blockState.isScreenLockModeActive)
+  }
+
+  @Test
+  fun changelogCatalogIncludesUpdate14AsLatestAndFullscreenPopupIsDefault() {
+    val latest = com.example.domain.ChangelogCatalog.entries.first()
+    assertEquals("Update 14", latest.versionLabel)
+    assertTrue(latest.isLatest)
+    assertTrue(latest.highlights.isNotEmpty())
+    assertEquals(
+      com.example.data.BlocklistBlockAction.FULLSCREEN_POPUP,
+      com.example.data.BlocklistBlockAction.fromStorageKey(null),
+    )
+    assertEquals(
+      com.example.data.BlocklistBlockAction.FULLSCREEN_POPUP,
+      com.example.data.VaultLockPreferences().blocklistBlockAction,
+    )
+  }
 }

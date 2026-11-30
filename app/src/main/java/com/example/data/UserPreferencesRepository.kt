@@ -105,7 +105,7 @@ data class VaultLockPreferences(
   val requirePasswordToDisableActiveSchedule: Boolean = true,
   val defaultAppListId: Long? = null,
   val lockNowAppListId: Long? = null,
-  val blocklistBlockAction: BlocklistBlockAction = BlocklistBlockAction.GO_HOME_AND_CLOSE,
+  val blocklistBlockAction: BlocklistBlockAction = BlocklistBlockAction.FULLSCREEN_POPUP,
 )
 
 class UserPreferencesRepository(private val context: Context) {

@@ -124,7 +124,7 @@ class WidgetLockReceiver : BroadcastReceiver() {
         repo.startLockNowSession(durationMinutes, maxDurationMinutes = maxMinutes)
         ScreenLockController.syncKeyguardBiometricRestriction(
           context = appContext,
-          lockActive = true,
+          lockActive = !resolvedIsBlocklist,
           disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
         )
         LockSessionForegroundService.ensureRunning(appContext)

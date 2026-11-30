@@ -93,7 +93,7 @@ class LockSessionForegroundService : Service() {
 
           ScreenLockController.syncKeyguardBiometricRestriction(
             context = this@LockSessionForegroundService,
-            lockActive = activeState.isAnyLockActive,
+            lockActive = activeState.isScreenLockModeActive,
             disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
           )
 

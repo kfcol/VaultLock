@@ -764,7 +764,7 @@ fun AdvancedSettingsScreen(
               StatusPill(
                 text =
                   if (currentAction == BlocklistBlockAction.FULLSCREEN_POPUP) "FULLSCREEN"
-                  else "HOME & CLOSE",
+                  else "HOME SCREEN",
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
               )
@@ -778,9 +778,9 @@ fun AdvancedSettingsScreen(
               Text(
                 text =
                   if (currentAction == BlocklistBlockAction.FULLSCREEN_POPUP) {
-                    "Shows a fullscreen Allagí blocked screen with the remaining duration instead of locking your phone."
+                    "Shows a fullscreen Allagí blocked screen with the remaining duration instead of locking your phone (default)."
                   } else {
-                    "Returns to the home screen and closes the blocked app from Recents without locking your phone."
+                    "Simply returns you to the home screen instead of showing a popup or locking your phone."
                   },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

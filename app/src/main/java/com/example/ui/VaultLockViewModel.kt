@@ -325,7 +325,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         )
       ScreenLockController.syncKeyguardBiometricRestriction(
         context = app,
-        lockActive = active.isAnyLockActive,
+        lockActive = active.isScreenLockModeActive,
         disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
       )
       if (active.isAnyLockActive) {
@@ -366,7 +366,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
             )
           ScreenLockController.syncKeyguardBiometricRestriction(
             context = app,
-            lockActive = active.isAnyLockActive,
+            lockActive = active.isScreenLockModeActive,
             disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
           )
           VaultLockWidgetUpdater.refreshAllAsync(app)
@@ -451,10 +451,10 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   fun setDisableFaceUnlockWhileLocked(enabled: Boolean) {
     viewModelScope.launch {
       repo.setDisableFaceUnlockWhileLocked(enabled)
-      val activeNow = isAnyLockCurrentlyActive()
+      val screenLockActiveNow = isScreenLockCurrentlyActive()
       ScreenLockController.syncKeyguardBiometricRestriction(
         context = app,
-        lockActive = activeNow,
+        lockActive = screenLockActiveNow,
         disableFaceUnlock = enabled,
       )
     }
@@ -555,7 +555,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     refreshBoundaryClock()
     ScreenLockController.syncKeyguardBiometricRestriction(
       context = app,
-      lockActive = true,
+      lockActive = !isBlocklist,
       disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
     )
     LockSessionForegroundService.ensureRunning(app)
@@ -652,7 +652,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       )
     ScreenLockController.syncKeyguardBiometricRestriction(
       context = app,
-      lockActive = active.isAnyLockActive,
+      lockActive = active.isScreenLockModeActive,
       disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
     )
     if (!active.isAnyLockActive) {
@@ -759,6 +759,25 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       defaultAppListId = prefs.defaultAppListId,
       allowExtendedLockDuration = prefs.allowExtendedLockDuration,
     ).isAnyLockActive
+  }
+
+  private suspend fun isScreenLockCurrentlyActive(): Boolean {
+    val now = System.currentTimeMillis()
+    val session = repo.getLockSession()
+    val schedules = repo.getEnabledSchedules()
+    val appLists = repo.getAppLists()
+    val prefs = repo.getPreferences()
+    return LockEvaluator.evaluateActiveLock(
+      lockSession = session,
+      schedules = schedules,
+      nowMillis = now,
+      separateAllowlists = prefs.separateAllowlists,
+      lockNowFilterMode = prefs.lockNowFilterMode,
+      appLists = appLists,
+      lockNowSelectedListId = prefs.lockNowAppListId,
+      defaultAppListId = prefs.defaultAppListId,
+      allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+    ).isScreenLockModeActive
   }
 
   fun createAppList(
@@ -979,7 +998,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       )
     ScreenLockController.syncKeyguardBiometricRestriction(
       context = app,
-      lockActive = active.isAnyLockActive,
+      lockActive = active.isScreenLockModeActive,
       disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
     )
     if (active.isAnyLockActive) {
@@ -1087,7 +1106,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       )
     ScreenLockController.syncKeyguardBiometricRestriction(
       context = app,
-      lockActive = active.isAnyLockActive,
+      lockActive = active.isScreenLockModeActive,
       disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
     )
     if (active.isAnyLockActive) {
@@ -1177,7 +1196,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       )
     ScreenLockController.syncKeyguardBiometricRestriction(
       context = app,
-      lockActive = active.isAnyLockActive,
+      lockActive = active.isScreenLockModeActive,
       disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
     )
     if (!active.isAnyLockActive) {
@@ -1441,7 +1460,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       )
       ScreenLockController.syncKeyguardBiometricRestriction(
         context = app,
-        lockActive = isAnyLockCurrentlyActive(),
+        lockActive = isScreenLockCurrentlyActive(),
         disableFaceUnlock = disableFaceUnlockWhileLocked,
       )
       _messages.tryEmit("Lock settings saved.")
@@ -1514,7 +1533,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       )
     ScreenLockController.syncKeyguardBiometricRestriction(
       context = app,
-      lockActive = active.isAnyLockActive,
+      lockActive = active.isScreenLockModeActive,
       disableFaceUnlock = updatedPrefs.disableFaceUnlockWhileLocked,
     )
     if (active.isAnyLockActive) {

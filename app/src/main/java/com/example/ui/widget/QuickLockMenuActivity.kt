@@ -266,7 +266,7 @@ private fun QuickLockPopupContent(
       )
       ScreenLockController.syncKeyguardBiometricRestriction(
         context = app,
-        lockActive = true,
+        lockActive = !activeIsBlocklist,
         disableFaceUnlock = currentPrefs.disableFaceUnlockWhileLocked,
       )
       LockSessionForegroundService.ensureRunning(app)

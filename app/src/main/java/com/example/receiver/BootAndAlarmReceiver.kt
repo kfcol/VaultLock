@@ -47,7 +47,7 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
 
         ScreenLockController.syncKeyguardBiometricRestriction(
           context = context,
-          lockActive = activeState.isAnyLockActive,
+          lockActive = activeState.isScreenLockModeActive,
           disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
         )
 

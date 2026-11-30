@@ -12,10 +12,45 @@ object ChangelogCatalog {
   val entries: List<ChangelogEntry> =
     listOf(
       ChangelogEntry(
+        versionLabel = "Update 14",
+        dateLabel = "Nov 30, 2026",
+        title = "Blocklist Popup Default & Simple Home Return",
+        isLatest = true,
+        highlights =
+          listOf(
+            "Made Fullscreen Popup the default blocking behavior in Advanced Settings when a blocked app is opened.",
+            "Simplified the alternative Specific App Blocking option to simply Return to Home Screen.",
+          ),
+      ),
+      ChangelogEntry(
+        versionLabel = "Update 13",
+        dateLabel = "Nov 30, 2026",
+        title = "Silent Blocklist Mode, Multi-Day Schedules & Biometric Fix",
+        isLatest = false,
+        highlights =
+          listOf(
+            "Changed Blocklist background blocking to quietly return Home without visibly opening Recent Apps.",
+            "Fixed Blocklist sessions forcing PIN-only unlock so Fingerprint and Face Unlock remain available while blocking specific apps.",
+            "Added multi-day schedule windows (+1d to +29d in Schedule Editor); turning Multi-Day Locks off reverts multi-day Quick Locks to 30m and pauses/grays out multi-day schedules with a tap prompt to re-enable.",
+          ),
+      ),
+      ChangelogEntry(
+        versionLabel = "Update 12",
+        dateLabel = "Nov 29, 2026",
+        title = "Drawer Stability, Active Schedule Password & Per-List Layouts",
+        isLatest = false,
+        highlights =
+          listOf(
+            "Added a brief drawer-launch grace pause so opening allowed apps from the Notification Drawer never blinks or locks prematurely, plus faster app loading with a progress indicator.",
+            "Added \"Require password to disable active schedules\" (on by default in Advanced Settings) and fixed password prompts on active schedules from locking mid-entry.",
+            "Gave each Allowlist its own Notification Drawer layout profile with a \"Preview Drawer\" button, synced the Lock tab drawer test button to your selected list, and expanded app picker scrolling with an A–Z / Most Used sort toggle.",
+          ),
+      ),
+      ChangelogEntry(
         versionLabel = "Update 11",
         dateLabel = "Nov 29, 2026",
         title = "Named Allowlists & Blocklists, Default List & Setup Rules",
-        isLatest = true,
+        isLatest = false,
         highlights =
           listOf(
             "Reworked the Apps tab into the new Lists tab: view all your Allowlists (green outline) and Blocklists (red outline) on one screen, create new ones with the + button, toggle Allowlist vs. Blocklist, and star any list as your Default.",

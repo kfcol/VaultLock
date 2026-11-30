@@ -1,7 +1,6 @@
 package com.example.service
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.GestureDescription
 import android.app.KeyguardManager
 import android.app.admin.DevicePolicyManager
 import android.content.BroadcastReceiver
@@ -10,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.graphics.Path
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -55,7 +53,6 @@ class VaultLockAccessibilityService : AccessibilityService() {
   @Volatile private var lastLockTriggerElapsedMs: Long = 0L
   @Volatile private var lastBlockedPopupPackage: String? = null
   @Volatile private var lastBlockedPopupElapsedMs: Long = 0L
-  @Volatile private var dismissingRecentsUntilElapsedMs: Long = 0L
   @Volatile private var lastFaceRestrictState: Boolean? = null
 
   private val unlockReceiver =
@@ -75,10 +72,10 @@ class VaultLockAccessibilityService : AccessibilityService() {
               defaultAppListId = cachedPrefs.defaultAppListId,
               allowExtendedLockDuration = cachedPrefs.allowExtendedLockDuration,
             )
-          if (activeState.isAnyLockActive && cachedPrefs.disableFaceUnlockWhileLocked) {
+          if (activeState.isScreenLockModeActive && cachedPrefs.disableFaceUnlockWhileLocked) {
             mainHandler.postDelayed(
               {
-                val stillActive =
+                val stillScreenLockActive =
                   LockEvaluator.evaluateActiveLock(
                     lockSession = cachedSession,
                     schedules = cachedSchedules,
@@ -89,8 +86,8 @@ class VaultLockAccessibilityService : AccessibilityService() {
                     lockNowSelectedListId = cachedPrefs.lockNowAppListId,
                     defaultAppListId = cachedPrefs.defaultAppListId,
                     allowExtendedLockDuration = cachedPrefs.allowExtendedLockDuration,
-                  ).isAnyLockActive
-                if (stillActive && cachedPrefs.disableFaceUnlockWhileLocked) {
+                  ).isScreenLockModeActive
+                if (stillScreenLockActive && cachedPrefs.disableFaceUnlockWhileLocked) {
                   ScreenLockController.enforceStrongAuthOnScreenOff(
                     this@VaultLockAccessibilityService
                   )
@@ -182,7 +179,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
   }
 
   private fun syncFaceUnlockWithCurrentState() {
-    val active =
+    val screenLockActive =
       LockEvaluator.evaluateActiveLock(
         lockSession = cachedSession,
         schedules = cachedSchedules,
@@ -193,12 +190,12 @@ class VaultLockAccessibilityService : AccessibilityService() {
         lockNowSelectedListId = cachedPrefs.lockNowAppListId,
         defaultAppListId = cachedPrefs.defaultAppListId,
         allowExtendedLockDuration = cachedPrefs.allowExtendedLockDuration,
-      ).isAnyLockActive
-    val shouldDisableFace = active && cachedPrefs.disableFaceUnlockWhileLocked
+      ).isScreenLockModeActive
+    val shouldDisableFace = screenLockActive && cachedPrefs.disableFaceUnlockWhileLocked
     if (lastFaceRestrictState != shouldDisableFace) {
       ScreenLockController.syncKeyguardBiometricRestriction(
         context = this,
-        lockActive = active,
+        lockActive = screenLockActive,
         disableFaceUnlock = cachedPrefs.disableFaceUnlockWhileLocked,
       )
       lastFaceRestrictState = shouldDisableFace
@@ -259,12 +256,13 @@ class VaultLockAccessibilityService : AccessibilityService() {
       return
     }
 
-    val shouldDisableFace = cachedPrefs.disableFaceUnlockWhileLocked
+    val screenLockActive = activeState.isScreenLockModeActive
+    val shouldDisableFace = screenLockActive && cachedPrefs.disableFaceUnlockWhileLocked
     if (lastFaceRestrictState != shouldDisableFace) {
       ScreenLockController.syncKeyguardBiometricRestriction(
         context = this,
-        lockActive = true,
-        disableFaceUnlock = shouldDisableFace,
+        lockActive = screenLockActive,
+        disableFaceUnlock = cachedPrefs.disableFaceUnlockWhileLocked,
       )
       lastFaceRestrictState = shouldDisableFace
     }
@@ -278,10 +276,6 @@ class VaultLockAccessibilityService : AccessibilityService() {
     val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
     val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
     if (powerManager?.isInteractive == false || keyguardManager?.isKeyguardLocked == true) {
-      return
-    }
-
-    if (SystemClock.elapsedRealtime() < dismissingRecentsUntilElapsedMs) {
       return
     }
 
@@ -398,7 +392,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
           }
         }
         BlocklistBlockAction.GO_HOME_AND_CLOSE -> {
-          dismissBlockedAppFromRecentsAndGoHome()
+          returnBlockedAppToHomeScreen()
         }
       }
       return
@@ -435,70 +429,12 @@ class VaultLockAccessibilityService : AccessibilityService() {
     )
   }
 
-  private fun dismissBlockedAppFromRecentsAndGoHome() {
-    val homeCompleted = AtomicBoolean(false)
-    val finishToHome = {
-      if (homeCompleted.compareAndSet(false, true)) {
-        try {
-          performHomeAction()
-        } finally {
-          isLockPending.set(false)
-        }
-      }
+  private fun returnBlockedAppToHomeScreen() {
+    try {
+      performHomeAction()
+    } finally {
+      isLockPending.set(false)
     }
-
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
-      finishToHome()
-      return
-    }
-
-    dismissingRecentsUntilElapsedMs = SystemClock.elapsedRealtime() + 700L
-    val openedRecents = runCatching { performGlobalAction(GLOBAL_ACTION_RECENTS) }.getOrDefault(false)
-    if (!openedRecents) {
-      dismissingRecentsUntilElapsedMs = 0L
-      finishToHome()
-      return
-    }
-
-    mainHandler.postDelayed(
-      {
-        val metrics = resources.displayMetrics
-        val centerX = (metrics.widthPixels * 0.5f).coerceAtLeast(10f)
-        val startY = (metrics.heightPixels * 0.58f).coerceAtLeast(20f)
-        val endY = (metrics.heightPixels * 0.08f).coerceAtLeast(1f)
-        val swipePath =
-          Path().apply {
-            moveTo(centerX, startY)
-            lineTo(centerX, endY)
-          }
-        val stroke = GestureDescription.StrokeDescription(swipePath, 0L, 120L)
-        val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        val dispatched =
-          runCatching {
-            dispatchGesture(
-              gesture,
-              object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) {
-                  mainHandler.postDelayed({ finishToHome() }, 140L)
-                }
-
-                override fun onCancelled(gestureDescription: GestureDescription?) {
-                  finishToHome()
-                }
-              },
-              mainHandler,
-            )
-          }.getOrDefault(false)
-
-        if (!dispatched) {
-          finishToHome()
-        } else {
-          // Safety net in case callback doesn't fire on custom OEM ROMs
-          mainHandler.postDelayed({ finishToHome() }, 420L)
-        }
-      },
-      220L,
-    )
   }
 
   private fun resolveSettingsPackages(): Set<String> {
