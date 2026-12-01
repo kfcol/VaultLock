@@ -25,26 +25,22 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.QueryStats
-import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,7 +53,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -69,12 +64,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.AllowlistScope
 import com.example.domain.DayStatBar
 import com.example.domain.FocusStatsCalculator
-import com.example.domain.UsageComparisonStatus
 import com.example.domain.formatDurationCompact
 import com.example.ui.VaultLockUiState
-import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.AppIconThumbnail
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
@@ -101,7 +95,7 @@ fun StatsScreen(
 ) {
   val context = LocalContext.current
   var chartDays by remember { mutableIntStateOf(7) }
-  var showResetTrackingDialog by remember { mutableStateOf(false) }
+  var showAllApps by remember { mutableStateOf(false) }
 
   val summary =
     remember(uiState.lockDayStats, uiState.schedules, chartDays) {
@@ -111,6 +105,15 @@ fun StatsScreen(
         chartDays = chartDays,
       )
     }
+
+  val defaultOrLockNowList = uiState.lockNowAppList ?: uiState.defaultAppList
+  val defaultListPackages =
+    remember(defaultOrLockNowList, uiState.allowedPackagesByScope) {
+      defaultOrLockNowList?.let {
+        uiState.allowedPackagesByScope[AllowlistScope.listScopeKey(it.id)].orEmpty()
+      }.orEmpty()
+    }
+  val defaultListIsBlocklist = defaultOrLockNowList?.isBlocklistMode == true
 
   val report = uiState.usageComparisonReport
   val totalLockedMinutes = (summary.totalLockedMillis / 60_000L).toInt()
@@ -133,14 +136,14 @@ fun StatsScreen(
             color = MaterialTheme.colorScheme.onBackground,
           )
           Text(
-            text = "Lock streaks, schedule consistency milestones, and before-vs-after screen time.",
+            text = "Lock streaks, schedule consistency milestones, and screen time.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
       }
 
-      // Celebratory Milestone Banner
+      // Celebratory Milestone Banner (Kept from screenshot)
       val headlineCongrats = summary.headlineCongratulation
       if (headlineCongrats != null) {
         item(contentType = "congrats_banner") {
@@ -179,7 +182,7 @@ fun StatsScreen(
         }
       }
 
-      // 2x2 KPI Grid
+      // 2x2 KPI Grid (Kept from screenshot)
       item(contentType = "kpi_grid") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           Row(
@@ -207,7 +210,7 @@ fun StatsScreen(
           ) {
             StatKpiCard(
               icon = Icons.Filled.LockClock,
-              label = "Total Locked Time",
+              label = "Locked Time",
               value = lockedTimeValue,
               tint = MaterialTheme.colorScheme.secondary,
               modifier = Modifier.weight(1f).testTag("stat_locked_time"),
@@ -223,7 +226,7 @@ fun StatsScreen(
         }
       }
 
-      // Daily Lock Chart Card
+      // Daily Lock Chart Card (Kept from screenshot)
       item(contentType = "lock_chart_card") {
         Surface(
           shape = MaterialTheme.shapes.large,
@@ -287,7 +290,7 @@ fun StatsScreen(
         }
       }
 
-      // Schedule Consistency & Milestones Card
+      // Reworked Section 1: Schedule Consistency with live milestone progress
       item(contentType = "schedule_consistency_card") {
         Surface(
           shape = MaterialTheme.shapes.large,
@@ -300,29 +303,50 @@ fun StatsScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
             Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Icon(
-                imageVector = Icons.Filled.Schedule,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.secondary,
-              )
-              Text(
-                text = "Schedule Consistency",
-                style = MaterialTheme.typography.titleMedium,
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Schedule,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.secondary,
+                )
+                Text(
+                  text = "Schedule Consistency",
+                  style = MaterialTheme.typography.titleMedium,
+                )
+              }
+              StatusPill(
+                text = "${summary.scheduleConsistencies.size} ACTIVE",
+                containerColor =
+                  if (summary.scheduleConsistencies.isNotEmpty())
+                    MaterialTheme.colorScheme.secondaryContainer
+                  else MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor =
+                  if (summary.scheduleConsistencies.isNotEmpty())
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
 
             if (summary.scheduleConsistencies.isEmpty()) {
               Text(
                 text =
-                  "Enable a recurring schedule in Schedules to track how many days or months you keep it running without disabling it.",
+                  "Enable a recurring schedule in Schedules to track unbroken streaks toward 3-day, 1-week, and 1-month milestones.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             } else {
               summary.scheduleConsistencies.forEach { item ->
+                val progress =
+                  (item.daysConsistent.toFloat() / item.nextMilestoneDays.coerceAtLeast(1).toFloat())
+                    .coerceIn(0.06f, 1f)
                 Surface(
                   shape = RoundedCornerShape(12.dp),
                   color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -368,6 +392,30 @@ fun StatsScreen(
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                      Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                      ) {
+                        Text(
+                          text = "Next: ${item.nextMilestoneTitle}",
+                          style = MaterialTheme.typography.labelSmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                          text = "${item.daysConsistent}/${item.nextMilestoneDays}d",
+                          style = MaterialTheme.typography.labelSmall,
+                          fontWeight = FontWeight.SemiBold,
+                          color = MaterialTheme.colorScheme.secondary,
+                        )
+                      }
+                      LinearProgressIndicator(
+                        progress = { progress },
+                        color = MaterialTheme.colorScheme.secondary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                      )
+                    }
                   }
                 }
               }
@@ -376,7 +424,7 @@ fun StatsScreen(
         }
       }
 
-      // Usage Tracking & Before-vs-After Comparison Card
+      // Reworked Section 2: Screen Time & App Breakdown (Event-accurate + interactive)
       item(contentType = "usage_comparison_card") {
         Surface(
           shape = MaterialTheme.shapes.large,
@@ -404,31 +452,48 @@ fun StatsScreen(
                   tint = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                  text = "Screen Time & App Breakdown",
+                  text = "Screen Time & Apps",
                   style = MaterialTheme.typography.titleMedium,
                 )
               }
-              StatusPill(
-                text = if (uiState.systemStatus.isUsageAccessGranted) "LIVE" else "ACCESS NEEDED",
-                containerColor =
-                  if (uiState.systemStatus.isUsageAccessGranted) {
-                    MaterialTheme.colorScheme.secondaryContainer
-                  } else {
-                    MaterialTheme.colorScheme.tertiaryContainer
-                  },
-                contentColor =
-                  if (uiState.systemStatus.isUsageAccessGranted) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                  } else {
-                    MaterialTheme.colorScheme.onTertiaryContainer
-                  },
-              )
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                if (uiState.systemStatus.isUsageAccessGranted) {
+                  IconButton(
+                    onClick = { onSelectUsageRange(report.selectedRangeDays) },
+                    modifier = Modifier.testTag("refresh_usage_stats_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.Refresh,
+                      contentDescription = "Refresh Screen Time",
+                      modifier = Modifier.size(20.dp),
+                    )
+                  }
+                }
+                StatusPill(
+                  text = if (uiState.systemStatus.isUsageAccessGranted) "LIVE" else "ACCESS NEEDED",
+                  containerColor =
+                    if (uiState.systemStatus.isUsageAccessGranted) {
+                      MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                      MaterialTheme.colorScheme.tertiaryContainer
+                    },
+                  contentColor =
+                    if (uiState.systemStatus.isUsageAccessGranted) {
+                      MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                      MaterialTheme.colorScheme.onTertiaryContainer
+                    },
+                )
+              }
             }
 
             if (!uiState.systemStatus.isUsageAccessGranted) {
               Text(
                 text =
-                  "Grant Android Usage Access so Allagí can calculate your real per-app percentages and compare your daily screen time before vs. after installing Allagí.",
+                  "Grant Android Usage Access so Allagí can measure accurate foreground app time and break down your top apps.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -466,179 +531,6 @@ fun StatsScreen(
                 LinearProgressIndicator(
                   modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
                 )
-              }
-
-              // Before Allagí vs After Allagí Comparison
-              Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Column(
-                  modifier = Modifier.fillMaxWidth().padding(14.dp),
-                  verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                  Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                  ) {
-                    Icon(
-                      imageVector = Icons.AutoMirrored.Filled.TrendingDown,
-                      contentDescription = null,
-                      tint = MaterialTheme.colorScheme.secondary,
-                      modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                      text = "Before vs. After Allagí",
-                      style = MaterialTheme.typography.titleSmall,
-                      color = MaterialTheme.colorScheme.primary,
-                    )
-                  }
-
-                  val beforeMs = report.beforeDailyAverageMillis
-                  val afterMs = report.afterDailyAverageMillis
-                  if (
-                    report.status == UsageComparisonStatus.COMPARISON_READY &&
-                      beforeMs != null &&
-                      afterMs != null
-                  ) {
-                    AdaptiveButtonRow(
-                      stackBreakpoint = 280.dp,
-                      first = { cardMod ->
-                        Surface(
-                          shape = RoundedCornerShape(10.dp),
-                          color = MaterialTheme.colorScheme.surfaceContainerLow,
-                          modifier = cardMod,
-                        ) {
-                          Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                          ) {
-                            SingleLineFitText(
-                              text = "Before (Daily Avg)",
-                              style = MaterialTheme.typography.labelSmall,
-                              color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            SingleLineFitText(
-                              text = formatMillisDuration(beforeMs),
-                              style = MaterialTheme.typography.titleMedium,
-                              fontWeight = FontWeight.Bold,
-                            )
-                          }
-                        }
-                      },
-                      second = { cardMod ->
-                        Surface(
-                          shape = RoundedCornerShape(10.dp),
-                          color = MaterialTheme.colorScheme.surfaceContainerLow,
-                          modifier = cardMod,
-                        ) {
-                          Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                          ) {
-                            SingleLineFitText(
-                              text = "After (Daily Avg)",
-                              style = MaterialTheme.typography.labelSmall,
-                              color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            SingleLineFitText(
-                              text = formatMillisDuration(afterMs),
-                              style = MaterialTheme.typography.titleMedium,
-                              fontWeight = FontWeight.Bold,
-                              color = MaterialTheme.colorScheme.primary,
-                            )
-                          }
-                        }
-                      },
-                    )
-
-                    val savedToday = report.dailySavedMillis
-                    val totalSaved = report.estimatedTotalSavedMillis
-                    Surface(
-                      shape = RoundedCornerShape(10.dp),
-                      color =
-                        if (savedToday > 0L) MaterialTheme.colorScheme.secondaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainerLow,
-                      modifier = Modifier.fillMaxWidth(),
-                    ) {
-                      Text(
-                        text =
-                          if (savedToday > 0L) {
-                            "Saved ~${formatMillisDuration(savedToday)}/day (${formatMillisDuration(totalSaved)} est. total over ${maxOf(1, report.daysSinceInstall)}d)"
-                          } else {
-                            "Daily usage currently ${formatMillisDuration(-savedToday)}/day higher than pre-install average."
-                          },
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color =
-                          if (savedToday > 0L) MaterialTheme.colorScheme.onSecondaryContainer
-                          else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(10.dp),
-                      )
-                    }
-                  } else {
-                    Text(
-                      text =
-                        if (afterMs != null) {
-                          "Current daily average since install: ${formatMillisDuration(afterMs)}/day. Pre-install daily baseline wasn't retained by Android on this device yet."
-                        } else {
-                          "Collecting your daily usage baseline after installing Allagí (day ${report.daysSinceInstall}). Keep Usage Access enabled to build before-vs-after insights."
-                        },
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                  }
-
-                  HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-
-                  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                      text = "Baseline Window & Tracking Reset",
-                      style = MaterialTheme.typography.labelLarge,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                      text =
-                        "Choose how many pre-install days establish your daily average before Allagí.",
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                      horizontalArrangement = Arrangement.spacedBy(8.dp),
-                      verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                      listOf(3, 7, 14, 30).forEach { days ->
-                        FilterChip(
-                          selected = uiState.preferences.usageBaselineWindowDays == days,
-                          onClick = { onSetUsageBaselineWindowDays(days) },
-                          label = { SingleLineFitText(text = "${days}d") },
-                          colors =
-                            FilterChipDefaults.filterChipColors(
-                              selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                              selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
-                          modifier = Modifier.testTag("baseline_window_${days}d"),
-                        )
-                      }
-                    }
-                    OutlinedButton(
-                      onClick = { showResetTrackingDialog = true },
-                      shape = RoundedCornerShape(10.dp),
-                      modifier =
-                        Modifier.fillMaxWidth().testTag("reset_usage_tracking_button"),
-                    ) {
-                      Icon(
-                        imageVector = Icons.Filled.RestartAlt,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                      )
-                      Spacer(Modifier.size(6.dp))
-                      SingleLineFitText(text = "Reset Screen Time Tracking")
-                    }
-                  }
-                }
               }
 
               // Donut chart + Top Apps Percentage List
@@ -713,11 +605,15 @@ fun StatsScreen(
                   }
                 }
 
+                val visibleShares =
+                  if (showAllApps) report.appShares.take(15) else report.appShares.take(5)
+
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                  report.appShares.take(15).forEachIndexed { idx, share ->
+                  visibleShares.forEachIndexed { idx, share ->
                     val barColor =
                       if (idx < 5) CHART_SLICE_COLORS[idx % CHART_SLICE_COLORS.size]
                       else MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                    val inDefaultList = share.packageName in defaultListPackages
                     Row(
                       modifier = Modifier.fillMaxWidth(),
                       verticalAlignment = Alignment.CenterVertically,
@@ -737,13 +633,32 @@ fun StatsScreen(
                           horizontalArrangement = Arrangement.SpaceBetween,
                           verticalAlignment = Alignment.CenterVertically,
                         ) {
-                          Text(
-                            text = share.label,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                          Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.weight(1f).padding(end = 8.dp),
-                          )
+                          ) {
+                            Text(
+                              text = share.label,
+                              style = MaterialTheme.typography.titleSmall,
+                              maxLines = 1,
+                              overflow = TextOverflow.Ellipsis,
+                              modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (inDefaultList) {
+                              StatusPill(
+                                text = if (defaultListIsBlocklist) "BLOCKED" else "ALLOWED",
+                                containerColor =
+                                  if (defaultListIsBlocklist)
+                                    MaterialTheme.colorScheme.errorContainer
+                                  else MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor =
+                                  if (defaultListIsBlocklist)
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                  else MaterialTheme.colorScheme.onSecondaryContainer,
+                              )
+                            }
+                          }
                           SingleLineFitText(
                             text =
                               "${formatMillisDuration(share.foregroundMillis)} • ${String.format(Locale.US, "%.1f%%", share.percentage)}",
@@ -760,6 +675,18 @@ fun StatsScreen(
                       }
                     }
                   }
+
+                  if (report.appShares.size > 5) {
+                    TextButton(
+                      onClick = { showAllApps = !showAllApps },
+                      modifier = Modifier.align(Alignment.CenterHorizontally).testTag("toggle_all_apps_usage"),
+                    ) {
+                      Text(
+                        if (showAllApps) "Show Top 5"
+                        else "Show Top ${minOf(15, report.appShares.size)} Apps"
+                      )
+                    }
+                  }
                 }
               }
             }
@@ -769,40 +696,6 @@ fun StatsScreen(
 
       item(contentType = "bottom_spacer") { Spacer(Modifier.height(16.dp)) }
     }
-  }
-
-  if (showResetTrackingDialog) {
-    AlertDialog(
-      onDismissRequest = { showResetTrackingDialog = false },
-      modifier = Modifier.testTag("confirm_reset_usage_tracking_dialog"),
-      title = { Text("Reset Screen Time Tracking?") },
-      text = {
-        Text(
-          "This erases your current Before vs. After tracking baseline and starts fresh from now. Your lock streaks and daily locked activity totals will remain intact."
-        )
-      },
-      confirmButton = {
-        Button(
-          onClick = {
-            showResetTrackingDialog = false
-            onResetUsageTracking()
-          },
-          colors =
-            ButtonDefaults.buttonColors(
-              containerColor = MaterialTheme.colorScheme.error,
-              contentColor = MaterialTheme.colorScheme.onError,
-            ),
-          modifier = Modifier.testTag("confirm_reset_usage_tracking_button"),
-        ) {
-          Text("Reset Tracking")
-        }
-      },
-      dismissButton = {
-        TextButton(onClick = { showResetTrackingDialog = false }) {
-          Text("Cancel")
-        }
-      },
-    )
   }
 }
 

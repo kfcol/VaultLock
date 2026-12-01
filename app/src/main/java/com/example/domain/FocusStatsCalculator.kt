@@ -22,6 +22,8 @@ data class ScheduleConsistencySummary(
   val durationText: String,
   val milestoneTitle: String?,
   val congratulationMessage: String?,
+  val nextMilestoneDays: Int = 3,
+  val nextMilestoneTitle: String = "3-Day Milestone",
 )
 
 data class FocusStatsSummary(
@@ -168,12 +170,15 @@ object FocusStatsCalculator {
     // Schedule consistency milestones
     val consistencies =
       schedules
-        .filter { it.enabled && it.enabledSinceMillis > 0L }
+        .filter { it.enabled }
         .map { sched ->
-          val elapsedMs = (nowMillis - sched.enabledSinceMillis).coerceAtLeast(0L)
+          val effectiveSince =
+            if (sched.enabledSinceMillis > 0L) sched.enabledSinceMillis else nowMillis
+          val elapsedMs = (nowMillis - effectiveSince).coerceAtLeast(0L)
           val days = (elapsedMs / ONE_DAY_MILLIS).toInt()
           val durationText = formatUnbrokenDuration(days)
           val milestone = resolveScheduleMilestone(days, sched.label)
+          val (nextDays, nextTitle) = resolveNextMilestone(days)
           ScheduleConsistencySummary(
             scheduleId = sched.id,
             label = sched.label.ifBlank { "Schedule" },
@@ -181,6 +186,8 @@ object FocusStatsCalculator {
             durationText = durationText,
             milestoneTitle = milestone?.first,
             congratulationMessage = milestone?.second,
+            nextMilestoneDays = nextDays,
+            nextMilestoneTitle = nextTitle,
           )
         }
         .sortedByDescending { it.daysConsistent }
@@ -233,6 +240,18 @@ object FocusStatsCalculator {
         val years = days / 365
         if (years == 1) "1 year unbroken" else "$years years unbroken"
       }
+    }
+
+  private fun resolveNextMilestone(days: Int): Pair<Int, String> =
+    when {
+      days < 3 -> 3 to "3-Day Start"
+      days < 7 -> 7 to "1-Week Milestone"
+      days < 14 -> 14 to "2-Week Milestone"
+      days < 30 -> 30 to "1-Month Milestone"
+      days < 90 -> 90 to "3-Month Milestone"
+      days < 180 -> 180 to "6-Month Milestone"
+      days < 365 -> 365 to "1-Year Milestone"
+      else -> (days + 30) to "Ongoing Streak"
     }
 
   private fun resolveScheduleMilestone(days: Int, label: String): Pair<String, String>? {

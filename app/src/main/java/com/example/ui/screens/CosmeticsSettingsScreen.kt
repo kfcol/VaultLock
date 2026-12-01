@@ -133,6 +133,7 @@ fun CosmeticsSettingsScreen(
 
   val handleBack = {
     if (modifiedSettings) {
+      modifiedSettings = false
       onNotifySettingsSaved()
     }
     onBack()
@@ -612,7 +613,10 @@ fun CosmeticsSettingsScreen(
                 )
               }
               TextButton(
-                onClick = onResetCustomDurationPresets,
+                onClick = {
+                  modifiedSettings = true
+                  onResetCustomDurationPresets()
+                },
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                 modifier = Modifier.testTag("reset_presets_button"),
               ) {

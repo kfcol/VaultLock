@@ -126,6 +126,7 @@ fun AdvancedSettingsScreen(
 
   val handleBack = {
     if (modifiedSettings) {
+      modifiedSettings = false
       onNotifySettingsSaved()
     }
     onBack()
@@ -1160,6 +1161,7 @@ fun AdvancedSettingsScreen(
         onVerifyAndDisableExtendedLockDuration(candidate) { error ->
           isVerifying = false
           if (error == null) {
+            modifiedSettings = true
             showVerifyDisableExtendedDuration = false
             verifyPasswordError = null
           } else {
@@ -1188,6 +1190,7 @@ fun AdvancedSettingsScreen(
         onVerifyAndDisableActiveSchedulePassword(candidate) { error ->
           isVerifying = false
           if (error == null) {
+            modifiedSettings = true
             showVerifyDisableSchedulePassword = false
             verifyPasswordError = null
           } else {
@@ -1216,6 +1219,7 @@ fun AdvancedSettingsScreen(
         onVerifyAndEnableEmergencyAndKeyboards(candidate) { error ->
           isVerifying = false
           if (error == null) {
+            modifiedSettings = true
             showVerifyEmergencyEnable = false
             verifyPasswordError = null
           } else {
@@ -1251,6 +1255,7 @@ fun AdvancedSettingsScreen(
         ) { error ->
           isSavingPassword = false
           if (error == null) {
+            modifiedSettings = true
             showConfigurePasswordDialog = false
             configurePasswordError = null
           } else {
@@ -1278,6 +1283,7 @@ fun AdvancedSettingsScreen(
         onDisableDeactivationPassword(candidate) { error ->
           isVerifying = false
           if (error == null) {
+            modifiedSettings = true
             showDisablePasswordDialog = false
             verifyPasswordError = null
           } else {

@@ -640,6 +640,11 @@ class VaultLockRepository(
         dao.getDrawerFolders().isNotEmpty() ||
         dao.getDrawerAppConfigs().isNotEmpty()
 
+    val now = System.currentTimeMillis()
+    schedules
+      .filter { it.enabled && it.enabledSinceMillis <= 0L }
+      .forEach { sched -> dao.setScheduleEnabled(sched.id, true, now) }
+
     if (prefs.defaultAppListId == null && appLists.isNotEmpty()) {
       val preferredMode = prefs.lockNowFilterMode == AppFilterMode.BLOCKLIST
       val matchingList =

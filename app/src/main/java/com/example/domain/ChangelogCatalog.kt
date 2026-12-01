@@ -21,8 +21,8 @@ object ChangelogCatalog {
             "Floating Drawer Button is now off by default under Cosmetics (replacing the 3-way notification/both selector); drag it onto the bottom × target or toggle it inside the drawer to hide it temporarily until the next lock or schedule.",
             "Hidden unprotected emergency deactivation from the blocked-app popup by default unless enabled in Advanced Settings.",
             "Preserved schedule states, names, and settings reliably across updates (using TRUNCATE Room journaling and stable editor keys), and changed default schedule naming to \"Schedule\" with Windows-style numbering for any duplicate names.",
-            "Added direct Settings search scroll-and-highlight navigation, \"Settings saved\" confirmations, fixed Schedules & Lists top spacing, shortened the Settings search hint, and updated the home subtitle to \"True Software Lockout\".",
-            "Added collapsible sections and in-place Add/Remove Apps inside Drawer Layout, added an Edit Drawer Layout shortcut in list editing, made Stats daily lock bars clickable to view hours locked, added Screen Time baseline window & Reset Tracking controls, and added Phone Setting / 12-Hour / 24-Hour Time Format options.",
+            "Added direct Settings search scroll-and-highlight navigation, a single \"Settings saved\" confirmation when exiting modified settings, fixed Schedules & Lists top spacing, shortened the Settings search hint, and updated the home subtitle to \"True Software Lockout\".",
+            "Added collapsible sections and in-place Add/Remove Apps inside Drawer Layout, added an Edit Drawer Layout shortcut in list editing, reworked the lower Stats page (schedule milestone progress, basic Screen Time tracker with round donut graph & UsageEvents app breakdown, and clickable lock-activity bars), and added Phone Setting / 12-Hour / 24-Hour Time Format options.",
           ),
       ),
       ChangelogEntry(

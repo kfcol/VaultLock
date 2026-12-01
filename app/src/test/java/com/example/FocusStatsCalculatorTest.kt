@@ -136,7 +136,64 @@ class FocusStatsCalculatorTest {
     assertEquals("Sleep Vault", sleep.label)
     assertEquals(65, sleep.daysConsistent)
     assertEquals("2 Months Unbroken", sleep.milestoneTitle)
+    assertEquals(90, sleep.nextMilestoneDays)
+    assertEquals("3-Month Milestone", sleep.nextMilestoneTitle)
     assertTrue(sleep.congratulationMessage?.contains("over a month") == true)
     assertNotNull(summary.headlineCongratulation)
+  }
+
+  @Test
+  fun `computeUsageFromEvents tracks exact foreground intervals, excludes launcher, and splits across midnight`() {
+    val utc = TimeZone.getTimeZone("UTC")
+    val day1Midnight = utcMillis(2026, Calendar.NOVEMBER, 28, hour = 0)
+    val day2Midnight = utcMillis(2026, Calendar.NOVEMBER, 29, hour = 0)
+    val day2End = day2Midnight + 2 * 3_600_000L
+
+    val events =
+      listOf(
+        // Instagram opened at 23:30 Day 1 and stays open past midnight until 00:30 Day 2 (60m total)
+        com.example.domain.UsageEventRecord(
+          packageName = "com.instagram.android",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_FOREGROUND,
+          timeStamp = day2Midnight - 30 * 60_000L,
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "com.instagram.android",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_BACKGROUND,
+          timeStamp = day2Midnight + 30 * 60_000L,
+        ),
+        // Home launcher opens at 00:30 and YouTube opens at 00:40 until screen turns off at 01:00
+        com.example.domain.UsageEventRecord(
+          packageName = "com.android.launcher",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_FOREGROUND,
+          timeStamp = day2Midnight + 30 * 60_000L,
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "com.google.android.youtube",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_FOREGROUND,
+          timeStamp = day2Midnight + 40 * 60_000L,
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "android",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_SCREEN_NON_INTERACTIVE,
+          timeStamp = day2Midnight + 60 * 60_000L,
+        ),
+      )
+
+    val agg =
+      com.example.domain.UsageStatsTracker.computeUsageFromEvents(
+        events = events,
+        windowStart = day1Midnight,
+        windowEnd = day2End,
+        excludedPackages = setOf("android"),
+        launcherPackages = setOf("com.android.launcher"),
+        timeZone = utc,
+      )
+
+    assertEquals(60 * 60_000L, agg.packageUsageMillis["com.instagram.android"])
+    assertEquals(20 * 60_000L, agg.packageUsageMillis["com.google.android.youtube"])
+    assertNull(agg.packageUsageMillis["com.android.launcher"])
+    assertEquals(30 * 60_000L, agg.dailyTotalsMillis["2026-11-28"])
+    assertEquals(50 * 60_000L, agg.dailyTotalsMillis["2026-11-29"])
   }
 }

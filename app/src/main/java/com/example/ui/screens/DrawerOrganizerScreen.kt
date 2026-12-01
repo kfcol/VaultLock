@@ -1304,7 +1304,6 @@ fun DrawerOrganizerScreen(
       onDismiss = { showEditListAppsDialog = false },
       onSave = { name, isBlocklistMode, packages, setAsDefault ->
         showEditListAppsDialog = false
-        modifiedSettings = true
         if (isEnforcing && hasPassword) {
           passwordError = null
           pendingPasswordListSave =
@@ -1316,6 +1315,7 @@ fun DrawerOrganizerScreen(
               setAsDefault = setAsDefault,
             )
         } else {
+          modifiedSettings = true
           onVerifyAndUpdateAppList(
             selectedList.id,
             name,
@@ -1355,6 +1355,7 @@ fun DrawerOrganizerScreen(
         ) { error ->
           isVerifying = false
           if (error == null) {
+            modifiedSettings = true
             pendingPasswordListSave = null
             passwordError = null
           } else {
