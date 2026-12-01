@@ -20,6 +20,7 @@ import com.example.data.InstalledAppInfo
 import com.example.data.LockDayStatEntity
 import com.example.data.LockSessionEntity
 import com.example.data.ScheduleEntity
+import com.example.data.TimeFormatPreference
 import com.example.data.VaultLockPreferences
 import com.example.domain.ActiveLockState
 import com.example.domain.AlwaysAllowedPackages
@@ -38,6 +39,7 @@ import com.example.domain.UsageStatsTracker
 import com.example.domain.formatDurationCompact
 import com.example.service.LockSessionForegroundService
 import com.example.service.ScreenLockController
+import com.example.service.VaultLockAccessibilityService
 import com.example.ui.widget.VaultLockWidgetUpdater
 import com.example.ui.widget.WidgetConfigStore
 import java.util.Calendar
@@ -111,8 +113,16 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   private val usageRangeDaysFlow = MutableStateFlow(7)
   private var preLockCountdownJob: Job? = null
 
-  private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+  private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
   val messages = _messages.asSharedFlow()
+
+  fun notifySettingsSaved() {
+    _messages.tryEmit("Settings saved")
+  }
+
+  private fun emitSettingsSaved() {
+    _messages.tryEmit("Settings saved")
+  }
 
   private val coreDataFlow =
     combine(
@@ -458,6 +468,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         lockActive = screenLockActiveNow,
         disableFaceUnlock = enabled,
       )
+      emitSettingsSaved()
     }
   }
 
@@ -553,6 +564,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       if (prefs.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
       else STANDARD_MAX_DURATION_MINUTES
     repo.startLockNowSession(minutes, maxDurationMinutes = maxMinutes)
+    ScreenLockController.resetFloatingButtonTempHidden()
     refreshBoundaryClock()
     ScreenLockController.syncKeyguardBiometricRestriction(
       context = app,
@@ -560,6 +572,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
     )
     LockSessionForegroundService.ensureRunning(app)
+    VaultLockAccessibilityService.requestFloatingButtonSync()
     VaultLockWidgetUpdater.refreshAllAsync(app)
     if (isBlocklist) {
       _messages.tryEmit("Specific app blocking started (screen stays unlocked).")
@@ -949,15 +962,25 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         0
       }
     val resolvedList = schedule.appListId?.let { repo.getAppListById(it) }
+    val uniqueLabel =
+      LockEvaluator.resolveUniqueScheduleName(
+        rawName = schedule.label,
+        existingSchedules = repo.getAllSchedules(),
+        excludeScheduleId = schedule.id,
+      )
     val normalizedSchedule =
       if (resolvedList != null) {
         schedule.copy(
+          label = uniqueLabel,
           extraDays = safeExtraDays,
           useCustomAllowlist = false,
           isBlocklistMode = resolvedList.isBlocklistMode,
         )
       } else {
-        schedule.copy(extraDays = safeExtraDays)
+        schedule.copy(
+          label = uniqueLabel,
+          extraDays = safeExtraDays,
+        )
       }
     val savedId = repo.upsertSchedule(normalizedSchedule)
     if (normalizedSchedule.useCustomAllowlist && copyCurrentAllowlist) {
@@ -1002,12 +1025,16 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       lockActive = active.isScreenLockModeActive,
       disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
     )
+    val savedSchedule = repo.getScheduleById(savedId) ?: normalizedSchedule.copy(id = savedId)
+    if (savedSchedule.enabled && active.activeSchedule?.id == savedId) {
+      ScreenLockController.resetFloatingButtonTempHidden()
+    }
     if (active.isAnyLockActive) {
       LockSessionForegroundService.ensureRunning(app)
     } else {
       LockSessionForegroundService.stop(app)
     }
-    val savedSchedule = repo.getScheduleById(savedId) ?: normalizedSchedule.copy(id = savedId)
+    VaultLockAccessibilityService.requestFloatingButtonSync()
     val shouldDeferLock =
       prefs.delayScheduleLockUntilAppCloses &&
         savedSchedule.enabled &&
@@ -1110,12 +1137,24 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       lockActive = active.isScreenLockModeActive,
       disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
     )
+    val toggled = repo.getScheduleById(id)
+    if (
+      enabled &&
+        toggled != null &&
+        LockEvaluator.isScheduleActiveAt(
+          toggled,
+          Calendar.getInstance(),
+          prefs.allowExtendedLockDuration,
+        )
+    ) {
+      ScreenLockController.resetFloatingButtonTempHidden()
+    }
     if (active.isAnyLockActive) {
       LockSessionForegroundService.ensureRunning(app)
     } else {
       LockSessionForegroundService.stop(app)
     }
-    val toggled = repo.getScheduleById(id)
+    VaultLockAccessibilityService.requestFloatingButtonSync()
     val shouldDeferLock =
       enabled &&
         prefs.delayScheduleLockUntilAppCloses &&
@@ -1218,7 +1257,10 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun setPreferDeviceAdminLock(enabled: Boolean) {
-    viewModelScope.launch { repo.setPreferDeviceAdminLock(enabled) }
+    viewModelScope.launch {
+      repo.setPreferDeviceAdminLock(enabled)
+      emitSettingsSaved()
+    }
   }
 
   fun setLockAtScheduleStart(enabled: Boolean) {
@@ -1232,6 +1274,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         lockAtScheduleStart = enabled,
         allowExtendedLockDuration = prefs.allowExtendedLockDuration,
       )
+      emitSettingsSaved()
     }
   }
 
@@ -1241,11 +1284,15 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       if (!enabled) {
         ScreenLockController.setDeferredScheduleLockPending(false)
       }
+      emitSettingsSaved()
     }
   }
 
   fun setRequirePasswordToDisableActiveSchedule(enabled: Boolean) {
-    viewModelScope.launch { repo.setRequirePasswordToDisableActiveSchedule(enabled) }
+    viewModelScope.launch {
+      repo.setRequirePasswordToDisableActiveSchedule(enabled)
+      emitSettingsSaved()
+    }
   }
 
   fun verifyAndSetRequirePasswordToDisableActiveSchedule(
@@ -1262,20 +1309,75 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         }
       }
       repo.setRequirePasswordToDisableActiveSchedule(enabled)
+      emitSettingsSaved()
       onResult(null)
     }
   }
 
   fun setCooldownMillis(millis: Long) {
-    viewModelScope.launch { repo.setCooldownMillis(millis) }
+    viewModelScope.launch {
+      repo.setCooldownMillis(millis)
+      emitSettingsSaved()
+    }
   }
 
   fun setBlocklistBlockAction(action: BlocklistBlockAction) {
-    viewModelScope.launch { repo.setBlocklistBlockAction(action) }
+    viewModelScope.launch {
+      repo.setBlocklistBlockAction(action)
+      emitSettingsSaved()
+    }
+  }
+
+  fun setAllowUnprotectedBlockedPopupDeactivate(enabled: Boolean) {
+    viewModelScope.launch {
+      repo.setAllowUnprotectedBlockedPopupDeactivate(enabled)
+      emitSettingsSaved()
+    }
+  }
+
+  fun setTimeFormatPreference(preference: TimeFormatPreference) {
+    viewModelScope.launch {
+      repo.setTimeFormatPreference(preference)
+      VaultLockWidgetUpdater.refreshAllAsync(app)
+      if (isAnyLockCurrentlyActive()) {
+        LockSessionForegroundService.ensureRunning(app)
+      }
+      emitSettingsSaved()
+    }
+  }
+
+  fun setUsageBaselineWindowDays(days: Int) {
+    viewModelScope.launch {
+      repo.setUsageBaselineWindowDays(days)
+      refreshUsageStats(usageRangeDaysFlow.value)
+      emitSettingsSaved()
+    }
+  }
+
+  fun resetUsageTracking() {
+    viewModelScope.launch {
+      repo.resetUsageTracking()
+      refreshUsageStats(usageRangeDaysFlow.value)
+      _messages.tryEmit("Screen time tracking reset.")
+    }
+  }
+
+  fun setFloatingDrawerButtonEnabled(enabled: Boolean) {
+    viewModelScope.launch {
+      repo.setFloatingDrawerButtonEnabled(enabled)
+      if (enabled) {
+        ScreenLockController.resetFloatingButtonTempHidden()
+      }
+      VaultLockAccessibilityService.requestFloatingButtonSync()
+      emitSettingsSaved()
+    }
   }
 
   fun setDrawerAccessMode(mode: DrawerAccessMode) {
-    viewModelScope.launch { repo.setDrawerAccessMode(mode) }
+    viewModelScope.launch {
+      repo.setDrawerAccessMode(mode)
+      emitSettingsSaved()
+    }
   }
 
   fun setAllowEmergencyAndKeyboards(enabled: Boolean) {
@@ -1286,6 +1388,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
           AlwaysAllowedPackages.resolveAlwaysAllowedPackages(app, enabled)
         }
       alwaysAllowedFlow.value = resolved
+      emitSettingsSaved()
     }
   }
 
@@ -1308,20 +1411,30 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
           AlwaysAllowedPackages.resolveAlwaysAllowedPackages(app, enabled)
         }
       alwaysAllowedFlow.value = resolved
+      emitSettingsSaved()
       onResult(null)
     }
   }
 
   fun setGuardAndroidSettings(enabled: Boolean) {
-    viewModelScope.launch { repo.setGuardAndroidSettings(enabled) }
+    viewModelScope.launch {
+      repo.setGuardAndroidSettings(enabled)
+      emitSettingsSaved()
+    }
   }
 
   fun setPreLockDelaySeconds(seconds: Int) {
-    viewModelScope.launch { repo.setPreLockDelaySeconds(seconds) }
+    viewModelScope.launch {
+      repo.setPreLockDelaySeconds(seconds)
+      emitSettingsSaved()
+    }
   }
 
   fun setWarnZeroAllowedApps(enabled: Boolean) {
-    viewModelScope.launch { repo.setWarnZeroAllowedApps(enabled) }
+    viewModelScope.launch {
+      repo.setWarnZeroAllowedApps(enabled)
+      emitSettingsSaved()
+    }
   }
 
   fun addCustomDurationPreset(minutes: Int) {
@@ -1332,6 +1445,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         else STANDARD_MAX_DURATION_MINUTES
       val clamped = minutes.coerceIn(1, maxMinutes)
       repo.setCustomDurationPresets(prefs.customDurationPresets + clamped)
+      emitSettingsSaved()
     }
   }
 
@@ -1339,6 +1453,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     viewModelScope.launch {
       val current = uiState.value.preferences.customDurationPresets
       repo.setCustomDurationPresets(current.filterNot { it == minutes })
+      emitSettingsSaved()
     }
   }
 
@@ -1350,11 +1465,17 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun setDrawerSortMode(mode: DrawerSortMode) {
-    viewModelScope.launch { repo.setDrawerSortMode(mode) }
+    viewModelScope.launch {
+      repo.setDrawerSortMode(mode)
+      emitSettingsSaved()
+    }
   }
 
   fun setAppListDrawerSortMode(appListId: Long, mode: DrawerSortMode) {
-    viewModelScope.launch { repo.setAppListDrawerSortMode(appListId, mode) }
+    viewModelScope.launch {
+      repo.setAppListDrawerSortMode(appListId, mode)
+      emitSettingsSaved()
+    }
   }
 
   fun createDrawerFolder(appListId: Long, name: String) {
@@ -1365,11 +1486,17 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun renameDrawerFolder(folderId: Long, name: String) {
-    viewModelScope.launch { repo.renameDrawerFolder(folderId, name) }
+    viewModelScope.launch {
+      repo.renameDrawerFolder(folderId, name)
+      emitSettingsSaved()
+    }
   }
 
   fun setDrawerFolderHidden(folderId: Long, hidden: Boolean) {
-    viewModelScope.launch { repo.setDrawerFolderHidden(folderId, hidden) }
+    viewModelScope.launch {
+      repo.setDrawerFolderHidden(folderId, hidden)
+      emitSettingsSaved()
+    }
   }
 
   fun deleteDrawerFolder(folderId: Long) {
@@ -1383,6 +1510,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     viewModelScope.launch {
       repo.setAppListDrawerSortMode(appListId, DrawerSortMode.CUSTOM)
       repo.moveDrawerFolder(appListId, folderId, delta)
+      emitSettingsSaved()
     }
   }
 
@@ -1395,15 +1523,22 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     viewModelScope.launch {
       repo.setAppListDrawerSortMode(appListId, DrawerSortMode.CUSTOM)
       repo.moveTopLevelDrawerItem(appListId, orderedTopKeys, itemKey, delta)
+      emitSettingsSaved()
     }
   }
 
   fun setDrawerAppHidden(appListId: Long, packageName: String, hidden: Boolean) {
-    viewModelScope.launch { repo.setDrawerAppHidden(appListId, packageName, hidden) }
+    viewModelScope.launch {
+      repo.setDrawerAppHidden(appListId, packageName, hidden)
+      emitSettingsSaved()
+    }
   }
 
   fun setDrawerAppFolder(appListId: Long, packageName: String, folderId: Long?) {
-    viewModelScope.launch { repo.setDrawerAppFolder(appListId, packageName, folderId) }
+    viewModelScope.launch {
+      repo.setDrawerAppFolder(appListId, packageName, folderId)
+      emitSettingsSaved()
+    }
   }
 
   fun moveDrawerApp(
@@ -1415,6 +1550,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     viewModelScope.launch {
       repo.setAppListDrawerSortMode(appListId, DrawerSortMode.CUSTOM)
       repo.moveDrawerApp(appListId, orderedGroupPackages, packageName, delta)
+      emitSettingsSaved()
     }
   }
 
@@ -1480,7 +1616,10 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun setAllowExtendedLockDuration(enabled: Boolean) {
-    viewModelScope.launch { applyAllowExtendedLockDuration(enabled) }
+    viewModelScope.launch {
+      applyAllowExtendedLockDuration(enabled)
+      emitSettingsSaved()
+    }
   }
 
   fun verifyAndDisableExtendedLockDuration(password: String?, onResult: (String?) -> Unit) {
@@ -1499,6 +1638,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         }
       }
       applyAllowExtendedLockDuration(false)
+      emitSettingsSaved()
       onResult(null)
     }
   }
@@ -1563,11 +1703,15 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     viewModelScope.launch {
       repo.setAppTheme(theme)
       repo.setFollowSystemTheme(false)
+      emitSettingsSaved()
     }
   }
 
   fun setFollowSystemTheme(enabled: Boolean) {
-    viewModelScope.launch { repo.setFollowSystemTheme(enabled) }
+    viewModelScope.launch {
+      repo.setFollowSystemTheme(enabled)
+      emitSettingsSaved()
+    }
   }
 
   fun exportBackupToUri(context: Context, uri: Uri) {

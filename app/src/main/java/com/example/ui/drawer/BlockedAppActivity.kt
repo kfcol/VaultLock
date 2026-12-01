@@ -60,6 +60,8 @@ import com.example.data.VaultLockPreferences
 import com.example.domain.ActiveLockState
 import com.example.domain.LockEvaluator
 import com.example.domain.formatRemainingMillis
+import com.example.domain.formatTimestampAsTime
+import com.example.domain.resolveIs24Hour
 import com.example.service.LockSessionForegroundService
 import com.example.service.ScreenLockController
 import com.example.service.VaultLockAccessibilityService
@@ -70,8 +72,6 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
 import com.example.ui.theme.VaultLockTheme
 import com.example.ui.widget.VaultLockWidgetUpdater
-import java.text.DateFormat
-import java.util.Date
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -264,12 +264,12 @@ private fun BlockedAppPopupContent(
       }
     }
 
+  val is24Hour = resolveIs24Hour(context, preferences.timeFormatPreference)
   val durationSubtitle =
-    remember(activeState, nowMillis, preferences.allowExtendedLockDuration) {
+    remember(activeState, nowMillis, preferences.allowExtendedLockDuration, is24Hour) {
       when {
         activeState.isLockNowActive -> {
-          val fmt = DateFormat.getTimeInstance(DateFormat.SHORT)
-          "Available again at ${fmt.format(Date(activeState.lockNowEndTimeMillis))}"
+          "Available again at ${formatTimestampAsTime(activeState.lockNowEndTimeMillis, is24Hour)}"
         }
         activeState.activeSchedule != null -> {
           val sched = activeState.activeSchedule!!
@@ -279,6 +279,7 @@ private fun BlockedAppPopupContent(
               schedule = sched,
               nowMillis = nowMillis,
               allowExtendedLockDuration = preferences.allowExtendedLockDuration,
+              is24Hour = is24Hour,
             )
           "$label • $untilText"
         }
@@ -435,7 +436,7 @@ private fun BlockedAppPopupContent(
             Spacer(Modifier.width(8.dp))
             SingleLineFitText(text = "Deactivate All Locks (Password)")
           }
-        } else {
+        } else if (preferences.allowUnprotectedBlockedPopupDeactivate) {
           HoldToActionButton(
             idleText = "Hold 2.5s to Deactivate All",
             holdingText = "Keep holding to deactivate...",

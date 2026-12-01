@@ -17,6 +17,9 @@ import com.example.receiver.VaultLockDeviceAdminReceiver
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 object ScreenLockController {
 
@@ -25,8 +28,21 @@ object ScreenLockController {
   private val deferredScheduleLockPending = AtomicBoolean(false)
   private val drawerLaunchGraceUntilElapsedMs = AtomicLong(0L)
   private val drawerLaunchTargetPackage = AtomicReference<String?>(null)
+  private val floatingButtonTempHiddenFlowMutable = MutableStateFlow(false)
+  val floatingButtonTempHiddenFlow: StateFlow<Boolean> =
+    floatingButtonTempHiddenFlowMutable.asStateFlow()
 
   @Volatile var isMainActivityForeground: Boolean = false
+
+  fun isFloatingButtonTempHidden(): Boolean = floatingButtonTempHiddenFlowMutable.value
+
+  fun setFloatingButtonTempHidden(hidden: Boolean) {
+    floatingButtonTempHiddenFlowMutable.value = hidden
+  }
+
+  fun resetFloatingButtonTempHidden() {
+    floatingButtonTempHiddenFlowMutable.value = false
+  }
 
   fun beginDrawerLaunchGrace(targetPackage: String?, durationMs: Long = 1800L) {
     drawerLaunchTargetPackage.set(targetPackage)

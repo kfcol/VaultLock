@@ -12,10 +12,24 @@ object ChangelogCatalog {
   val entries: List<ChangelogEntry> =
     listOf(
       ChangelogEntry(
+        versionLabel = "Update 17",
+        dateLabel = "Dec 1, 2026",
+        title = "UI Polish, Floating Button Controls & Update Preservation",
+        isLatest = true,
+        highlights =
+          listOf(
+            "Floating Drawer Button is now off by default under Cosmetics (replacing the 3-way notification/both selector); drag it onto the bottom × target or toggle it inside the drawer to hide it temporarily until the next lock or schedule.",
+            "Hidden unprotected emergency deactivation from the blocked-app popup by default unless enabled in Advanced Settings.",
+            "Preserved schedule states, names, and settings reliably across updates (using TRUNCATE Room journaling and stable editor keys), and changed default schedule naming to \"Schedule\" with Windows-style numbering for any duplicate names.",
+            "Added direct Settings search scroll-and-highlight navigation, \"Settings saved\" confirmations, fixed Schedules & Lists top spacing, shortened the Settings search hint, and updated the home subtitle to \"True Software Lockout\".",
+            "Added collapsible sections and in-place Add/Remove Apps inside Drawer Layout, added an Edit Drawer Layout shortcut in list editing, made Stats daily lock bars clickable to view hours locked, added Screen Time baseline window & Reset Tracking controls, and added Phone Setting / 12-Hour / 24-Hour Time Format options.",
+          ),
+      ),
+      ChangelogEntry(
         versionLabel = "Update 16",
         dateLabel = "Dec 1, 2026",
         title = "Blocklist Floating Button Fix, Active Schedule Guard & Popup Background Stop",
-        isLatest = true,
+        isLatest = false,
         highlights =
           listOf(
             "Hid the floating Allowed Apps Drawer button during Specific App Blocking (blocklist) sessions so it only appears during allowlist locks.",

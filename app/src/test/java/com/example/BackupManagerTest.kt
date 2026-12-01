@@ -11,6 +11,7 @@ import com.example.data.DrawerFolderEntity
 import com.example.data.DrawerSortMode
 import com.example.data.LockDayStatEntity
 import com.example.data.ScheduleEntity
+import com.example.data.TimeFormatPreference
 import com.example.data.VaultLockPreferences
 import com.example.domain.AppThemeOption
 import com.example.domain.BackupManager
@@ -59,6 +60,11 @@ class BackupManagerTest {
             lockNowAppListId = 11L,
             blocklistBlockAction = BlocklistBlockAction.GO_HOME_AND_CLOSE,
             drawerAccessMode = DrawerAccessMode.BOTH,
+            floatingDrawerButtonEnabled = true,
+            allowUnprotectedBlockedPopupDeactivate = true,
+            timeFormatPreference = TimeFormatPreference.H24,
+            usageBaselineWindowDays = 7,
+            usageTrackingResetAtMillis = 1_794_500_000_000L,
           ),
         appLists =
           listOf(
@@ -167,6 +173,11 @@ class BackupManagerTest {
     assertEquals(11L, parsed.preferences.lockNowAppListId)
     assertEquals(BlocklistBlockAction.GO_HOME_AND_CLOSE, parsed.preferences.blocklistBlockAction)
     assertEquals(DrawerAccessMode.BOTH, parsed.preferences.drawerAccessMode)
+    assertTrue(parsed.preferences.floatingDrawerButtonEnabled)
+    assertTrue(parsed.preferences.allowUnprotectedBlockedPopupDeactivate)
+    assertEquals(TimeFormatPreference.H24, parsed.preferences.timeFormatPreference)
+    assertEquals(7, parsed.preferences.usageBaselineWindowDays)
+    assertEquals(1_794_500_000_000L, parsed.preferences.usageTrackingResetAtMillis)
 
     assertEquals(2, parsed.appLists.size)
     assertEquals("Essentials", parsed.appLists[0].name)
@@ -223,6 +234,11 @@ class BackupManagerTest {
     assertTrue(v2Result.preferences.requirePasswordToDisableActiveSchedule)
     assertEquals(BlocklistBlockAction.FULLSCREEN_POPUP, v2Result.preferences.blocklistBlockAction)
     assertEquals(DrawerAccessMode.NOTIFICATION_ONLY, v2Result.preferences.drawerAccessMode)
+    assertFalse(v2Result.preferences.floatingDrawerButtonEnabled)
+    assertFalse(v2Result.preferences.allowUnprotectedBlockedPopupDeactivate)
+    assertEquals(TimeFormatPreference.SYSTEM, v2Result.preferences.timeFormatPreference)
+    assertEquals(14, v2Result.preferences.usageBaselineWindowDays)
+    assertEquals(0L, v2Result.preferences.usageTrackingResetAtMillis)
 
     assertTrue(BackupManager.parseFromJson("{not-json").isFailure)
     assertTrue(BackupManager.parseFromJson("""{"backupVersion": 999}""").isFailure)

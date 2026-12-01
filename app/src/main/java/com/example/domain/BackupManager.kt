@@ -11,6 +11,7 @@ import com.example.data.DrawerFolderEntity
 import com.example.data.DrawerSortMode
 import com.example.data.LockDayStatEntity
 import com.example.data.ScheduleEntity
+import com.example.data.TimeFormatPreference
 import com.example.data.UserPreferencesRepository
 import com.example.data.VaultLockPreferences
 import org.json.JSONArray
@@ -77,6 +78,14 @@ object BackupManager {
         }
         put("blocklistBlockAction", data.preferences.blocklistBlockAction.storageKey)
         put("drawerAccessMode", data.preferences.drawerAccessMode.storageKey)
+        put("floatingDrawerButtonEnabled", data.preferences.floatingDrawerButtonEnabled)
+        put(
+          "allowUnprotectedBlockedPopupDeactivate",
+          data.preferences.allowUnprotectedBlockedPopupDeactivate,
+        )
+        put("timeFormatPreference", data.preferences.timeFormatPreference.storageKey)
+        put("usageBaselineWindowDays", data.preferences.usageBaselineWindowDays)
+        put("usageTrackingResetAtMillis", data.preferences.usageTrackingResetAtMillis)
         val presetsArr = JSONArray()
         data.preferences.customDurationPresets.forEach { presetsArr.put(it) }
         put("customDurationPresets", presetsArr)
@@ -256,6 +265,25 @@ object BackupManager {
             if (prefsObj.has("drawerAccessMode")) prefsObj.optString("drawerAccessMode")
             else null
           ),
+        floatingDrawerButtonEnabled =
+          if (prefsObj.has("floatingDrawerButtonEnabled")) {
+            prefsObj.optBoolean("floatingDrawerButtonEnabled", false)
+          } else {
+            DrawerAccessMode.fromStorageKey(
+              if (prefsObj.has("drawerAccessMode")) prefsObj.optString("drawerAccessMode")
+              else null
+            ).showsFloatingButton
+          },
+        allowUnprotectedBlockedPopupDeactivate =
+          prefsObj.optBoolean("allowUnprotectedBlockedPopupDeactivate", false),
+        timeFormatPreference =
+          TimeFormatPreference.fromStorageKey(
+            if (prefsObj.has("timeFormatPreference")) prefsObj.optString("timeFormatPreference")
+            else null
+          ),
+        usageBaselineWindowDays = prefsObj.optInt("usageBaselineWindowDays", 14).coerceIn(1, 30),
+        usageTrackingResetAtMillis =
+          prefsObj.optLong("usageTrackingResetAtMillis", 0L).coerceAtLeast(0L),
       )
 
     val appListsArr = root.optJSONArray("appLists") ?: JSONArray()
@@ -287,7 +315,7 @@ object BackupManager {
           else obj.optLong("appListId").takeIf { it > 0L }
         ScheduleEntity(
           id = obj.optLong("id", 0L),
-          label = obj.optString("label", "Focus Schedule"),
+          label = obj.optString("label", "Schedule"),
           daysMask = obj.optInt("daysMask", Weekday.ALL_DAYS_MASK),
           startMinutes = obj.optInt("startMinutes", 22 * 60).coerceIn(0, 1439),
           endMinutes = obj.optInt("endMinutes", 7 * 60).coerceIn(0, 1439),

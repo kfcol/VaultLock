@@ -1,5 +1,6 @@
 package com.example
 
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -36,6 +37,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -58,10 +60,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.example.data.VaultLockPreferences
 import com.example.ui.VaultLockViewModel
 import com.example.ui.components.AppTutorialDialog
@@ -255,7 +259,8 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
 
   LaunchedEffect(Unit) {
     viewModel.messages.collect { message ->
-      snackbarHostState.showSnackbar(message)
+      snackbarHostState.currentSnackbarData?.dismiss()
+      snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
     }
   }
 
@@ -282,10 +287,58 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
       }
     }
 
+  val openCosmeticsScreen: (String?) -> Unit =
+    remember(navController) {
+      { scrollTo ->
+        val encoded = scrollTo?.takeIf { it.isNotBlank() }?.let(Uri::encode)
+        val route =
+          if (encoded != null) "$ROUTE_COSMETICS_SETTINGS?scrollTo=$encoded"
+          else ROUTE_COSMETICS_SETTINGS
+        navController.navigate(route) { launchSingleTop = true }
+      }
+    }
+
+  val openAdvancedSettingsScreen: (String?) -> Unit =
+    remember(navController) {
+      { scrollTo ->
+        val encoded = scrollTo?.takeIf { it.isNotBlank() }?.let(Uri::encode)
+        val route =
+          if (encoded != null) "$ROUTE_ADVANCED_SETTINGS?scrollTo=$encoded"
+          else ROUTE_ADVANCED_SETTINGS
+        navController.navigate(route) { launchSingleTop = true }
+      }
+    }
+
+  val openDrawerOrganizerScreen: (Long?, String?) -> Unit =
+    remember(navController) {
+      { listId, scrollTo ->
+        val params = buildList {
+          if (listId != null && listId > 0L) add("listId=$listId")
+          val encoded = scrollTo?.takeIf { it.isNotBlank() }?.let(Uri::encode)
+          if (encoded != null) add("scrollTo=$encoded")
+        }
+        val route =
+          if (params.isEmpty()) ROUTE_DRAWER_ORGANIZER
+          else "$ROUTE_DRAWER_ORGANIZER?${params.joinToString("&")}"
+        navController.navigate(route) { launchSingleTop = true }
+      }
+    }
+
+  val showShortMessage: (String) -> Unit =
+    remember(coroutineScope, snackbarHostState) {
+      { msg ->
+        coroutineScope.launch {
+          snackbarHostState.currentSnackbarData?.dismiss()
+          snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+        }
+      }
+    }
+
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val useNavRail = maxWidth >= 600.dp
+    val baseRoute = currentDestination?.route?.substringBefore("?")
     val showTopLevelNav =
-      currentDestination?.route !in
+      baseRoute !in
         setOf(
           ROUTE_SETUP,
           ROUTE_DRAWER_ORGANIZER,
@@ -407,9 +460,8 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onVerifyAndDeactivateAll = viewModel::verifyAndDeactivateAll,
               onOpenSetup = openSetupScreen,
               onOpenAllowlist = { navigateToTab(ROUTE_ALLOWLIST) },
-              onOpenAdvancedSettings = {
-                navController.navigate(ROUTE_ADVANCED_SETTINGS) { launchSingleTop = true }
-              },
+              onOpenAdvancedSettings = { openAdvancedSettingsScreen(null) },
+              onOpenDrawerOrganizer = { listId -> openDrawerOrganizerScreen(listId, null) },
               onDismissNoPasswordNotice = { viewModel.setHasDismissedNoPasswordNotice(true) },
             )
           }
@@ -437,9 +489,8 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onMarkFirstLockConfirmed = viewModel::markFirstLockConfirmed,
               onSetWarnZeroAllowedApps = viewModel::setWarnZeroAllowedApps,
               onOpenSetup = openSetupScreen,
-              onOpenAdvancedSettings = {
-                navController.navigate(ROUTE_ADVANCED_SETTINGS) { launchSingleTop = true }
-              },
+              onOpenAdvancedSettings = { openAdvancedSettingsScreen(null) },
+              onOpenDrawerOrganizer = { listId -> openDrawerOrganizerScreen(listId, null) },
             )
           }
           composable(ROUTE_ALLOWLIST) {
@@ -456,12 +507,15 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onVerifyAndUpdateList = viewModel::verifyAndUpdateAppList,
               onVerifyAndDeleteList = viewModel::verifyAndDeleteAppList,
               onSetDefaultList = viewModel::setDefaultAppListId,
+              onOpenDrawerOrganizer = { listId -> openDrawerOrganizerScreen(listId, null) },
             )
           }
           composable(ROUTE_STATS) {
             StatsScreen(
               uiState = uiState,
               onSelectUsageRange = viewModel::refreshUsageStats,
+              onSetUsageBaselineWindowDays = viewModel::setUsageBaselineWindowDays,
+              onResetUsageTracking = viewModel::resetUsageTracking,
             )
           }
           composable(ROUTE_SETUP) {
@@ -476,20 +530,12 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
           composable(ROUTE_SETTINGS) {
             SettingsScreen(
               uiState = uiState,
-              onOpenCosmetics = {
-                navController.navigate(ROUTE_COSMETICS_SETTINGS) { launchSingleTop = true }
-              },
-              onOpenDrawerOrganizer = {
-                navController.navigate(ROUTE_DRAWER_ORGANIZER) { launchSingleTop = true }
-              },
-              onOpenAdvancedSettings = {
-                navController.navigate(ROUTE_ADVANCED_SETTINGS) { launchSingleTop = true }
-              },
+              onOpenCosmetics = openCosmeticsScreen,
+              onOpenDrawerOrganizer = openDrawerOrganizerScreen,
+              onOpenAdvancedSettings = openAdvancedSettingsScreen,
               onExportBackup = { uri -> viewModel.exportBackupToUri(context, uri) },
               onImportBackup = { uri -> viewModel.importBackupFromUri(context, uri) },
-              onShowMessage = { msg ->
-                coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
-              },
+              onShowMessage = showShortMessage,
               onOpenSetup = openSetupScreen,
               onOpenChangelog = {
                 navController.navigate(ROUTE_CHANGELOG) { launchSingleTop = true }
@@ -497,26 +543,44 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onReplayTutorial = { showTutorialWalkthrough = true },
             )
           }
-          composable(ROUTE_COSMETICS_SETTINGS) {
+          composable(
+            route = "$ROUTE_COSMETICS_SETTINGS?scrollTo={scrollTo}",
+            arguments =
+              listOf(
+                navArgument("scrollTo") {
+                  type = NavType.StringType
+                  nullable = true
+                  defaultValue = null
+                }
+              ),
+          ) { backStackEntry ->
             CosmeticsSettingsScreen(
               uiState = uiState,
               onBack = { navController.popBackStack() },
               onSetDrawerSortMode = viewModel::setDrawerSortMode,
-              onSetDrawerAccessMode = viewModel::setDrawerAccessMode,
-              onOpenDrawerOrganizer = {
-                navController.navigate(ROUTE_DRAWER_ORGANIZER) { launchSingleTop = true }
-              },
+              onSetFloatingDrawerButtonEnabled = viewModel::setFloatingDrawerButtonEnabled,
+              onOpenDrawerOrganizer = { openDrawerOrganizerScreen(null, null) },
               onSetAppTheme = viewModel::setAppTheme,
               onSetFollowSystemTheme = viewModel::setFollowSystemTheme,
               onAddCustomDurationPreset = viewModel::addCustomDurationPreset,
               onRemoveCustomDurationPreset = viewModel::removeCustomDurationPreset,
               onResetCustomDurationPresets = viewModel::resetCustomDurationPresets,
-              onShowMessage = { msg ->
-                coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
-              },
+              onShowMessage = showShortMessage,
+              scrollTo = backStackEntry.arguments?.getString("scrollTo"),
+              onNotifySettingsSaved = viewModel::notifySettingsSaved,
             )
           }
-          composable(ROUTE_ADVANCED_SETTINGS) {
+          composable(
+            route = "$ROUTE_ADVANCED_SETTINGS?scrollTo={scrollTo}",
+            arguments =
+              listOf(
+                navArgument("scrollTo") {
+                  type = NavType.StringType
+                  nullable = true
+                  defaultValue = null
+                }
+              ),
+          ) { backStackEntry ->
             AdvancedSettingsScreen(
               uiState = uiState,
               onBack = { navController.popBackStack() },
@@ -542,11 +606,30 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onSetPreferDeviceAdminLock = viewModel::setPreferDeviceAdminLock,
               onSetCooldownMillis = viewModel::setCooldownMillis,
               onSetBlocklistBlockAction = viewModel::setBlocklistBlockAction,
+              onSetAllowUnprotectedBlockedPopupDeactivate =
+                viewModel::setAllowUnprotectedBlockedPopupDeactivate,
+              onSetTimeFormatPreference = viewModel::setTimeFormatPreference,
               onSetOrChangeDeactivationPassword = viewModel::setOrChangeDeactivationPassword,
               onDisableDeactivationPassword = viewModel::disableDeactivationPassword,
+              scrollTo = backStackEntry.arguments?.getString("scrollTo"),
+              onNotifySettingsSaved = viewModel::notifySettingsSaved,
             )
           }
-          composable(ROUTE_DRAWER_ORGANIZER) {
+          composable(
+            route = "$ROUTE_DRAWER_ORGANIZER?listId={listId}&scrollTo={scrollTo}",
+            arguments =
+              listOf(
+                navArgument("listId") {
+                  type = NavType.LongType
+                  defaultValue = -1L
+                },
+                navArgument("scrollTo") {
+                  type = NavType.StringType
+                  nullable = true
+                  defaultValue = null
+                },
+              ),
+          ) { backStackEntry ->
             DrawerOrganizerScreen(
               uiState = uiState,
               onBack = { navController.popBackStack() },
@@ -560,6 +643,11 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onSetAppHidden = viewModel::setDrawerAppHidden,
               onSetAppFolder = viewModel::setDrawerAppFolder,
               onMoveApp = viewModel::moveDrawerApp,
+              onVerifyAndUpdateAppList = viewModel::verifyAndUpdateAppList,
+              initialListId =
+                backStackEntry.arguments?.getLong("listId")?.takeIf { it > 0L },
+              scrollTo = backStackEntry.arguments?.getString("scrollTo"),
+              onNotifySettingsSaved = viewModel::notifySettingsSaved,
             )
           }
           composable(ROUTE_CHANGELOG) {

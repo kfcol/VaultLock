@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -128,6 +129,7 @@ fun AppListEditorDialog(
   usageMillisByPackage: Map<String, Long> = emptyMap(),
   drawerAppConfigs: Map<String, DrawerAppConfigEntity> = emptyMap(),
   hasUsageAccess: Boolean = false,
+  onEditDrawerLayout: ((Long) -> Unit)? = null,
   onDismiss: () -> Unit,
   onSave: (
     name: String,
@@ -400,6 +402,27 @@ fun AppListEditorDialog(
                   onCheckedChange = { setAsDefault = it },
                   modifier = Modifier.testTag("list_editor_default_switch"),
                 )
+              }
+            }
+          }
+
+          if (initialList != null && !isBlocklistMode && onEditDrawerLayout != null) {
+            item(key = "edit_drawer_layout_action") {
+              OutlinedButton(
+                onClick = {
+                  onDismiss()
+                  onEditDrawerLayout(initialList.id)
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().testTag("list_editor_edit_drawer_layout_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.ViewList,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.size(8.dp))
+                SingleLineFitText(text = "Edit Drawer Layout")
               }
             }
           }

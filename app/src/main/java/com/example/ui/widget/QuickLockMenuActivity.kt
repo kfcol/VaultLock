@@ -81,8 +81,10 @@ import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import com.example.domain.formatDurationCompact
 import com.example.domain.formatDurationHuman
 import com.example.domain.formatRemainingMillis
+import com.example.domain.resolveIs24Hour
 import com.example.service.LockSessionForegroundService
 import com.example.service.ScreenLockController
+import com.example.service.VaultLockAccessibilityService
 import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.FirstLockSafetyDialog
 import com.example.ui.components.SingleLineFitText
@@ -264,12 +266,14 @@ private fun QuickLockPopupContent(
         selectedMinutes.coerceIn(1, cap),
         maxDurationMinutes = cap,
       )
+      ScreenLockController.resetFloatingButtonTempHidden()
       ScreenLockController.syncKeyguardBiometricRestriction(
         context = app,
         lockActive = !activeIsBlocklist,
         disableFaceUnlock = currentPrefs.disableFaceUnlockWhileLocked,
       )
       LockSessionForegroundService.ensureRunning(app)
+      VaultLockAccessibilityService.requestFloatingButtonSync()
       if (!activeIsBlocklist) {
         ScreenLockController.triggerImmediateLock(
           context = app,
@@ -354,6 +358,7 @@ private fun QuickLockPopupContent(
                         LockEvaluator.formatScheduleActiveUntilLabel(
                           schedule = s,
                           allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+                          is24Hour = resolveIs24Hour(app, prefs.timeFormatPreference),
                         )
                       "${s.label.ifBlank { "Scheduled Lock" }} • $untilLabel"
                     }

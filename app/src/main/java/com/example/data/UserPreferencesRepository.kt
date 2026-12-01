@@ -107,6 +107,11 @@ data class VaultLockPreferences(
   val lockNowAppListId: Long? = null,
   val blocklistBlockAction: BlocklistBlockAction = BlocklistBlockAction.FULLSCREEN_POPUP,
   val drawerAccessMode: DrawerAccessMode = DrawerAccessMode.NOTIFICATION_ONLY,
+  val floatingDrawerButtonEnabled: Boolean = false,
+  val allowUnprotectedBlockedPopupDeactivate: Boolean = false,
+  val timeFormatPreference: TimeFormatPreference = TimeFormatPreference.SYSTEM,
+  val usageBaselineWindowDays: Int = 14,
+  val usageTrackingResetAtMillis: Long = 0L,
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -143,6 +148,12 @@ class UserPreferencesRepository(private val context: Context) {
     val LOCK_NOW_APP_LIST_ID = longPreferencesKey("lock_now_app_list_id")
     val BLOCKLIST_BLOCK_ACTION = stringPreferencesKey("blocklist_block_action")
     val DRAWER_ACCESS_MODE = stringPreferencesKey("drawer_access_mode")
+    val FLOATING_DRAWER_BUTTON_ENABLED = booleanPreferencesKey("floating_drawer_button_enabled")
+    val ALLOW_UNPROTECTED_BLOCKED_POPUP_DEACTIVATE =
+      booleanPreferencesKey("allow_unprotected_blocked_popup_deactivate")
+    val TIME_FORMAT_PREFERENCE = stringPreferencesKey("time_format_preference")
+    val USAGE_BASELINE_WINDOW_DAYS = intPreferencesKey("usage_baseline_window_days")
+    val USAGE_TRACKING_RESET_AT_MILLIS = longPreferencesKey("usage_tracking_reset_at_millis")
   }
 
   val preferencesFlow: Flow<VaultLockPreferences> =
@@ -156,6 +167,9 @@ class UserPreferencesRepository(private val context: Context) {
         } else {
           parsePresets(presetsRaw)
         }
+      val legacyAccessMode = DrawerAccessMode.fromStorageKey(prefs[Keys.DRAWER_ACCESS_MODE])
+      val floatingEnabled =
+        prefs[Keys.FLOATING_DRAWER_BUTTON_ENABLED] ?: legacyAccessMode.showsFloatingButton
       VaultLockPreferences(
         separateAllowlists = prefs[Keys.SEPARATE_ALLOWLISTS] ?: false,
         preferDeviceAdminLock = prefs[Keys.PREFER_DEVICE_ADMIN_LOCK] ?: false,
@@ -186,7 +200,15 @@ class UserPreferencesRepository(private val context: Context) {
         lockNowAppListId = prefs[Keys.LOCK_NOW_APP_LIST_ID]?.takeIf { it > 0L },
         blocklistBlockAction =
           BlocklistBlockAction.fromStorageKey(prefs[Keys.BLOCKLIST_BLOCK_ACTION]),
-        drawerAccessMode = DrawerAccessMode.fromStorageKey(prefs[Keys.DRAWER_ACCESS_MODE]),
+        drawerAccessMode = legacyAccessMode,
+        floatingDrawerButtonEnabled = floatingEnabled,
+        allowUnprotectedBlockedPopupDeactivate =
+          prefs[Keys.ALLOW_UNPROTECTED_BLOCKED_POPUP_DEACTIVATE] ?: false,
+        timeFormatPreference =
+          TimeFormatPreference.fromStorageKey(prefs[Keys.TIME_FORMAT_PREFERENCE]),
+        usageBaselineWindowDays = (prefs[Keys.USAGE_BASELINE_WINDOW_DAYS] ?: 14).coerceIn(1, 30),
+        usageTrackingResetAtMillis =
+          (prefs[Keys.USAGE_TRACKING_RESET_AT_MILLIS] ?: 0L).coerceAtLeast(0L),
       )
     }
 
@@ -311,7 +333,41 @@ class UserPreferencesRepository(private val context: Context) {
   }
 
   suspend fun setDrawerAccessMode(mode: DrawerAccessMode) {
-    context.vaultLockDataStore.edit { it[Keys.DRAWER_ACCESS_MODE] = mode.storageKey }
+    context.vaultLockDataStore.edit {
+      it[Keys.DRAWER_ACCESS_MODE] = mode.storageKey
+      it[Keys.FLOATING_DRAWER_BUTTON_ENABLED] = mode.showsFloatingButton
+    }
+  }
+
+  suspend fun setFloatingDrawerButtonEnabled(enabled: Boolean) {
+    context.vaultLockDataStore.edit {
+      it[Keys.FLOATING_DRAWER_BUTTON_ENABLED] = enabled
+      it[Keys.DRAWER_ACCESS_MODE] =
+        if (enabled) DrawerAccessMode.BOTH.storageKey
+        else DrawerAccessMode.NOTIFICATION_ONLY.storageKey
+    }
+  }
+
+  suspend fun setAllowUnprotectedBlockedPopupDeactivate(enabled: Boolean) {
+    context.vaultLockDataStore.edit {
+      it[Keys.ALLOW_UNPROTECTED_BLOCKED_POPUP_DEACTIVATE] = enabled
+    }
+  }
+
+  suspend fun setTimeFormatPreference(preference: TimeFormatPreference) {
+    context.vaultLockDataStore.edit { it[Keys.TIME_FORMAT_PREFERENCE] = preference.storageKey }
+  }
+
+  suspend fun setUsageBaselineWindowDays(days: Int) {
+    context.vaultLockDataStore.edit { it[Keys.USAGE_BASELINE_WINDOW_DAYS] = days.coerceIn(1, 30) }
+  }
+
+  suspend fun resetUsageTracking(nowMillis: Long) {
+    context.vaultLockDataStore.edit {
+      it[Keys.BASELINE_DAILY_USAGE_MILLIS] = -1L
+      it[Keys.BASELINE_RECORDED_AT_MILLIS] = 0L
+      it[Keys.USAGE_TRACKING_RESET_AT_MILLIS] = nowMillis.coerceAtLeast(0L)
+    }
   }
 
   suspend fun markUpgradeOnboardingPreserved(
@@ -374,6 +430,13 @@ class UserPreferencesRepository(private val context: Context) {
       }
       prefs[Keys.BLOCKLIST_BLOCK_ACTION] = restored.blocklistBlockAction.storageKey
       prefs[Keys.DRAWER_ACCESS_MODE] = restored.drawerAccessMode.storageKey
+      prefs[Keys.FLOATING_DRAWER_BUTTON_ENABLED] = restored.floatingDrawerButtonEnabled
+      prefs[Keys.ALLOW_UNPROTECTED_BLOCKED_POPUP_DEACTIVATE] =
+        restored.allowUnprotectedBlockedPopupDeactivate
+      prefs[Keys.TIME_FORMAT_PREFERENCE] = restored.timeFormatPreference.storageKey
+      prefs[Keys.USAGE_BASELINE_WINDOW_DAYS] = restored.usageBaselineWindowDays.coerceIn(1, 30)
+      prefs[Keys.USAGE_TRACKING_RESET_AT_MILLIS] =
+        restored.usageTrackingResetAtMillis.coerceAtLeast(0L)
       prefs[Keys.HAS_SEEN_TUTORIAL_PROMPT] = true
       prefs[Keys.HAS_CONFIGURED_INITIAL_ENFORCEMENT] = true
       prefs[Keys.HAS_CONFIRMED_FIRST_LOCK_WARNING] = true

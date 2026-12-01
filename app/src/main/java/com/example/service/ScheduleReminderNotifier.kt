@@ -38,7 +38,11 @@ object ScheduleReminderNotifier {
     }
   }
 
-  fun showReminder(context: Context, schedule: ScheduleEntity) {
+  fun showReminder(
+    context: Context,
+    schedule: ScheduleEntity,
+    is24Hour: Boolean = false,
+  ) {
     if (!PermissionStatusHelper.areNotificationsGranted(context)) return
     ensureChannel(context)
 
@@ -55,8 +59,8 @@ object ScheduleReminderNotifier {
       )
 
     val scheduleName = schedule.label.ifBlank { "Scheduled Lock" }
-    val startText = formatMinutesAsTime(schedule.startMinutes)
-    val endText = formatMinutesAsTime(schedule.endMinutes)
+    val startText = formatMinutesAsTime(schedule.startMinutes, is24Hour = is24Hour)
+    val endText = formatMinutesAsTime(schedule.endMinutes, is24Hour = is24Hour)
     val leadText = formatLeadTime(schedule.reminderMinutesBefore)
     val multiDayNote =
       if (schedule.isMultiDay) {

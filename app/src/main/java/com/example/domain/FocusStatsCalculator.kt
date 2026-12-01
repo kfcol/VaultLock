@@ -176,7 +176,7 @@ object FocusStatsCalculator {
           val milestone = resolveScheduleMilestone(days, sched.label)
           ScheduleConsistencySummary(
             scheduleId = sched.id,
-            label = sched.label.ifBlank { "Focus Schedule" },
+            label = sched.label.ifBlank { "Schedule" },
             daysConsistent = days,
             durationText = durationText,
             milestoneTitle = milestone?.first,

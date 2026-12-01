@@ -12,6 +12,7 @@ import com.example.VaultLockApp
 import com.example.domain.LockEvaluator
 import com.example.domain.PermissionStatusHelper
 import com.example.domain.formatRemainingMillis
+import com.example.domain.resolveIs24Hour
 import com.example.ui.drawer.AllowedLauncherActivity
 import com.example.ui.widget.QuickLockMenuActivity
 import kotlinx.coroutines.CoroutineScope
@@ -118,6 +119,7 @@ class VaultLockTileService : TileService() {
                 schedule = sched,
                 nowMillis = now,
                 allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+                is24Hour = resolveIs24Hour(this@VaultLockTileService, prefs.timeFormatPreference),
               )
           }
         }

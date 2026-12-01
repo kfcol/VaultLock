@@ -65,9 +65,13 @@ class VaultLockAccessibilityService : AccessibilityService() {
   @Volatile private var lastBlockedPopupPackage: String? = null
   @Volatile private var lastBlockedPopupElapsedMs: Long = 0L
   @Volatile private var lastFaceRestrictState: Boolean? = null
+  @Volatile private var lastObservedLockNowStartMs: Long = 0L
+  @Volatile private var lastObservedScheduleId: Long? = null
 
   private var floatingButtonView: ImageView? = null
   private var floatingButtonParams: WindowManager.LayoutParams? = null
+  private var dismissTargetView: ImageView? = null
+  private var dismissTargetDrawable: GradientDrawable? = null
   private var savedOverlayX: Int = Int.MIN_VALUE
   private var savedOverlayY: Int = Int.MIN_VALUE
 
@@ -199,6 +203,11 @@ class VaultLockAccessibilityService : AccessibilityService() {
         postSyncFloatingButton()
       }
     }
+    scope.launch {
+      ScreenLockController.floatingButtonTempHiddenFlow.collectLatest {
+        postSyncFloatingButton()
+      }
+    }
   }
 
   private fun syncFaceUnlockWithCurrentState() {
@@ -294,8 +303,11 @@ class VaultLockAccessibilityService : AccessibilityService() {
       lastFaceRestrictState = shouldDisableFace
     }
 
+    resetTempHideOnNewActivationIfNeeded(sessionSnapshot, activeState)
     val shouldShowFloatingButton =
-      screenLockActive && cachedPrefs.drawerAccessMode.showsFloatingButton
+      screenLockActive &&
+        cachedPrefs.floatingDrawerButtonEnabled &&
+        !ScreenLockController.isFloatingButtonTempHidden()
     if (
       (shouldShowFloatingButton && floatingButtonView == null) ||
         (!shouldShowFloatingButton && floatingButtonView != null)
@@ -632,14 +644,30 @@ class VaultLockAccessibilityService : AccessibilityService() {
     }
   }
 
+  private fun resetTempHideOnNewActivationIfNeeded(
+    session: LockSessionEntity?,
+    activeState: com.example.domain.ActiveLockState,
+  ) {
+    val currentSessionStart = if (activeState.isLockNowActive) (session?.startedAtMillis ?: 0L) else 0L
+    val currentSchedId = activeState.activeSchedule?.id
+    val newLockNowStarted = currentSessionStart > 0L && currentSessionStart != lastObservedLockNowStartMs
+    val newScheduleStarted = currentSchedId != null && currentSchedId != lastObservedScheduleId
+    lastObservedLockNowStartMs = currentSessionStart
+    lastObservedScheduleId = currentSchedId
+    if (newLockNowStarted || newScheduleStarted) {
+      ScreenLockController.resetFloatingButtonTempHidden()
+    }
+  }
+
   private fun postSyncFloatingButton() {
     mainHandler.post { syncFloatingButtonState() }
   }
 
   private fun syncFloatingButtonState() {
+    val sessionSnapshot = cachedSession
     val activeState =
       LockEvaluator.evaluateActiveLock(
-        lockSession = cachedSession,
+        lockSession = sessionSnapshot,
         schedules = cachedSchedules,
         nowMillis = System.currentTimeMillis(),
         separateAllowlists = cachedPrefs.separateAllowlists,
@@ -649,13 +677,15 @@ class VaultLockAccessibilityService : AccessibilityService() {
         defaultAppListId = cachedPrefs.defaultAppListId,
         allowExtendedLockDuration = cachedPrefs.allowExtendedLockDuration,
       )
+    resetTempHideOnNewActivationIfNeeded(sessionSnapshot, activeState)
     val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
     val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
     val screenReady =
       powerManager?.isInteractive != false && keyguardManager?.isKeyguardLocked != true
     val shouldShow =
       activeState.isScreenLockModeActive &&
-        cachedPrefs.drawerAccessMode.showsFloatingButton &&
+        cachedPrefs.floatingDrawerButtonEnabled &&
+        !ScreenLockController.isFloatingButtonTempHidden() &&
         screenReady &&
         !AllowedLauncherActivity.isDrawerVisible &&
         !BlockedAppActivity.isVisible
@@ -669,6 +699,110 @@ class VaultLockAccessibilityService : AccessibilityService() {
 
   private fun dpToPx(dp: Float): Int =
     (dp * resources.displayMetrics.density).toInt().coerceAtLeast(1)
+
+  private fun navigationBarInsetBottomPx(): Int {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+      val insetBottom =
+        runCatching {
+          wm?.currentWindowMetrics
+            ?.windowInsets
+            ?.getInsets(android.view.WindowInsets.Type.navigationBars())
+            ?.bottom ?: 0
+        }.getOrDefault(0)
+      if (insetBottom > 0) return insetBottom
+    }
+    val resId = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+    return if (resId > 0) resources.getDimensionPixelSize(resId) else dpToPx(24f)
+  }
+
+  private fun dismissTargetCenter(dm: android.util.DisplayMetrics, targetSizePx: Int): Pair<Int, Int> {
+    val bottomPadding = navigationBarInsetBottomPx() + dpToPx(28f)
+    val targetX = ((dm.widthPixels - targetSizePx) / 2).coerceAtLeast(0)
+    val targetY = (dm.heightPixels - bottomPadding - targetSizePx).coerceAtLeast(dpToPx(64f))
+    return targetX to targetY
+  }
+
+  private fun showDismissTarget(): Pair<Int, Int>? {
+    val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return null
+    val dm = resources.displayMetrics
+    val targetSizePx = dpToPx(58f)
+    val (targetX, targetY) = dismissTargetCenter(dm, targetSizePx)
+
+    val existing = dismissTargetView
+    if (existing != null) {
+      updateDismissTargetHighlight(false)
+      return (targetX + targetSizePx / 2) to (targetY + targetSizePx / 2)
+    }
+
+    val drawable =
+      GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(0xD91E293B.toInt())
+        setStroke(dpToPx(2f), 0xCCFFFFFF.toInt())
+      }
+    val view =
+      ImageView(this).apply {
+        setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
+        setColorFilter(0xFFFFFFFF.toInt())
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        val pad = dpToPx(14f)
+        setPadding(pad, pad, pad, pad)
+        contentDescription = "Hide floating button for this session"
+        elevation = dpToPx(10f).toFloat()
+        background = drawable
+      }
+    val lp =
+      WindowManager.LayoutParams(
+        targetSizePx,
+        targetSizePx,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+          WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+        PixelFormat.TRANSLUCENT,
+      ).apply {
+        gravity = Gravity.TOP or Gravity.START
+        x = targetX
+        y = targetY
+      }
+    val added =
+      runCatching {
+        wm.addView(view, lp)
+        true
+      }.getOrDefault(false)
+    if (added) {
+      dismissTargetView = view
+      dismissTargetDrawable = drawable
+      return (targetX + targetSizePx / 2) to (targetY + targetSizePx / 2)
+    }
+    return null
+  }
+
+  private fun updateDismissTargetHighlight(hovering: Boolean) {
+    val view = dismissTargetView ?: return
+    val drawable = dismissTargetDrawable ?: return
+    if (hovering) {
+      drawable.setColor(0xEBDC2626.toInt())
+      drawable.setStroke(dpToPx(2.5f), 0xFFFFFFFF.toInt())
+      view.scaleX = 1.15f
+      view.scaleY = 1.15f
+    } else {
+      drawable.setColor(0xD91E293B.toInt())
+      drawable.setStroke(dpToPx(2f), 0xCCFFFFFF.toInt())
+      view.scaleX = 1.0f
+      view.scaleY = 1.0f
+    }
+  }
+
+  private fun removeDismissTarget() {
+    val view = dismissTargetView ?: return
+    val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+    if (wm != null) {
+      runCatching { wm.removeViewImmediate(view) }
+    }
+    dismissTargetView = null
+    dismissTargetDrawable = null
+  }
 
   private fun ensureFloatingButtonAdded() {
     if (floatingButtonView != null) {
@@ -725,11 +859,14 @@ class VaultLockAccessibilityService : AccessibilityService() {
       }
 
     val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
+    val dismissThresholdPx = dpToPx(52f).toFloat()
     var downRawX = 0f
     var downRawY = 0f
     var initialX = 0
     var initialY = 0
     var isDragging = false
+    var isHoveringDismiss = false
+    var targetCenter: Pair<Int, Int>? = null
 
     buttonView.setOnTouchListener { v, event ->
       val lp = floatingButtonParams ?: return@setOnTouchListener false
@@ -740,6 +877,8 @@ class VaultLockAccessibilityService : AccessibilityService() {
           initialX = lp.x
           initialY = lp.y
           isDragging = false
+          isHoveringDismiss = false
+          targetCenter = null
           v.alpha = 0.85f
           true
         }
@@ -748,6 +887,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
           val dy = event.rawY - downRawY
           if (!isDragging && hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
             isDragging = true
+            targetCenter = showDismissTarget()
           }
           if (isDragging) {
             val dm = resources.displayMetrics
@@ -756,22 +896,56 @@ class VaultLockAccessibilityService : AccessibilityService() {
             val maxY = (dm.heightPixels - sizePx - dpToPx(24f)).coerceAtLeast(minY)
             lp.x = (initialX + dx.toInt()).coerceIn(0, maxX)
             lp.y = (initialY + dy.toInt()).coerceIn(minY, maxY)
-            savedOverlayX = lp.x
-            savedOverlayY = lp.y
             runCatching { wm.updateViewLayout(v, lp) }
+            val tc = targetCenter
+            val nowHovering =
+              if (tc != null) {
+                val btnCenterX = lp.x + sizePx / 2f
+                val btnCenterY = lp.y + sizePx / 2f
+                hypot(
+                  (btnCenterX - tc.first).toDouble(),
+                  (btnCenterY - tc.second).toDouble(),
+                ) <= dismissThresholdPx
+              } else {
+                false
+              }
+            if (nowHovering != isHoveringDismiss) {
+              isHoveringDismiss = nowHovering
+              updateDismissTargetHighlight(nowHovering)
+            }
           }
           true
         }
         MotionEvent.ACTION_UP -> {
           v.alpha = 1f
-          if (!isDragging) {
+          removeDismissTarget()
+          if (isDragging && isHoveringDismiss) {
+            savedOverlayX = initialX
+            savedOverlayY = initialY
+            ScreenLockController.setFloatingButtonTempHidden(true)
+            removeFloatingButton()
+          } else if (isDragging) {
+            savedOverlayX = lp.x
+            savedOverlayY = lp.y
+          } else {
             v.performClick()
             openAllowedDrawerFromFloatingButton()
           }
+          isDragging = false
+          isHoveringDismiss = false
+          targetCenter = null
           true
         }
         MotionEvent.ACTION_CANCEL -> {
           v.alpha = 1f
+          removeDismissTarget()
+          if (isDragging) {
+            savedOverlayX = initialX
+            savedOverlayY = initialY
+          }
+          isDragging = false
+          isHoveringDismiss = false
+          targetCenter = null
           true
         }
         else -> false
@@ -806,6 +980,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
   }
 
   private fun removeFloatingButton() {
+    removeDismissTarget()
     val view = floatingButtonView ?: return
     val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
     if (wm != null) {

@@ -329,6 +329,7 @@ abstract class VaultLockDatabase : RoomDatabase() {
                 VaultLockDatabase::class.java,
                 "vaultlock.db",
               )
+              .setJournalMode(JournalMode.TRUNCATE)
               .addMigrations(
                 MIGRATION_1_2,
                 MIGRATION_2_3,

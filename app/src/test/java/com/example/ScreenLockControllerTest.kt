@@ -116,4 +116,18 @@ class ScreenLockControllerTest {
     )
     assertFalse(ScreenLockController.isDeferredScheduleLockPending())
   }
+
+  @Test
+  fun `floatingButtonTempHidden toggles and resets on new lock activation`() {
+    ScreenLockController.resetFloatingButtonTempHidden()
+    assertFalse(ScreenLockController.isFloatingButtonTempHidden())
+
+    ScreenLockController.setFloatingButtonTempHidden(true)
+    assertTrue(ScreenLockController.isFloatingButtonTempHidden())
+    assertTrue(ScreenLockController.floatingButtonTempHiddenFlow.value)
+
+    ScreenLockController.resetFloatingButtonTempHidden()
+    assertFalse(ScreenLockController.isFloatingButtonTempHidden())
+    assertFalse(ScreenLockController.floatingButtonTempHiddenFlow.value)
+  }
 }

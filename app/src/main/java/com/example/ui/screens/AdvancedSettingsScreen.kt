@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -42,18 +45,22 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.BlocklistBlockAction
+import com.example.data.TimeFormatPreference
 import com.example.domain.AlwaysAllowedPackages
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AdaptiveButtonRow
@@ -61,6 +68,7 @@ import com.example.ui.components.ConfigurePasswordDialog
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -83,8 +91,12 @@ fun AdvancedSettingsScreen(
   onSetPreferDeviceAdminLock: (Boolean) -> Unit,
   onSetCooldownMillis: (Long) -> Unit,
   onSetBlocklistBlockAction: (BlocklistBlockAction) -> Unit,
+  onSetAllowUnprotectedBlockedPopupDeactivate: (Boolean) -> Unit,
+  onSetTimeFormatPreference: (TimeFormatPreference) -> Unit,
   onSetOrChangeDeactivationPassword: (String?, String, (String?) -> Unit) -> Unit,
   onDisableDeactivationPassword: (String, (String?) -> Unit) -> Unit,
+  scrollTo: String? = null,
+  onNotifySettingsSaved: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val isAnyLockActive = uiState.activeLockState.isAnyLockActive
@@ -108,21 +120,69 @@ fun AdvancedSettingsScreen(
   var showVerifyDisableExtendedDuration by remember { mutableStateOf(false) }
   var verifyPasswordError by remember { mutableStateOf<String?>(null) }
   var isVerifying by remember { mutableStateOf(false) }
+  var modifiedSettings by remember { mutableStateOf(false) }
+  val listState = rememberLazyListState()
+  var highlightedId by remember { mutableStateOf<String?>(null) }
+
+  val handleBack = {
+    if (modifiedSettings) {
+      onNotifySettingsSaved()
+    }
+    onBack()
+  }
+
+  BackHandler(onBack = handleBack)
+
+  val scrollTarget =
+    remember(scrollTo) {
+      when (scrollTo) {
+        "deactivation_password" -> 1 to 0
+        "extended_duration" -> 2 to 0
+        "pre_allowed_exemptions" -> 3 to 0
+        "face_unlock_guard" -> 4 to 0
+        "guard_android_settings" -> 4 to 220
+        "pre_lock_delay" -> 5 to 0
+        "warn_zero_allowed" -> 5 to 220
+        "schedule_auto_lock" -> 6 to 0
+        "delay_schedule_lock_until_close" -> 6 to 180
+        "require_password_disable_active_schedule" -> 6 to 340
+        "blocklist_block_action" -> 7 to 0
+        "blocked_popup_early_deactivate" -> 7 to 260
+        "time_format" -> 8 to 0
+        "lock_engine" -> 9 to 0
+        else -> null
+      }
+    }
+
+  LaunchedEffect(scrollTarget) {
+    if (scrollTarget != null) {
+      listState.animateScrollToItem(scrollTarget.first, scrollTarget.second)
+      highlightedId = scrollTo
+    }
+  }
+
+  LaunchedEffect(highlightedId) {
+    if (highlightedId != null) {
+      delay(1600L)
+      highlightedId = null
+    }
+  }
 
   Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
+      state = listState,
       modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
       contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      item(contentType = "top_bar") {
+      item(key = "top_bar", contentType = "top_bar") {
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           IconButton(
-            onClick = onBack,
+            onClick = handleBack,
             modifier = Modifier.testTag("advanced_back_button"),
           ) {
             Icon(
@@ -137,7 +197,7 @@ fun AdvancedSettingsScreen(
               color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
-              text = "Deactivation password, multi-day caps, exemptions, Face Unlock & rules.",
+              text = "Deactivation password, multi-day caps, exemptions, time format & Face Unlock.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -146,16 +206,23 @@ fun AdvancedSettingsScreen(
       }
 
       // 0. Deactivation Password
-      item(contentType = "deactivation_password_card") {
+      item(key = "deactivation_password", contentType = "deactivation_password_card") {
+        val isHighlighted = highlightedId == "deactivation_password"
+        val cardBorder by
+          animateColorAsState(
+            targetValue =
+              when {
+                isHighlighted -> MaterialTheme.colorScheme.primary
+                hasPassword -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                else -> MaterialTheme.colorScheme.outlineVariant
+              },
+            animationSpec = tween(220),
+            label = "password_card_border",
+          )
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
-          border =
-            BorderStroke(
-              1.dp,
-              if (hasPassword) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-              else MaterialTheme.colorScheme.outlineVariant,
-            ),
+          border = BorderStroke(if (isHighlighted) 2.dp else 1.dp, cardBorder),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
@@ -281,19 +348,23 @@ fun AdvancedSettingsScreen(
       }
 
       // A. Extended Lock Duration
-      item(contentType = "extended_duration_card") {
+      item(key = "extended_duration", contentType = "extended_duration_card") {
+        val isHighlighted = highlightedId == "extended_duration"
         val borderColor by
           animateColorAsState(
             targetValue =
-              if (allowExtendedDuration) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
-              else MaterialTheme.colorScheme.outlineVariant,
+              when {
+                isHighlighted -> MaterialTheme.colorScheme.primary
+                allowExtendedDuration -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+                else -> MaterialTheme.colorScheme.outlineVariant
+              },
             animationSpec = tween(220),
             label = "extended_border_color",
           )
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(1.dp, borderColor),
+          border = BorderStroke(if (isHighlighted) 2.dp else 1.dp, borderColor),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
@@ -345,6 +416,7 @@ fun AdvancedSettingsScreen(
                   verifyPasswordError = null
                   showVerifyDisableExtendedDuration = true
                 } else {
+                  modifiedSettings = true
                   onSetAllowExtendedLockDuration(enable)
                 }
               },
@@ -363,11 +435,20 @@ fun AdvancedSettingsScreen(
       }
 
       // B. Pre-Allowed Exemptions
-      item(contentType = "pre_allowed_card") {
+      item(key = "pre_allowed_exemptions", contentType = "pre_allowed_card") {
+        val isHighlighted = highlightedId == "pre_allowed_exemptions"
+        val exemptionsBorder by
+          animateColorAsState(
+            targetValue =
+              if (isHighlighted) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(220),
+            label = "exemptions_card_border",
+          )
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          border = BorderStroke(if (isHighlighted) 2.dp else 1.dp, exemptionsBorder),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
@@ -414,6 +495,7 @@ fun AdvancedSettingsScreen(
                   verifyPasswordError = null
                   showVerifyEmergencyEnable = true
                 } else {
+                  modifiedSettings = true
                   onSetAllowEmergencyAndKeyboards(enable)
                 }
               },
@@ -477,12 +559,22 @@ fun AdvancedSettingsScreen(
       }
 
       // C. Security & System Guard
-      item(contentType = "security_guard_card") {
+      item(key = "security_guard", contentType = "security_guard_card") {
         val guardCount = (if (disableFaceUnlock) 1 else 0) + (if (guardSettings) 1 else 0)
+        val isCardHighlighted =
+          highlightedId == "face_unlock_guard" || highlightedId == "guard_android_settings"
+        val guardBorder by
+          animateColorAsState(
+            targetValue =
+              if (isCardHighlighted) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(220),
+            label = "guard_card_border",
+          )
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          border = BorderStroke(if (isCardHighlighted) 2.dp else 1.dp, guardBorder),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
@@ -531,7 +623,11 @@ fun AdvancedSettingsScreen(
                 "Uses Device Guard when locking so your phone requires PIN, pattern, or password instead of Face Unlock.",
               checked = disableFaceUnlock,
               testTag = "toggle_disable_face_unlock",
-              onCheckedChange = onSetDisableFaceUnlockWhileLocked,
+              highlight = highlightedId == "face_unlock_guard",
+              onCheckedChange = {
+                modifiedSettings = true
+                onSetDisableFaceUnlockWhileLocked(it)
+              },
             )
 
             if (disableFaceUnlock && !uiState.systemStatus.isDeviceAdminEnabled) {
@@ -573,18 +669,32 @@ fun AdvancedSettingsScreen(
                 "Strictly blocks Android System Settings during active locks to prevent tampering.",
               checked = guardSettings,
               testTag = "toggle_guard_android_settings",
-              onCheckedChange = onSetGuardAndroidSettings,
+              highlight = highlightedId == "guard_android_settings",
+              onCheckedChange = {
+                modifiedSettings = true
+                onSetGuardAndroidSettings(it)
+              },
             )
           }
         }
       }
 
       // D. Confirmation & Delays
-      item(contentType = "confirmation_delays_card") {
+      item(key = "confirmation_delays", contentType = "confirmation_delays_card") {
+        val isDelaysHighlighted =
+          highlightedId == "pre_lock_delay" || highlightedId == "warn_zero_allowed"
+        val delaysBorder by
+          animateColorAsState(
+            targetValue =
+              if (isDelaysHighlighted) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(220),
+            label = "delays_card_border",
+          )
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          border = BorderStroke(if (isDelaysHighlighted) 2.dp else 1.dp, delaysBorder),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
@@ -627,7 +737,10 @@ fun AdvancedSettingsScreen(
                 listOf(0, 5, 10, 15, 30).forEach { seconds ->
                   FilterChip(
                     selected = preLockDelaySeconds == seconds,
-                    onClick = { onSetPreLockDelaySeconds(seconds) },
+                    onClick = {
+                      modifiedSettings = true
+                      onSetPreLockDelaySeconds(seconds)
+                    },
                     label = { Text(if (seconds == 0) "Off" else "${seconds}s") },
                     colors =
                       FilterChipDefaults.filterChipColors(
@@ -650,18 +763,34 @@ fun AdvancedSettingsScreen(
                 "Confirm before starting a lock or schedule when 0 user-selected apps are chosen.",
               checked = warnZeroAllowed,
               testTag = "toggle_warn_zero_allowed_apps",
-              onCheckedChange = onSetWarnZeroAllowedApps,
+              highlight = highlightedId == "warn_zero_allowed",
+              onCheckedChange = {
+                modifiedSettings = true
+                onSetWarnZeroAllowedApps(it)
+              },
             )
           }
         }
       }
 
       // E. Schedule Locking Behavior
-      item(contentType = "schedule_locking_card") {
+      item(key = "schedule_locking", contentType = "schedule_locking_card") {
+        val isScheduleHighlighted =
+          highlightedId == "schedule_auto_lock" ||
+            highlightedId == "delay_schedule_lock_until_close" ||
+            highlightedId == "require_password_disable_active_schedule"
+        val scheduleBorder by
+          animateColorAsState(
+            targetValue =
+              if (isScheduleHighlighted) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(220),
+            label = "schedule_card_border",
+          )
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          border = BorderStroke(if (isScheduleHighlighted) 2.dp else 1.dp, scheduleBorder),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
@@ -694,7 +823,11 @@ fun AdvancedSettingsScreen(
               title = "Lock right at schedule start time",
               subtitle = "Immediately lock the screen when a scheduled window begins.",
               checked = uiState.preferences.lockAtScheduleStart,
-              onCheckedChange = onSetLockAtScheduleStart,
+              highlight = highlightedId == "schedule_auto_lock",
+              onCheckedChange = {
+                modifiedSettings = true
+                onSetLockAtScheduleStart(it)
+              },
             )
 
             HorizontalDivider(
@@ -707,7 +840,11 @@ fun AdvancedSettingsScreen(
                 "If saving or enabling a currently active schedule, keep Allagí open until you leave or close it.",
               checked = uiState.preferences.delayScheduleLockUntilAppCloses,
               testTag = "toggle_delay_schedule_lock_until_close",
-              onCheckedChange = onSetDelayScheduleLockUntilAppCloses,
+              highlight = highlightedId == "delay_schedule_lock_until_close",
+              onCheckedChange = {
+                modifiedSettings = true
+                onSetDelayScheduleLockUntilAppCloses(it)
+              },
             )
 
             HorizontalDivider(
@@ -724,11 +861,13 @@ fun AdvancedSettingsScreen(
                 },
               checked = uiState.preferences.requirePasswordToDisableActiveSchedule,
               testTag = "toggle_require_password_disable_active_schedule",
+              highlight = highlightedId == "require_password_disable_active_schedule",
               onCheckedChange = { enable ->
                 if (!enable && isAnyLockActive && hasPassword) {
                   verifyPasswordError = null
                   showVerifyDisableSchedulePassword = true
                 } else {
+                  modifiedSettings = true
                   onSetRequirePasswordToDisableActiveSchedule(enable)
                 }
               },
@@ -738,12 +877,23 @@ fun AdvancedSettingsScreen(
       }
 
       // F. Specific App Blocking (Blocklist) Behavior
-      item(contentType = "blocklist_behavior_card") {
+      item(key = "blocklist_behavior", contentType = "blocklist_behavior_card") {
         val currentAction = uiState.preferences.blocklistBlockAction
+        val isBlocklistHighlighted =
+          highlightedId == "blocklist_block_action" ||
+            highlightedId == "blocked_popup_early_deactivate"
+        val blocklistBorder by
+          animateColorAsState(
+            targetValue =
+              if (isBlocklistHighlighted) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(220),
+            label = "blocklist_card_border",
+          )
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          border = BorderStroke(if (isBlocklistHighlighted) 2.dp else 1.dp, blocklistBorder),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
@@ -792,7 +942,10 @@ fun AdvancedSettingsScreen(
                 BlocklistBlockAction.entries.forEach { action ->
                   FilterChip(
                     selected = currentAction == action,
-                    onClick = { onSetBlocklistBlockAction(action) },
+                    onClick = {
+                      modifiedSettings = true
+                      onSetBlocklistBlockAction(action)
+                    },
                     label = { Text(action.displayLabel) },
                     colors =
                       FilterChipDefaults.filterChipColors(
@@ -804,16 +957,118 @@ fun AdvancedSettingsScreen(
                 }
               }
             }
+
+            HorizontalDivider(
+              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
+
+            SettingsToggleRow(
+              title = "Allow unprotected deactivation on blocked screen",
+              subtitle =
+                if (hasPassword) {
+                  "Currently your Deactivation Password always protects deactivation. When no password is set, off hides the hold-to-deactivate button on the blocked screen."
+                } else {
+                  "Off by default — when no password is set, turning off an app block must be done inside Allagí unless you enable this toggle."
+                },
+              checked = uiState.preferences.allowUnprotectedBlockedPopupDeactivate,
+              testTag = "toggle_unprotected_blocked_popup_deactivate",
+              highlight = highlightedId == "blocked_popup_early_deactivate",
+              onCheckedChange = {
+                modifiedSettings = true
+                onSetAllowUnprotectedBlockedPopupDeactivate(it)
+              },
+            )
           }
         }
       }
 
-      // G. Lock Engine & Timing
-      item(contentType = "lock_engine_card") {
+      // G. Time Format Preference
+      item(key = "time_format", contentType = "time_format_card") {
+        val currentFormat = uiState.preferences.timeFormatPreference
+        val isTimeHighlighted = highlightedId == "time_format"
+        val timeBorder by
+          animateColorAsState(
+            targetValue =
+              if (isTimeHighlighted) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(220),
+            label = "time_format_card_border",
+          )
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          border = BorderStroke(if (isTimeHighlighted) 2.dp else 1.dp, timeBorder),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "Time Format",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+              )
+              StatusPill(
+                text = currentFormat.displayLabel.uppercase(),
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+            }
+
+            Text(
+              text =
+                "Choose how schedule times and lock end times appear across Allagí.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              TimeFormatPreference.entries.forEach { option ->
+                FilterChip(
+                  selected = currentFormat == option,
+                  onClick = {
+                    modifiedSettings = true
+                    onSetTimeFormatPreference(option)
+                  },
+                  label = { Text(option.displayLabel) },
+                  colors =
+                    FilterChipDefaults.filterChipColors(
+                      selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                      selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                  modifier = Modifier.testTag("time_format_${option.storageKey}_chip"),
+                )
+              }
+            }
+          }
+        }
+      }
+
+      // H. Lock Engine & Timing
+      item(key = "lock_engine", contentType = "lock_engine_card") {
+        val isEngineHighlighted = highlightedId == "lock_engine"
+        val engineBorder by
+          animateColorAsState(
+            targetValue =
+              if (isEngineHighlighted) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(220),
+            label = "lock_engine_card_border",
+          )
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(if (isEngineHighlighted) 2.dp else 1.dp, engineBorder),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
@@ -842,7 +1097,11 @@ fun AdvancedSettingsScreen(
               title = "Prefer Device Admin lockNow()",
               subtitle = "Use DevicePolicyManager instead of Accessibility lock action when Admin is enabled.",
               checked = uiState.preferences.preferDeviceAdminLock,
-              onCheckedChange = onSetPreferDeviceAdminLock,
+              highlight = isEngineHighlighted,
+              onCheckedChange = {
+                modifiedSettings = true
+                onSetPreferDeviceAdminLock(it)
+              },
             )
 
             HorizontalDivider(
@@ -866,7 +1125,10 @@ fun AdvancedSettingsScreen(
                 listOf(1000L to "1.0s", 1500L to "1.5s", 2000L to "2.0s").forEach { (ms, label) ->
                   FilterChip(
                     selected = uiState.preferences.cooldownMillis == ms,
-                    onClick = { onSetCooldownMillis(ms) },
+                    onClick = {
+                      modifiedSettings = true
+                      onSetCooldownMillis(ms)
+                    },
                     label = { Text(label) },
                   )
                 }
@@ -876,7 +1138,7 @@ fun AdvancedSettingsScreen(
         }
       }
 
-      item(contentType = "bottom_spacer") { Spacer(Modifier.height(16.dp)) }
+      item(key = "bottom_spacer", contentType = "bottom_spacer") { Spacer(Modifier.height(16.dp)) }
     }
   }
 
@@ -1034,9 +1296,22 @@ internal fun SettingsToggleRow(
   checked: Boolean,
   onCheckedChange: (Boolean) -> Unit,
   testTag: String? = null,
+  highlight: Boolean = false,
 ) {
+  val highlightBg by
+    animateColorAsState(
+      targetValue =
+        if (highlight) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        else Color.Transparent,
+      animationSpec = tween(220),
+      label = "toggle_row_highlight",
+    )
   Row(
-    modifier = Modifier.fillMaxWidth(),
+    modifier =
+      Modifier.fillMaxWidth()
+        .clip(RoundedCornerShape(12.dp))
+        .background(highlightBg)
+        .padding(horizontal = if (highlight) 8.dp else 0.dp, vertical = if (highlight) 6.dp else 0.dp),
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically,
   ) {

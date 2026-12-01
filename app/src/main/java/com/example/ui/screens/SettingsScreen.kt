@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -71,6 +73,7 @@ import com.example.ui.components.StatusPill
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class SettingsSearchDestination {
@@ -170,10 +173,10 @@ private val SETTINGS_SEARCH_INDEX =
     ),
     SettingsSearchEntry(
       id = "schedule_auto_lock",
-      title = "Lock at Schedule Start / Cooldown / Admin Lock",
+      title = "Lock at Schedule Start",
       locationLabel = "Advanced Settings",
-      description = "Immediate schedule locking, lock cooldown & Device Admin lockNow()",
-      keywords = "schedule start cooldown device admin locknow enforcement",
+      description = "Immediately lock the screen when a scheduled window begins",
+      keywords = "schedule start auto lock immediate",
       icon = Icons.Filled.SettingsSuggest,
       destination = SettingsSearchDestination.ADVANCED,
     ),
@@ -205,11 +208,47 @@ private val SETTINGS_SEARCH_INDEX =
       destination = SettingsSearchDestination.ADVANCED,
     ),
     SettingsSearchEntry(
-      id = "drawer_layout",
-      title = "Notification Drawer Layout, Floating Button & Folders",
+      id = "blocked_popup_early_deactivate",
+      title = "Blocked Screen Early Deactivation (No Password)",
+      locationLabel = "Advanced Settings",
+      description = "Show or hide Hold-to-Deactivate on the blocked app popup when no password is set",
+      keywords = "blocked popup deactivate early hold button unprotected password",
+      icon = Icons.Filled.SettingsSuggest,
+      destination = SettingsSearchDestination.ADVANCED,
+    ),
+    SettingsSearchEntry(
+      id = "time_format",
+      title = "Time Format (Phone / 12h / 24h Military)",
+      locationLabel = "Advanced Settings",
+      description = "Use your phone's default clock format, 12-hour AM/PM, or 24-hour Military time",
+      keywords = "time format military 24 hour 12 hour am pm clock phone setting",
+      icon = Icons.Filled.SettingsSuggest,
+      destination = SettingsSearchDestination.ADVANCED,
+    ),
+    SettingsSearchEntry(
+      id = "lock_engine",
+      title = "Device Admin Lock & Cooldown Timing",
+      locationLabel = "Advanced Settings",
+      description = "Prefer DevicePolicyManager lockNow() and configure lock event cooldown",
+      keywords = "device admin cooldown locknow timing engine",
+      icon = Icons.Filled.SettingsSuggest,
+      destination = SettingsSearchDestination.ADVANCED,
+    ),
+    SettingsSearchEntry(
+      id = "floating_drawer_button",
+      title = "Floating Drawer Button",
       locationLabel = "Cosmetics",
-      description = "Choose notification or floating button access, create folders, reorder & hide drawer items",
-      keywords = "drawer folders hidden apps unhide sort custom most used alphabetical floating button overlay",
+      description = "Show a draggable floating Allowed Apps button during allowlist locks (off by default)",
+      keywords = "floating button bubble overlay drawer access drag close",
+      icon = Icons.Filled.Palette,
+      destination = SettingsSearchDestination.COSMETICS,
+    ),
+    SettingsSearchEntry(
+      id = "drawer_layout",
+      title = "Notification Drawer Layout & Folders",
+      locationLabel = "Cosmetics",
+      description = "Create folders, reorder, hide apps, add/remove apps & customize drawer profiles",
+      keywords = "drawer folders hidden apps unhide sort custom most used alphabetical layout",
       icon = Icons.Filled.Palette,
       destination = SettingsSearchDestination.DRAWER_LAYOUT,
     ),
@@ -272,9 +311,9 @@ private val SETTINGS_SEARCH_INDEX =
 @Composable
 fun SettingsScreen(
   uiState: VaultLockUiState,
-  onOpenCosmetics: () -> Unit,
-  onOpenDrawerOrganizer: () -> Unit,
-  onOpenAdvancedSettings: () -> Unit,
+  onOpenCosmetics: (String?) -> Unit,
+  onOpenDrawerOrganizer: (Long?, String?) -> Unit,
+  onOpenAdvancedSettings: (String?) -> Unit,
   onExportBackup: (Uri) -> Unit,
   onImportBackup: (Uri) -> Unit,
   onShowMessage: (String) -> Unit,
@@ -296,9 +335,17 @@ fun SettingsScreen(
 
   var isSearchOpen by rememberSaveable { mutableStateOf(false) }
   var searchQuery by rememberSaveable { mutableStateOf("") }
+  var highlightedCardKey by remember { mutableStateOf<String?>(null) }
   val searchFocusRequester = remember { FocusRequester() }
   val listState = rememberLazyListState()
   val coroutineScope = rememberCoroutineScope()
+
+  LaunchedEffect(highlightedCardKey) {
+    if (highlightedCardKey != null) {
+      delay(1600L)
+      highlightedCardKey = null
+    }
+  }
 
   LaunchedEffect(isSearchOpen) {
     if (isSearchOpen) {
@@ -393,7 +440,7 @@ fun SettingsScreen(
             OutlinedTextField(
               value = searchQuery,
               onValueChange = { searchQuery = it },
-              placeholder = { Text("Search settings (e.g. password, face unlock, theme)") },
+              placeholder = { Text("Search settings") },
               leadingIcon = {
                 Icon(
                   imageVector = Icons.Filled.Search,
@@ -458,9 +505,9 @@ fun SettingsScreen(
               testTag = "settings_search_result_${entry.id}",
               onClick = {
                 when (entry.destination) {
-                  SettingsSearchDestination.COSMETICS -> onOpenCosmetics()
-                  SettingsSearchDestination.DRAWER_LAYOUT -> onOpenDrawerOrganizer()
-                  SettingsSearchDestination.ADVANCED -> onOpenAdvancedSettings()
+                  SettingsSearchDestination.COSMETICS -> onOpenCosmetics(entry.id)
+                  SettingsSearchDestination.DRAWER_LAYOUT -> onOpenDrawerOrganizer(null, entry.id)
+                  SettingsSearchDestination.ADVANCED -> onOpenAdvancedSettings(entry.id)
                   SettingsSearchDestination.SETUP -> onOpenSetup()
                   SettingsSearchDestination.CHANGELOG -> onOpenChangelog()
                   SettingsSearchDestination.TUTORIAL -> {
@@ -472,15 +519,19 @@ fun SettingsScreen(
                     isSearchOpen = false
                     searchQuery = ""
                     coroutineScope.launch {
+                      delay(50L)
                       val idx = if (canEnforceLock) 3 else 4
                       listState.animateScrollToItem(idx)
+                      highlightedCardKey = "backup_card"
                     }
                   }
                   SettingsSearchDestination.UPDATES_SECTION -> {
                     isSearchOpen = false
                     searchQuery = ""
                     coroutineScope.launch {
+                      delay(50L)
                       listState.animateScrollToItem(5)
+                      highlightedCardKey = "changelog_card"
                     }
                   }
                 }
@@ -509,7 +560,7 @@ fun SettingsScreen(
             subtitle = "Drawer layout, themes, quick presets, Tile & widgets",
             summary = "Theme: $activeThemeLabel • $folderCount ${if (folderCount == 1) "folder" else "folders"} • ${uiState.preferences.customDurationPresets.size} presets",
             testTag = "open_cosmetics_settings_button",
-            onClick = onOpenCosmetics,
+            onClick = { onOpenCosmetics(null) },
             modifier = Modifier.animateItem(),
           )
         }
@@ -525,24 +576,36 @@ fun SettingsScreen(
                 MaterialTheme.colorScheme.primary
               },
             title = "Advanced Settings",
-            subtitle = "Deactivation password, multi-day caps, exemptions & Face Unlock",
+            subtitle = "Deactivation password, multi-day caps, exemptions, time format & Face Unlock",
             summary =
               "Password: ${if (hasPassword) "On" else "Off"} • " +
                 "${if (allowExtendedDuration) "Up to 30d" else "24h cap"} • " +
                 "Delay: ${if (preLockDelaySeconds == 0) "Off" else "${preLockDelaySeconds}s"} • " +
                 "Exemptions: ${if (allowEmergency) "${uiState.alwaysAllowedPackages.size}" else "Off"}",
             testTag = "open_advanced_settings_button",
-            onClick = onOpenAdvancedSettings,
+            onClick = { onOpenAdvancedSettings(null) },
             modifier = Modifier.animateItem(),
           )
         }
 
         // 3. Backup & Restore Card
         item(key = "backup_card", contentType = "backup_card") {
+          val backupBorderColor by
+            animateColorAsState(
+              targetValue =
+                if (highlightedCardKey == "backup_card") MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outlineVariant,
+              animationSpec = tween(220),
+              label = "backup_card_border",
+            )
           Surface(
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border =
+              BorderStroke(
+                if (highlightedCardKey == "backup_card") 2.dp else 1.dp,
+                backupBorderColor,
+              ),
             modifier = Modifier.fillMaxWidth().animateItem(),
           ) {
             Column(
@@ -622,10 +685,22 @@ fun SettingsScreen(
         // 5. Change Log & Tutorial Card
         item(key = "changelog_card", contentType = "changelog_card") {
           val latest = ChangelogCatalog.entries.firstOrNull()
+          val changelogBorderColor by
+            animateColorAsState(
+              targetValue =
+                if (highlightedCardKey == "changelog_card") MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outlineVariant,
+              animationSpec = tween(220),
+              label = "changelog_card_border",
+            )
           Surface(
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border =
+              BorderStroke(
+                if (highlightedCardKey == "changelog_card") 2.dp else 1.dp,
+                changelogBorderColor,
+              ),
             modifier = Modifier.fillMaxWidth().animateItem(),
           ) {
             Column(

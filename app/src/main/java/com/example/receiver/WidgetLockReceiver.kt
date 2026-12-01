@@ -122,12 +122,14 @@ class WidgetLockReceiver : BroadcastReceiver() {
           if (prefs.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
           else STANDARD_MAX_DURATION_MINUTES
         repo.startLockNowSession(durationMinutes, maxDurationMinutes = maxMinutes)
+        ScreenLockController.resetFloatingButtonTempHidden()
         ScreenLockController.syncKeyguardBiometricRestriction(
           context = appContext,
           lockActive = !resolvedIsBlocklist,
           disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
         )
         LockSessionForegroundService.ensureRunning(appContext)
+        com.example.service.VaultLockAccessibilityService.requestFloatingButtonSync()
         if (!resolvedIsBlocklist) {
           ScreenLockController.triggerImmediateLock(
             context = appContext,

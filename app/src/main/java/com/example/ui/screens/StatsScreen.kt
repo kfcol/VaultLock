@@ -5,6 +5,8 @@ import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,19 +32,26 @@ import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.QueryStats
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -86,10 +95,13 @@ private val CHART_SLICE_COLORS =
 fun StatsScreen(
   uiState: VaultLockUiState,
   onSelectUsageRange: (Int) -> Unit,
+  onSetUsageBaselineWindowDays: (Int) -> Unit = {},
+  onResetUsageTracking: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   var chartDays by remember { mutableIntStateOf(7) }
+  var showResetTrackingDialog by remember { mutableStateOf(false) }
 
   val summary =
     remember(uiState.lockDayStats, uiState.schedules, chartDays) {
@@ -578,6 +590,54 @@ fun StatsScreen(
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                   }
+
+                  HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                      text = "Baseline Window & Tracking Reset",
+                      style = MaterialTheme.typography.labelLarge,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                      text =
+                        "Choose how many pre-install days establish your daily average before Allagí.",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                      listOf(3, 7, 14, 30).forEach { days ->
+                        FilterChip(
+                          selected = uiState.preferences.usageBaselineWindowDays == days,
+                          onClick = { onSetUsageBaselineWindowDays(days) },
+                          label = { SingleLineFitText(text = "${days}d") },
+                          colors =
+                            FilterChipDefaults.filterChipColors(
+                              selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                              selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                          modifier = Modifier.testTag("baseline_window_${days}d"),
+                        )
+                      }
+                    }
+                    OutlinedButton(
+                      onClick = { showResetTrackingDialog = true },
+                      shape = RoundedCornerShape(10.dp),
+                      modifier =
+                        Modifier.fillMaxWidth().testTag("reset_usage_tracking_button"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Filled.RestartAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                      )
+                      Spacer(Modifier.size(6.dp))
+                      SingleLineFitText(text = "Reset Screen Time Tracking")
+                    }
+                  }
                 }
               }
 
@@ -710,6 +770,40 @@ fun StatsScreen(
       item(contentType = "bottom_spacer") { Spacer(Modifier.height(16.dp)) }
     }
   }
+
+  if (showResetTrackingDialog) {
+    AlertDialog(
+      onDismissRequest = { showResetTrackingDialog = false },
+      modifier = Modifier.testTag("confirm_reset_usage_tracking_dialog"),
+      title = { Text("Reset Screen Time Tracking?") },
+      text = {
+        Text(
+          "This erases your current Before vs. After tracking baseline and starts fresh from now. Your lock streaks and daily locked activity totals will remain intact."
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            showResetTrackingDialog = false
+            onResetUsageTracking()
+          },
+          colors =
+            ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.error,
+              contentColor = MaterialTheme.colorScheme.onError,
+            ),
+          modifier = Modifier.testTag("confirm_reset_usage_tracking_button"),
+        ) {
+          Text("Reset Tracking")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showResetTrackingDialog = false }) {
+          Text("Cancel")
+        }
+      },
+    )
+  }
 }
 
 @Composable
@@ -765,61 +859,161 @@ private fun LockActivityBarChart(
   val successColor = MaterialTheme.colorScheme.secondary
   val emptyTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
   val maxMinutes = remember(bars) { (bars.maxOfOrNull { it.lockedMinutes } ?: 0f).coerceAtLeast(30f) }
+  var selectedIndex by remember(bars) { mutableStateOf<Int?>(null) }
+  val selectedBar = selectedIndex?.let { idx -> bars.getOrNull(idx) }
 
-  Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    Canvas(modifier = Modifier.fillMaxWidth().height(110.dp)) {
-      if (bars.isEmpty()) return@Canvas
-      val count = bars.size
-      val spacing = 8.dp.toPx()
-      val totalSpacing = spacing * (count - 1).coerceAtLeast(0)
-      val barWidth = ((size.width - totalSpacing) / count).coerceAtLeast(4f)
-      val corner = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-
-      bars.forEachIndexed { index, bar ->
-        val x = index * (barWidth + spacing)
-        drawRoundRect(
-          color = emptyTrackColor,
-          topLeft = Offset(x, 0f),
-          size = Size(barWidth, size.height),
-          cornerRadius = corner,
-        )
-        val fraction =
-          when {
-            bar.lockedMinutes > 0f -> (bar.lockedMinutes / maxMinutes).coerceIn(0.12f, 1f)
-            bar.hadLockSuccess -> 0.14f
-            else -> 0f
-          }
-        if (fraction > 0f) {
-          val h = size.height * fraction
-          drawRoundRect(
-            color = if (bar.hadLockSuccess) successColor else primaryColor,
-            topLeft = Offset(x, size.height - h),
-            size = Size(barWidth, h),
-            cornerRadius = corner,
+  Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      if (selectedBar != null) {
+        Surface(
+          shape = RoundedCornerShape(999.dp),
+          color = MaterialTheme.colorScheme.primaryContainer,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+          modifier = Modifier.testTag("selected_bar_hours_callout"),
+        ) {
+          Text(
+            text = "${selectedBar.shortLabel}: ${formatBarHoursVerbose(selectedBar.lockedMinutes)} locked",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
           )
         }
+      } else {
+        Text(
+          text = "Tap any bar to inspect hours locked",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
       }
     }
 
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(4.dp),
+      verticalAlignment = Alignment.Bottom,
     ) {
-      bars.forEach { bar ->
-        Box(
-          contentAlignment = Alignment.Center,
-          modifier = Modifier.weight(1f),
+      bars.forEachIndexed { index, bar ->
+        val isSelected = selectedIndex == index
+        val fraction =
+          when {
+            bar.lockedMinutes > 0f -> (bar.lockedMinutes / maxMinutes).coerceIn(0.12f, 1f)
+            bar.hadLockSuccess -> 0.14f
+            else -> 0f
+          }
+        val barFillColor =
+          when {
+            isSelected && bar.hadLockSuccess -> successColor
+            isSelected -> primaryColor
+            bar.hadLockSuccess -> successColor.copy(alpha = 0.85f)
+            else -> primaryColor.copy(alpha = 0.85f)
+          }
+
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+          modifier =
+            Modifier.weight(1f)
+              .clip(RoundedCornerShape(8.dp))
+              .clickable {
+                selectedIndex = if (isSelected) null else index
+              }
+              .padding(vertical = 2.dp)
+              .testTag("activity_bar_$index"),
         ) {
+          Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.height(20.dp),
+          ) {
+            if (isSelected) {
+              Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = MaterialTheme.colorScheme.inverseSurface,
+                modifier = Modifier.testTag("activity_bar_popup_$index"),
+              ) {
+                SingleLineFitText(
+                  text = formatBarHoursShort(bar.lockedMinutes),
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.inverseOnSurface,
+                  modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                )
+              }
+            }
+          }
+
+          Box(
+            contentAlignment = Alignment.BottomCenter,
+            modifier =
+              Modifier.fillMaxWidth()
+                .padding(horizontal = 2.dp)
+                .height(96.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(emptyTrackColor)
+                .then(
+                  if (isSelected) {
+                    Modifier.border(
+                      1.5.dp,
+                      MaterialTheme.colorScheme.primary,
+                      RoundedCornerShape(6.dp),
+                    )
+                  } else {
+                    Modifier
+                  }
+                ),
+          ) {
+            if (fraction > 0f) {
+              Box(
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .height((96f * fraction).dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(barFillColor)
+              )
+            }
+          }
+
           SingleLineFitText(
             text = bar.shortLabel,
             style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
             color =
-              if (bar.hadLockSuccess) MaterialTheme.colorScheme.secondary
-              else MaterialTheme.colorScheme.onSurfaceVariant,
+              when {
+                isSelected -> MaterialTheme.colorScheme.primary
+                bar.hadLockSuccess -> MaterialTheme.colorScheme.secondary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+              },
           )
         }
       }
     }
+  }
+}
+
+private fun formatBarHoursShort(lockedMinutes: Float): String {
+  val hours = (lockedMinutes / 60f).coerceAtLeast(0f)
+  return when {
+    hours <= 0f -> "0h"
+    hours < 0.1f -> "<0.1h"
+    else -> {
+      val roundedTenths = (hours * 10f).toInt() / 10f
+      if (roundedTenths % 1f == 0f) "${roundedTenths.toInt()}h"
+      else String.format(Locale.US, "%.1fh", hours)
+    }
+  }
+}
+
+private fun formatBarHoursVerbose(lockedMinutes: Float): String {
+  val hours = (lockedMinutes / 60f).coerceAtLeast(0f)
+  val totalMins = lockedMinutes.toInt().coerceAtLeast(0)
+  return when {
+    totalMins == 0 -> "0h"
+    hours < 0.1f -> "${totalMins}m (${String.format(Locale.US, "%.2fh", hours)})"
+    else -> "${String.format(Locale.US, "%.1f", hours)}h (${formatDurationCompact(totalMins)})"
   }
 }
 

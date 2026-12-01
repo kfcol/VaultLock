@@ -16,6 +16,7 @@ import com.example.domain.LockEvaluator
 import com.example.domain.formatDurationCompact
 import com.example.domain.formatDurationHuman
 import com.example.domain.formatRemainingMillis
+import com.example.domain.resolveIs24Hour
 import com.example.receiver.WidgetLockReceiver
 import com.example.service.VaultLockTileService
 import com.example.ui.drawer.AllowedLauncherActivity
@@ -71,6 +72,7 @@ object VaultLockWidgetUpdater {
 
     val wideIds =
       manager.getAppWidgetIds(ComponentName(appContext, WideLockWidgetProvider::class.java))
+    val is24Hour = resolveIs24Hour(appContext, prefs.timeFormatPreference)
     for (widgetId in wideIds) {
       updateWideWidget(
         context = appContext,
@@ -79,6 +81,7 @@ object VaultLockWidgetUpdater {
         activeState = activeState,
         nowMillis = now,
         allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+        is24Hour = is24Hour,
       )
     }
 
@@ -152,6 +155,7 @@ object VaultLockWidgetUpdater {
     activeState: ActiveLockState,
     nowMillis: Long,
     allowExtendedLockDuration: Boolean,
+    is24Hour: Boolean,
   ) {
     val views = RemoteViews(context.packageName, R.layout.widget_wide_lock)
     val config = WidgetConfigStore.getConfig(context, appWidgetId)
@@ -180,9 +184,10 @@ object VaultLockWidgetUpdater {
           if (sched != null) {
             val untilText =
               LockEvaluator.formatScheduleActiveUntilLabel(
-                sched,
-                nowMillis,
-                allowExtendedLockDuration,
+                schedule = sched,
+                nowMillis = nowMillis,
+                allowExtendedLockDuration = allowExtendedLockDuration,
+                is24Hour = is24Hour,
               )
             "$untilText • Allowed Apps"
           } else {

@@ -2,7 +2,10 @@ package com.example.ui.screens
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
@@ -33,6 +37,8 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.OpenInNew
@@ -53,6 +59,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +67,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -73,10 +81,14 @@ import com.example.data.InstalledAppInfo
 import com.example.domain.DrawerOrganizer
 import com.example.domain.DrawerTopItem
 import com.example.ui.VaultLockUiState
+import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.AppIconThumbnail
+import com.example.ui.components.AppListEditorDialog
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
+import com.example.ui.components.VerifyPasswordDialog
 import com.example.ui.drawer.AllowedLauncherActivity
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -93,16 +105,48 @@ fun DrawerOrganizerScreen(
   onSetAppHidden: (Long, String, Boolean) -> Unit,
   onSetAppFolder: (Long, String, Long?) -> Unit,
   onMoveApp: (Long, List<String>, String, Int) -> Unit,
+  onVerifyAndUpdateAppList: (
+    Long,
+    String,
+    Boolean,
+    Set<String>,
+    Boolean?,
+    String?,
+    (String?) -> Unit,
+  ) -> Unit = { _, _, _, _, _, _, cb -> cb(null) },
+  initialListId: Long? = null,
+  scrollTo: String? = null,
+  onNotifySettingsSaved: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   val allowlists = remember(uiState.appLists) { uiState.appLists.filter { !it.isBlocklistMode } }
   val blocklistsCount = remember(uiState.appLists) { uiState.appLists.count { it.isBlocklistMode } }
-  var selectedListId by rememberSaveable { mutableStateOf<Long?>(null) }
+  var selectedListId by rememberSaveable(initialListId) {
+    mutableStateOf(initialListId?.takeIf { it > 0L })
+  }
   val selectedList =
     remember(allowlists, selectedListId) {
       selectedListId?.let { id -> allowlists.firstOrNull { it.id == id } }
     }
+  var modifiedSettings by remember { mutableStateOf(false) }
+  var profilesExpanded by rememberSaveable { mutableStateOf(true) }
+  var highlightedKey by remember(scrollTo) { mutableStateOf(scrollTo) }
+
+  LaunchedEffect(scrollTo) {
+    if (scrollTo != null) {
+      delay(1600)
+      highlightedKey = null
+    }
+  }
+
+  val handleScreenExit: () -> Unit = {
+    if (modifiedSettings) {
+      modifiedSettings = false
+      onNotifySettingsSaved()
+    }
+    onBack()
+  }
 
   fun launchDrawerPreview(listId: Long?) {
     val intent =
@@ -115,8 +159,12 @@ fun DrawerOrganizerScreen(
     context.startActivity(intent)
   }
 
-  BackHandler(enabled = selectedList != null) {
-    selectedListId = null
+  BackHandler {
+    if (selectedList != null && initialListId == null) {
+      selectedListId = null
+    } else {
+      handleScreenExit()
+    }
   }
 
   if (selectedList == null) {
@@ -139,7 +187,7 @@ fun DrawerOrganizerScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             IconButton(
-              onClick = onBack,
+              onClick = handleScreenExit,
               modifier = Modifier.testTag("drawer_organizer_back_button"),
             ) {
               Icon(
@@ -210,54 +258,95 @@ fun DrawerOrganizerScreen(
           }
         } else {
           item(contentType = "profiles_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val profilesHighlightColor by
+              animateColorAsState(
+                targetValue =
+                  if (highlightedKey == "drawer_profiles") MaterialTheme.colorScheme.primaryContainer
+                  else MaterialTheme.colorScheme.surfaceContainer,
+                animationSpec = tween(250),
+                label = "drawer_profiles_highlight",
+              )
+            Surface(
+              shape = MaterialTheme.shapes.medium,
+              color = profilesHighlightColor,
+              border =
+                BorderStroke(
+                  width = if (highlightedKey == "drawer_profiles") 1.5.dp else 1.dp,
+                  color =
+                    if (highlightedKey == "drawer_profiles") MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.outlineVariant,
+                ),
+              modifier =
+                Modifier.fillMaxWidth()
+                  .clip(MaterialTheme.shapes.medium)
+                  .clickable { profilesExpanded = !profilesExpanded }
+                  .testTag("drawer_profiles_collapse_header"),
+            ) {
               Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                Text(
-                  text = "Allowlist Layout Profiles",
-                  style = MaterialTheme.typography.titleMedium,
-                  fontWeight = FontWeight.SemiBold,
-                )
-                StatusPill(
-                  text = "${allowlists.size}",
-                  containerColor = MaterialTheme.colorScheme.primaryContainer,
-                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    Text(
+                      text = "Allowlist Layout Profiles",
+                      style = MaterialTheme.typography.titleMedium,
+                      fontWeight = FontWeight.SemiBold,
+                    )
+                    StatusPill(
+                      text = "${allowlists.size}",
+                      containerColor = MaterialTheme.colorScheme.primaryContainer,
+                      contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                  }
+                  Text(
+                    text =
+                      if (profilesExpanded) "Tap any allowlist below to edit its layout, or tap here to minimize."
+                      else "Minimized (${allowlists.size} allowlists) — tap to expand.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                Icon(
+                  imageVector =
+                    if (profilesExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                  contentDescription =
+                    if (profilesExpanded) "Minimize allowlist profiles" else "Expand allowlist profiles",
                 )
               }
-              Text(
-                text = "Tap any allowlist below to edit how its drawer is organized.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
             }
           }
 
-          items(
-            items = allowlists,
-            key = { "profile_${it.id}" },
-            contentType = { "drawer_profile_card" },
-          ) { list ->
-            val pkgCount =
-              uiState.allowedPackagesByScope[AllowlistScope.listScopeKey(list.id)].orEmpty().size
-            val profileFolders = uiState.drawerFoldersByListId[list.id].orEmpty()
-            val profileConfigs = uiState.drawerAppConfigsByListId[list.id].orEmpty()
-            val hiddenCount =
-              profileFolders.count { it.isHidden } + profileConfigs.values.count { it.isHidden }
-            val isDefault = uiState.preferences.defaultAppListId == list.id
-            val isLockNow = uiState.lockNowAppList?.id == list.id
+          if (profilesExpanded) {
+            items(
+              items = allowlists,
+              key = { "profile_${it.id}" },
+              contentType = { "drawer_profile_card" },
+            ) { list ->
+              val pkgCount =
+                uiState.allowedPackagesByScope[AllowlistScope.listScopeKey(list.id)].orEmpty().size
+              val profileFolders = uiState.drawerFoldersByListId[list.id].orEmpty()
+              val profileConfigs = uiState.drawerAppConfigsByListId[list.id].orEmpty()
+              val hiddenCount =
+                profileFolders.count { it.isHidden } + profileConfigs.values.count { it.isHidden }
+              val isDefault = uiState.preferences.defaultAppListId == list.id
+              val isLockNow = uiState.lockNowAppList?.id == list.id
 
-            AllowlistLayoutProfileCard(
-              appList = list,
-              appCount = pkgCount,
-              folderCount = profileFolders.size,
-              hiddenCount = hiddenCount,
-              isDefault = isDefault,
-              isLockNowSelected = isLockNow,
-              onSelectProfile = { selectedListId = list.id },
-              onPreviewProfile = { launchDrawerPreview(list.id) },
-            )
+              AllowlistLayoutProfileCard(
+                appList = list,
+                appCount = pkgCount,
+                folderCount = profileFolders.size,
+                hiddenCount = hiddenCount,
+                isDefault = isDefault,
+                isLockNowSelected = isLockNow,
+                onSelectProfile = { selectedListId = list.id },
+                onPreviewProfile = { launchDrawerPreview(list.id) },
+              )
+            }
           }
         }
 
@@ -316,6 +405,16 @@ fun DrawerOrganizerScreen(
   var renamingFolder by remember { mutableStateOf<DrawerFolderEntity?>(null) }
   var deletingFolder by remember { mutableStateOf<DrawerFolderEntity?>(null) }
   var assigningApp by remember { mutableStateOf<InstalledAppInfo?>(null) }
+  var showEditListAppsDialog by remember { mutableStateOf(false) }
+  var pendingPasswordListSave by remember { mutableStateOf<ListUpdatePayload?>(null) }
+  var passwordError by remember { mutableStateOf<String?>(null) }
+  var isVerifying by remember { mutableStateOf(false) }
+
+  var sortSectionExpanded by rememberSaveable(activeListId) { mutableStateOf(true) }
+  var foldersSectionExpanded by rememberSaveable(activeListId) { mutableStateOf(true) }
+  var topLevelSectionExpanded by rememberSaveable(activeListId) { mutableStateOf(true) }
+  var hiddenSectionExpanded by rememberSaveable(activeListId) { mutableStateOf(true) }
+  var collapsedFolderIds by remember(activeListId) { mutableStateOf(emptySet<Long>()) }
 
   Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
@@ -331,12 +430,18 @@ fun DrawerOrganizerScreen(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           IconButton(
-            onClick = { selectedListId = null },
+            onClick = {
+              if (initialListId != null) {
+                handleScreenExit()
+              } else {
+                selectedListId = null
+              }
+            },
             modifier = Modifier.testTag("drawer_organizer_back_button"),
           ) {
             Icon(
               imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-              contentDescription = "Back to Allowlist Profiles",
+              contentDescription = "Back",
             )
           }
           Column(modifier = Modifier.weight(1f)) {
@@ -357,24 +462,43 @@ fun DrawerOrganizerScreen(
         }
       }
 
-      // Quick Preview Button for this Allowlist Profile
+      // Preview & In-Place Add/Remove Apps Buttons
       item(contentType = "profile_preview_button") {
-        FilledTonalButton(
-          onClick = { launchDrawerPreview(activeListId) },
-          shape = RoundedCornerShape(14.dp),
-          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("drawer_preview_button"),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.Visibility,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-          )
-          Spacer(Modifier.size(8.dp))
-          SingleLineFitText(text = "Preview Drawer")
-        }
+        AdaptiveButtonRow(
+          first = { btnMod ->
+            FilledTonalButton(
+              onClick = { launchDrawerPreview(activeListId) },
+              shape = RoundedCornerShape(14.dp),
+              modifier = btnMod.height(48.dp).testTag("drawer_preview_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Visibility,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(Modifier.size(6.dp))
+              SingleLineFitText(text = "Preview Drawer")
+            }
+          },
+          second = { btnMod ->
+            OutlinedButton(
+              onClick = { showEditListAppsDialog = true },
+              shape = RoundedCornerShape(14.dp),
+              modifier = btnMod.height(48.dp).testTag("drawer_organizer_edit_apps_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Apps,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(Modifier.size(6.dp))
+              SingleLineFitText(text = "Add / Remove Apps")
+            }
+          },
+        )
       }
 
-      // 1. Sort & Auto-Sort Card
+      // 1. Sort & Auto-Sort Card (Collapsible)
       item(contentType = "sort_card") {
         Surface(
           shape = MaterialTheme.shapes.large,
@@ -387,72 +511,103 @@ fun DrawerOrganizerScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
             Row(
-              modifier = Modifier.fillMaxWidth(),
+              modifier =
+                Modifier.fillMaxWidth()
+                  .clip(RoundedCornerShape(8.dp))
+                  .clickable { sortSectionExpanded = !sortSectionExpanded }
+                  .testTag("organizer_sort_section_toggle"),
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+              Column(modifier = Modifier.weight(1f)) {
                 Text(
-                  text = "Auto-sort by most used",
+                  text = "App Ordering Mode",
                   style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                  text = "Automatically brings your most frequently opened drawer apps and folders to the top for this list.",
-                  style = MaterialTheme.typography.bodyMedium,
+                  text =
+                    if (sortSectionExpanded) "Choose custom ordering, most used, or A–Z"
+                    else "${sortMode.displayLabel} • Tap to expand",
+                  style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
-              Switch(
-                checked = sortMode == DrawerSortMode.MOST_USED,
-                onCheckedChange = { enabled ->
-                  onSetListSortMode(
-                    activeListId,
-                    if (enabled) DrawerSortMode.MOST_USED else DrawerSortMode.CUSTOM,
-                  )
-                },
-                modifier = Modifier.testTag("organizer_auto_sort_switch"),
+              Icon(
+                imageVector =
+                  if (sortSectionExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription =
+                  if (sortSectionExpanded) "Minimize ordering options" else "Expand ordering options",
               )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-              Text(
-                text = "App Ordering Mode",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-              FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            if (sortSectionExpanded) {
+              Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
               ) {
-                DrawerSortMode.entries.forEach { mode ->
-                  FilterChip(
-                    selected = sortMode == mode,
-                    onClick = { onSetListSortMode(activeListId, mode) },
-                    label = { SingleLineFitText(text = mode.displayLabel) },
-                    modifier = Modifier.testTag("sort_mode_chip_${mode.name.lowercase()}"),
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                  Text(
+                    text = "Auto-sort by most used",
+                    style = MaterialTheme.typography.titleSmall,
+                  )
+                  Text(
+                    text = "Automatically brings your most frequently opened drawer apps and folders to the top for this list.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
                 }
-              }
-              Text(
-                text =
-                  when (sortMode) {
-                    DrawerSortMode.CUSTOM ->
-                      "Use Up/Down arrows below to place folders above, between, or under apps."
-                    DrawerSortMode.MOST_USED ->
-                      "Apps and folders are ranked by how often you open them from the drawer."
-                    DrawerSortMode.ALPHABETICAL ->
-                      "Apps and folders are listed alphabetically."
+                Switch(
+                  checked = sortMode == DrawerSortMode.MOST_USED,
+                  onCheckedChange = { enabled ->
+                    modifiedSettings = true
+                    onSetListSortMode(
+                      activeListId,
+                      if (enabled) DrawerSortMode.MOST_USED else DrawerSortMode.CUSTOM,
+                    )
                   },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
+                  modifier = Modifier.testTag("organizer_auto_sort_switch"),
+                )
+              }
+
+              Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  DrawerSortMode.entries.forEach { mode ->
+                    FilterChip(
+                      selected = sortMode == mode,
+                      onClick = {
+                        modifiedSettings = true
+                        onSetListSortMode(activeListId, mode)
+                      },
+                      label = { SingleLineFitText(text = mode.displayLabel) },
+                      modifier = Modifier.testTag("sort_mode_chip_${mode.name.lowercase()}"),
+                    )
+                  }
+                }
+                Text(
+                  text =
+                    when (sortMode) {
+                      DrawerSortMode.CUSTOM ->
+                        "Use Up/Down arrows below to place folders above, between, or under apps."
+                      DrawerSortMode.MOST_USED ->
+                        "Apps and folders are ranked by how often you open them from the drawer."
+                      DrawerSortMode.ALPHABETICAL ->
+                        "Apps and folders are listed alphabetically."
+                    },
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
             }
           }
         }
       }
 
-      // 2. Folders Management Card
+      // 2. Folders Management Card (Collapsible)
       item(contentType = "folders_header") {
         Surface(
           shape = MaterialTheme.shapes.large,
@@ -472,7 +627,11 @@ fun DrawerOrganizerScreen(
               Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f),
+                modifier =
+                  Modifier.weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { foldersSectionExpanded = !foldersSectionExpanded }
+                    .testTag("organizer_folders_section_toggle"),
               ) {
                 Icon(
                   imageVector = Icons.Filled.Folder,
@@ -482,6 +641,14 @@ fun DrawerOrganizerScreen(
                 Text(
                   text = "Folders (${profileFolders.size})",
                   style = MaterialTheme.typography.titleMedium,
+                  modifier = Modifier.weight(1f, fill = false),
+                )
+                Icon(
+                  imageVector =
+                    if (foldersSectionExpanded) Icons.Filled.ExpandLess
+                    else Icons.Filled.ExpandMore,
+                  contentDescription =
+                    if (foldersSectionExpanded) "Minimize folders" else "Expand folders",
                 )
               }
               FilledTonalButton(
@@ -495,81 +662,86 @@ fun DrawerOrganizerScreen(
               }
             }
 
-            if (profileFolders.isEmpty()) {
-              Text(
-                text = "Create folders to group related apps inside \"${selectedList.name}\".",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            } else {
-              Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                profileFolders.forEach { folder ->
-                  val count =
-                    organized.folders.find { it.folder.id == folder.id }?.apps?.size
-                      ?: organized.hiddenFolders.find { it.folder.id == folder.id }?.apps?.size
-                      ?: 0
-                  Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.fillMaxWidth(),
-                  ) {
-                    Row(
-                      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                      verticalAlignment = Alignment.CenterVertically,
+            if (foldersSectionExpanded) {
+              if (profileFolders.isEmpty()) {
+                Text(
+                  text = "Create folders to group related apps inside \"${selectedList.name}\".",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                  profileFolders.forEach { folder ->
+                    val count =
+                      organized.folders.find { it.folder.id == folder.id }?.apps?.size
+                        ?: organized.hiddenFolders.find { it.folder.id == folder.id }?.apps?.size
+                        ?: 0
+                    Surface(
+                      shape = RoundedCornerShape(12.dp),
+                      color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                      modifier = Modifier.fillMaxWidth(),
                     ) {
-                      Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                          verticalAlignment = Alignment.CenterVertically,
-                          horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                          Text(
-                            text = folder.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                          )
-                          if (folder.isHidden) {
-                            StatusPill(
-                              text = "HIDDEN",
-                              containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                              contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                          }
-                        }
-                        Text(
-                          text = "$count ${if (count == 1) "app" else "apps"}",
-                          style = MaterialTheme.typography.labelSmall,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                      }
-                      IconButton(
-                        onClick = { onSetFolderHidden(folder.id, !folder.isHidden) },
-                        modifier = Modifier.testTag("hide_folder_${folder.id}"),
+                      Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                       ) {
-                        Icon(
-                          imageVector =
-                            if (folder.isHidden) Icons.Filled.Visibility
-                            else Icons.Filled.VisibilityOff,
-                          contentDescription =
-                            if (folder.isHidden) "Unhide folder" else "Hide folder",
-                          tint =
-                            if (folder.isHidden) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                      }
-                      IconButton(onClick = { renamingFolder = folder }) {
-                        Icon(
-                          imageVector = Icons.Filled.Edit,
-                          contentDescription = "Rename folder",
-                        )
-                      }
-                      IconButton(onClick = { deletingFolder = folder }) {
-                        Icon(
-                          imageVector = Icons.Filled.Delete,
-                          contentDescription = "Delete folder",
-                          tint = MaterialTheme.colorScheme.error,
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                          Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                          ) {
+                            Text(
+                              text = folder.name,
+                              style = MaterialTheme.typography.titleSmall,
+                              maxLines = 1,
+                              overflow = TextOverflow.Ellipsis,
+                              modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (folder.isHidden) {
+                              StatusPill(
+                                text = "HIDDEN",
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                              )
+                            }
+                          }
+                          Text(
+                            text = "$count ${if (count == 1) "app" else "apps"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                          )
+                        }
+                        IconButton(
+                          onClick = {
+                            modifiedSettings = true
+                            onSetFolderHidden(folder.id, !folder.isHidden)
+                          },
+                          modifier = Modifier.testTag("hide_folder_${folder.id}"),
+                        ) {
+                          Icon(
+                            imageVector =
+                              if (folder.isHidden) Icons.Filled.Visibility
+                              else Icons.Filled.VisibilityOff,
+                            contentDescription =
+                              if (folder.isHidden) "Unhide folder" else "Hide folder",
+                            tint =
+                              if (folder.isHidden) MaterialTheme.colorScheme.primary
+                              else MaterialTheme.colorScheme.onSurfaceVariant,
+                          )
+                        }
+                        IconButton(onClick = { renamingFolder = folder }) {
+                          Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = "Rename folder",
+                          )
+                        }
+                        IconButton(onClick = { deletingFolder = folder }) {
+                          Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = "Delete folder",
+                            tint = MaterialTheme.colorScheme.error,
+                          )
+                        }
                       }
                     }
                   }
@@ -595,322 +767,437 @@ fun DrawerOrganizerScreen(
             ) {
               Text("No apps in \"${selectedList.name}\" yet", style = MaterialTheme.typography.titleMedium)
               Text(
-                text = "Add apps to this allowlist in the Lists tab first, then come back here to arrange folders, reorder items, or hide apps.",
+                text = "Add apps right here to arrange folders, reorder items, or hide infrequent apps.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
-              OutlinedButton(onClick = onOpenAllowlist) {
-                SingleLineFitText(text = "Go to Lists")
+              Button(onClick = { showEditListAppsDialog = true }) {
+                Icon(Icons.Filled.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(6.dp))
+                SingleLineFitText(text = "Add / Remove Apps")
               }
             }
           }
         }
       } else {
-        // 3. Unified Top-Level Drawer Order (Folders + Root Apps together!)
+        // 3. Unified Top-Level Drawer Order (Collapsible)
         item(key = "top_level_header", contentType = "section_header") {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier =
+              Modifier.fillMaxWidth()
+                .padding(top = 4.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { topLevelSectionExpanded = !topLevelSectionExpanded }
+                .testTag("organizer_top_level_section_toggle"),
           ) {
             Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Text(
-                text = "Top-Level Drawer Order",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-              )
-              StatusPill(
-                text = "${organized.visibleTopItems.size}",
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-              )
-            }
-            Text(
-              text =
-                "Move folders above, between, or under individual apps. Folders stay together as containers in the drawer.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-
-        if (organized.visibleTopItems.isEmpty()) {
-          item(key = "top_level_empty", contentType = "empty_section_hint") {
-            Text(
-              text = "No visible top-level folders or apps right now.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.padding(vertical = 4.dp),
-            )
-          }
-        } else {
-          val orderedTopKeys = organized.visibleTopItems.map { it.stableKey }
-          itemsIndexed(
-            items = organized.visibleTopItems,
-            key = { _, item -> "top_${item.stableKey}" },
-            contentType = { _, item ->
-              if (item is DrawerTopItem.FolderItem) "top_folder_row" else "organizer_app_row"
-            },
-          ) { index, item ->
-            when (item) {
-              is DrawerTopItem.FolderItem -> {
-                TopLevelFolderRow(
-                  folder = item.section.folder,
-                  appCount = item.section.apps.size,
-                  canMoveUp = index > 0,
-                  canMoveDown = index < organized.visibleTopItems.lastIndex,
-                  onMoveUp = { onMoveTopLevelItem(activeListId, orderedTopKeys, item.stableKey, -1) },
-                  onMoveDown = { onMoveTopLevelItem(activeListId, orderedTopKeys, item.stableKey, 1) },
-                  onHide = { onSetFolderHidden(item.section.folder.id, true) },
-                  modifier = Modifier.animateItem(),
-                )
-              }
-              is DrawerTopItem.AppItem -> {
-                OrganizerAppRow(
-                  appInfo = item.app,
-                  launchCount = item.config?.launchCount ?: 0,
-                  canMoveUp = index > 0,
-                  canMoveDown = index < organized.visibleTopItems.lastIndex,
-                  isInFolder = false,
-                  onMoveUp = { onMoveTopLevelItem(activeListId, orderedTopKeys, item.stableKey, -1) },
-                  onMoveDown = { onMoveTopLevelItem(activeListId, orderedTopKeys, item.stableKey, 1) },
-                  onAssignFolder = { assigningApp = item.app },
-                  onHide = { onSetAppHidden(activeListId, item.app.packageName, true) },
-                  modifier = Modifier.animateItem(),
-                )
-              }
-            }
-          }
-        }
-
-        // 4. Apps Inside Each Folder (Visible & Hidden Folders)
-        val allFolderSections = organized.folders + organized.hiddenFolders
-        allFolderSections.forEach { section ->
-          item(key = "folder_section_${section.folder.id}", contentType = "folder_section_header") {
-            Row(
-              modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Filled.Folder,
-                contentDescription = null,
-                tint =
-                  if (section.folder.isHidden) MaterialTheme.colorScheme.onSurfaceVariant
-                  else MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp),
-              )
-              Text(
-                text = "Inside \"${section.folder.name}\"",
-                style = MaterialTheme.typography.titleMedium,
-                color =
-                  if (section.folder.isHidden) MaterialTheme.colorScheme.onSurfaceVariant
-                  else MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-              )
-              StatusPill(
-                text = "${section.apps.size}",
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-              )
-              if (section.folder.isHidden) {
-                StatusPill(
-                  text = "HIDDEN",
-                  containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                  contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-            }
-          }
-
-          if (section.apps.isEmpty()) {
-            item(key = "folder_empty_${section.folder.id}", contentType = "empty_folder_hint") {
-              Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-              ) {
+              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Text(
+                    text = "Top-Level Drawer Order",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                  StatusPill(
+                    text = "${organized.visibleTopItems.size}",
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                  )
+                }
                 Text(
-                  text = "Empty folder — tap the folder icon on any app above to move it here.",
+                  text =
+                    if (topLevelSectionExpanded) {
+                      "Move folders above, between, or under individual apps."
+                    } else {
+                      "Minimized • Tap to expand top-level items"
+                    },
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.padding(14.dp),
                 )
               }
+              Icon(
+                imageVector =
+                  if (topLevelSectionExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription =
+                  if (topLevelSectionExpanded) "Minimize top-level order" else "Expand top-level order",
+              )
+            }
+          }
+        }
+
+        if (topLevelSectionExpanded) {
+          if (organized.visibleTopItems.isEmpty()) {
+            item(key = "top_level_empty", contentType = "empty_section_hint") {
+              Text(
+                text = "No visible top-level folders or apps right now.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 4.dp),
+              )
             }
           } else {
-            val groupPackages = section.apps.map { it.packageName }
+            val orderedTopKeys = organized.visibleTopItems.map { it.stableKey }
             itemsIndexed(
-              items = section.apps,
-              key = { _, appInfo -> "folder_${section.folder.id}_${appInfo.packageName}" },
-              contentType = { _, _ -> "organizer_app_row" },
-            ) { index, appInfo ->
-              val config = profileConfigs[appInfo.packageName]
-              OrganizerAppRow(
-                appInfo = appInfo,
-                launchCount = config?.launchCount ?: 0,
-                canMoveUp = index > 0,
-                canMoveDown = index < section.apps.lastIndex,
-                isInFolder = true,
-                onMoveUp = { onMoveApp(activeListId, groupPackages, appInfo.packageName, -1) },
-                onMoveDown = { onMoveApp(activeListId, groupPackages, appInfo.packageName, 1) },
-                onAssignFolder = { assigningApp = appInfo },
-                onHide = { onSetAppHidden(activeListId, appInfo.packageName, true) },
-                modifier = Modifier.animateItem(),
-              )
+              items = organized.visibleTopItems,
+              key = { _, item -> "top_${item.stableKey}" },
+              contentType = { _, item ->
+                if (item is DrawerTopItem.FolderItem) "top_folder_row" else "organizer_app_row"
+              },
+            ) { index, item ->
+              when (item) {
+                is DrawerTopItem.FolderItem -> {
+                  TopLevelFolderRow(
+                    folder = item.section.folder,
+                    appCount = item.section.apps.size,
+                    canMoveUp = index > 0,
+                    canMoveDown = index < organized.visibleTopItems.lastIndex,
+                    onMoveUp = {
+                      modifiedSettings = true
+                      onMoveTopLevelItem(activeListId, orderedTopKeys, item.stableKey, -1)
+                    },
+                    onMoveDown = {
+                      modifiedSettings = true
+                      onMoveTopLevelItem(activeListId, orderedTopKeys, item.stableKey, 1)
+                    },
+                    onHide = {
+                      modifiedSettings = true
+                      onSetFolderHidden(item.section.folder.id, true)
+                    },
+                    modifier = Modifier.animateItem(),
+                  )
+                }
+                is DrawerTopItem.AppItem -> {
+                  OrganizerAppRow(
+                    appInfo = item.app,
+                    launchCount = item.config?.launchCount ?: 0,
+                    canMoveUp = index > 0,
+                    canMoveDown = index < organized.visibleTopItems.lastIndex,
+                    isInFolder = false,
+                    onMoveUp = {
+                      modifiedSettings = true
+                      onMoveTopLevelItem(activeListId, orderedTopKeys, item.stableKey, -1)
+                    },
+                    onMoveDown = {
+                      modifiedSettings = true
+                      onMoveTopLevelItem(activeListId, orderedTopKeys, item.stableKey, 1)
+                    },
+                    onAssignFolder = { assigningApp = item.app },
+                    onHide = {
+                      modifiedSettings = true
+                      onSetAppHidden(activeListId, item.app.packageName, true)
+                    },
+                    modifier = Modifier.animateItem(),
+                  )
+                }
+              }
             }
           }
         }
 
-        // 5. Hidden Folders & Apps Section
-        item(key = "hidden_apps_header", contentType = "section_header") {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Text(
-                text = "Hidden Folders & Apps",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-              )
-              StatusPill(
-                text = "${organized.totalHiddenEntryCount}",
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            Text(
-              text =
-                "Hidden folders and apps remain tucked away under Hidden inside the notification drawer. Only this screen can unhide them.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-
-        if (!organized.hasAnyHiddenContent) {
-          item(key = "hidden_apps_empty", contentType = "empty_section_hint") {
-            Text(
-              text = "No hidden folders or apps. Tap the eye-off icon on any folder or app above to hide it.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.padding(vertical = 4.dp),
-            )
-          }
-        } else {
-          itemsIndexed(
-            items = organized.hiddenFolders,
-            key = { _, section -> "hidden_folder_${section.folder.id}" },
-            contentType = { _, _ -> "hidden_folder_row" },
-          ) { _, section ->
+        // 4. Apps Inside Each Folder (Collapsible per folder)
+        val allFolderSections = organized.folders + organized.hiddenFolders
+        allFolderSections.forEach { section ->
+          val isFolderExpanded = !collapsedFolderIds.contains(section.folder.id)
+          item(key = "folder_section_${section.folder.id}", contentType = "folder_section_header") {
             Surface(
-              shape = MaterialTheme.shapes.medium,
-              color = MaterialTheme.colorScheme.surfaceContainerLow,
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.surfaceContainer,
               border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
               modifier =
                 Modifier.fillMaxWidth()
-                  .animateItem()
-                  .testTag("hidden_folder_row_${section.folder.id}"),
+                  .padding(top = 4.dp)
+                  .clip(RoundedCornerShape(12.dp))
+                  .clickable {
+                    collapsedFolderIds =
+                      if (isFolderExpanded) collapsedFolderIds + section.folder.id
+                      else collapsedFolderIds - section.folder.id
+                  }
+                  .testTag("organizer_folder_section_toggle_${section.folder.id}"),
             ) {
               Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
                 Icon(
                   imageVector = Icons.Filled.Folder,
                   contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(34.dp),
+                  tint =
+                    if (section.folder.isHidden) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(18.dp),
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(
-                    text = section.folder.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                  Text(
-                    text = "Hidden folder • ${section.apps.size} ${if (section.apps.size == 1) "app" else "apps"}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Text(
+                  text = "Inside \"${section.folder.name}\"",
+                  style = MaterialTheme.typography.titleMedium,
+                  color =
+                    if (section.folder.isHidden) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.primary,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
+                StatusPill(
+                  text = "${section.apps.size}",
+                  containerColor = MaterialTheme.colorScheme.primaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                if (section.folder.isHidden) {
+                  StatusPill(
+                    text = "HIDDEN",
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
                 }
-                FilledTonalButton(
-                  onClick = { onSetFolderHidden(section.folder.id, false) },
-                  shape = RoundedCornerShape(10.dp),
-                  modifier = Modifier.testTag("unhide_folder_button_${section.folder.id}"),
-                ) {
-                  Icon(
-                    imageVector = Icons.Filled.Visibility,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                  )
-                  Spacer(Modifier.size(4.dp))
-                  SingleLineFitText(text = "Unhide")
-                }
+                Icon(
+                  imageVector =
+                    if (isFolderExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                  contentDescription =
+                    if (isFolderExpanded) "Minimize ${section.folder.name}"
+                    else "Expand ${section.folder.name}",
+                )
               }
             }
           }
 
-          itemsIndexed(
-            items = organized.hiddenApps,
-            key = { _, appInfo -> "hidden_${appInfo.packageName}" },
-            contentType = { _, _ -> "hidden_app_row" },
-          ) { _, appInfo ->
-            Surface(
-              shape = MaterialTheme.shapes.medium,
-              color = MaterialTheme.colorScheme.surfaceContainerLow,
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-              modifier =
-                Modifier.fillMaxWidth()
-                  .animateItem()
-                  .testTag("hidden_app_row_${appInfo.packageName}"),
-            ) {
-              Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-              ) {
-                AppIconThumbnail(
-                  packageName = appInfo.packageName,
-                  contentDescription = appInfo.label,
-                  size = 38.dp,
-                )
-                Column(modifier = Modifier.weight(1f)) {
+          if (isFolderExpanded) {
+            if (section.apps.isEmpty()) {
+              item(key = "folder_empty_${section.folder.id}", contentType = "empty_folder_hint") {
+                Surface(
+                  shape = RoundedCornerShape(12.dp),
+                  color = MaterialTheme.colorScheme.surfaceContainerLow,
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
                   Text(
-                    text = appInfo.label,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                  Text(
-                    text = "Hidden app",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "Empty folder — tap the folder icon on any app above to move it here.",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(14.dp),
                   )
                 }
-                FilledTonalButton(
-                  onClick = { onSetAppHidden(activeListId, appInfo.packageName, false) },
-                  shape = RoundedCornerShape(10.dp),
-                  modifier = Modifier.testTag("unhide_row_button_${appInfo.packageName}"),
+              }
+            } else {
+              val groupPackages = section.apps.map { it.packageName }
+              itemsIndexed(
+                items = section.apps,
+                key = { _, appInfo -> "folder_${section.folder.id}_${appInfo.packageName}" },
+                contentType = { _, _ -> "organizer_app_row" },
+              ) { index, appInfo ->
+                val config = profileConfigs[appInfo.packageName]
+                OrganizerAppRow(
+                  appInfo = appInfo,
+                  launchCount = config?.launchCount ?: 0,
+                  canMoveUp = index > 0,
+                  canMoveDown = index < section.apps.lastIndex,
+                  isInFolder = true,
+                  onMoveUp = {
+                    modifiedSettings = true
+                    onMoveApp(activeListId, groupPackages, appInfo.packageName, -1)
+                  },
+                  onMoveDown = {
+                    modifiedSettings = true
+                    onMoveApp(activeListId, groupPackages, appInfo.packageName, 1)
+                  },
+                  onAssignFolder = { assigningApp = appInfo },
+                  onHide = {
+                    modifiedSettings = true
+                    onSetAppHidden(activeListId, appInfo.packageName, true)
+                  },
+                  modifier = Modifier.animateItem(),
+                )
+              }
+            }
+          }
+        }
+
+        // 5. Hidden Folders & Apps Section (Collapsible)
+        item(key = "hidden_apps_header", contentType = "section_header") {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier =
+              Modifier.fillMaxWidth()
+                .padding(top = 6.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { hiddenSectionExpanded = !hiddenSectionExpanded }
+                .testTag("organizer_hidden_section_toggle"),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Text(
+                    text = "Hidden Folders & Apps",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                  StatusPill(
+                    text = "${organized.totalHiddenEntryCount}",
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                Text(
+                  text =
+                    if (hiddenSectionExpanded) {
+                      "Hidden items remain tucked away inside the notification drawer."
+                    } else {
+                      "Minimized • Tap to expand"
+                    },
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Icon(
+                imageVector =
+                  if (hiddenSectionExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription =
+                  if (hiddenSectionExpanded) "Minimize hidden items" else "Expand hidden items",
+              )
+            }
+          }
+        }
+
+        if (hiddenSectionExpanded) {
+          if (!organized.hasAnyHiddenContent) {
+            item(key = "hidden_apps_empty", contentType = "empty_section_hint") {
+              Text(
+                text = "No hidden folders or apps. Tap the eye-off icon on any folder or app above to hide it.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 4.dp),
+              )
+            }
+          } else {
+            itemsIndexed(
+              items = organized.hiddenFolders,
+              key = { _, section -> "hidden_folder_${section.folder.id}" },
+              contentType = { _, _ -> "hidden_folder_row" },
+            ) { _, section ->
+              Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .animateItem()
+                    .testTag("hidden_folder_row_${section.folder.id}"),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                   Icon(
-                    imageVector = Icons.Filled.Visibility,
+                    imageVector = Icons.Filled.Folder,
                     contentDescription = null,
-                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(34.dp),
                   )
-                  Spacer(Modifier.size(4.dp))
-                  SingleLineFitText(text = "Unhide")
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = section.folder.name,
+                      style = MaterialTheme.typography.titleSmall,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                      text = "Hidden folder • ${section.apps.size} ${if (section.apps.size == 1) "app" else "apps"}",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  FilledTonalButton(
+                    onClick = {
+                      modifiedSettings = true
+                      onSetFolderHidden(section.folder.id, false)
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.testTag("unhide_folder_button_${section.folder.id}"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.Visibility,
+                      contentDescription = null,
+                      modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.size(4.dp))
+                    SingleLineFitText(text = "Unhide")
+                  }
+                }
+              }
+            }
+
+            itemsIndexed(
+              items = organized.hiddenApps,
+              key = { _, appInfo -> "hidden_${appInfo.packageName}" },
+              contentType = { _, _ -> "hidden_app_row" },
+            ) { _, appInfo ->
+              Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .animateItem()
+                    .testTag("hidden_app_row_${appInfo.packageName}"),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  AppIconThumbnail(
+                    packageName = appInfo.packageName,
+                    contentDescription = appInfo.label,
+                    size = 38.dp,
+                  )
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = appInfo.label,
+                      style = MaterialTheme.typography.titleSmall,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                      text = "Hidden app",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  FilledTonalButton(
+                    onClick = {
+                      modifiedSettings = true
+                      onSetAppHidden(activeListId, appInfo.packageName, false)
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.testTag("unhide_row_button_${appInfo.packageName}"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.Visibility,
+                      contentDescription = null,
+                      modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.size(4.dp))
+                    SingleLineFitText(text = "Unhide")
+                  }
                 }
               }
             }
@@ -929,6 +1216,7 @@ fun DrawerOrganizerScreen(
       confirmLabel = "Create",
       onDismiss = { showCreateFolderDialog = false },
       onConfirm = { name ->
+        modifiedSettings = true
         onCreateFolder(activeListId, name)
         showCreateFolderDialog = false
       },
@@ -943,6 +1231,7 @@ fun DrawerOrganizerScreen(
       confirmLabel = "Save",
       onDismiss = { renamingFolder = null },
       onConfirm = { newName ->
+        modifiedSettings = true
         onRenameFolder(folderToRename.id, newName)
         renamingFolder = null
       },
@@ -962,6 +1251,7 @@ fun DrawerOrganizerScreen(
       confirmButton = {
         Button(
           onClick = {
+            modifiedSettings = true
             onDeleteFolder(folderToDelete.id)
             deletingFolder = null
           }
@@ -984,6 +1274,7 @@ fun DrawerOrganizerScreen(
       currentFolderId = currentFolderId,
       onDismiss = { assigningApp = null },
       onSelectFolder = { folderId ->
+        modifiedSettings = true
         onSetAppFolder(activeListId, targetApp.packageName, folderId)
         assigningApp = null
       },
@@ -993,7 +1284,95 @@ fun DrawerOrganizerScreen(
       },
     )
   }
+
+  if (showEditListAppsDialog) {
+    val isEnforcing =
+      uiState.activeLockState.isAnyLockActive && uiState.activeLockState.activeListId == selectedList.id
+    val hasPassword = uiState.preferences.hasDeactivationPassword
+    AppListEditorDialog(
+      initialList = selectedList,
+      initialPackages = allowedPackages,
+      isInitiallyDefault = uiState.defaultAppList?.id == selectedList.id,
+      isFirstListEver = false,
+      installedApps = uiState.installedApps,
+      alwaysAllowedPackages = uiState.alwaysAllowedPackages,
+      guardAndroidSettings = uiState.preferences.guardAndroidSettings,
+      requiresPasswordToSave = isEnforcing && hasPassword,
+      usageMillisByPackage = uiState.appUsageMillisByPackage,
+      drawerAppConfigs = uiState.drawerAppConfigs,
+      hasUsageAccess = uiState.systemStatus.isUsageAccessGranted,
+      onDismiss = { showEditListAppsDialog = false },
+      onSave = { name, isBlocklistMode, packages, setAsDefault ->
+        showEditListAppsDialog = false
+        modifiedSettings = true
+        if (isEnforcing && hasPassword) {
+          passwordError = null
+          pendingPasswordListSave =
+            ListUpdatePayload(
+              listId = selectedList.id,
+              name = name,
+              isBlocklistMode = isBlocklistMode,
+              packages = packages,
+              setAsDefault = setAsDefault,
+            )
+        } else {
+          onVerifyAndUpdateAppList(
+            selectedList.id,
+            name,
+            isBlocklistMode,
+            packages,
+            setAsDefault,
+            null,
+          ) {}
+        }
+      },
+    )
+  }
+
+  val passwordPayload = pendingPasswordListSave
+  if (passwordPayload != null) {
+    VerifyPasswordDialog(
+      title = "Modify Active List",
+      subtitle =
+        "\"${passwordPayload.name}\" is currently enforcing an active lock. Enter your deactivation password to save changes.",
+      confirmLabel = "Save List",
+      isDestructive = true,
+      errorMessage = passwordError,
+      isVerifying = isVerifying,
+      onDismiss = {
+        pendingPasswordListSave = null
+        passwordError = null
+      },
+      onConfirm = { candidate ->
+        isVerifying = true
+        onVerifyAndUpdateAppList(
+          passwordPayload.listId,
+          passwordPayload.name,
+          passwordPayload.isBlocklistMode,
+          passwordPayload.packages,
+          passwordPayload.setAsDefault,
+          candidate,
+        ) { error ->
+          isVerifying = false
+          if (error == null) {
+            pendingPasswordListSave = null
+            passwordError = null
+          } else {
+            passwordError = error
+          }
+        }
+      },
+    )
+  }
 }
+
+private data class ListUpdatePayload(
+  val listId: Long,
+  val name: String,
+  val isBlocklistMode: Boolean,
+  val packages: Set<String>,
+  val setAsDefault: Boolean,
+)
 
 @Composable
 private fun AllowlistLayoutProfileCard(

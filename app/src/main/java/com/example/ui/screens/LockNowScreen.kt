@@ -108,6 +108,8 @@ import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import com.example.domain.formatDurationCompact
 import com.example.domain.formatDurationHuman
 import com.example.domain.formatRemainingMillis
+import com.example.domain.formatTimestampAsTime
+import com.example.domain.resolveIs24Hour
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.AppListEditorDialog
@@ -119,8 +121,9 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
 import com.example.ui.components.ZeroAllowedAppsWarningDialog
 import com.example.ui.drawer.AllowedLauncherActivity
-import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.delay
 
 private sealed interface LockScreenPasswordAction {
@@ -171,11 +174,13 @@ fun LockNowScreen(
   onOpenSetup: () -> Unit,
   onOpenAllowlist: () -> Unit,
   onOpenAdvancedSettings: () -> Unit,
+  onOpenDrawerOrganizer: (Long) -> Unit = {},
   onDismissNoPasswordNotice: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   val activeState = uiState.activeLockState
+  val is24Hour = resolveIs24Hour(context, uiState.preferences.timeFormatPreference)
   val isLocked = activeState.isAnyLockActive
   val countdownSeconds = uiState.preLockCountdownSeconds
   val hasPassword = uiState.preferences.hasDeactivationPassword
@@ -238,7 +243,7 @@ fun LockNowScreen(
             color = MaterialTheme.colorScheme.onBackground,
           )
           Text(
-            text = "True hardware screen-lock focus guard",
+            text = "True Software Lockout",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -573,17 +578,17 @@ fun LockNowScreen(
 
               HeroCardMode.LOCK_NOW_ACTIVE -> {
                 val endTimeText =
-                  remember(activeState.lockNowEndTimeMillis) {
+                  remember(activeState.lockNowEndTimeMillis, is24Hour) {
                     val isMultiDay =
                       (activeState.lockNowEndTimeMillis - System.currentTimeMillis()) >=
                         24L * 3600_000L
-                    val fmt =
-                      if (isMultiDay) {
-                        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
-                      } else {
-                        DateFormat.getTimeInstance(DateFormat.SHORT)
-                      }
-                    fmt.format(Date(activeState.lockNowEndTimeMillis))
+                    if (isMultiDay) {
+                      val pattern = if (is24Hour) "MMM d, HH:mm" else "MMM d, h:mm a"
+                      SimpleDateFormat(pattern, Locale.getDefault())
+                        .format(Date(activeState.lockNowEndTimeMillis))
+                    } else {
+                      formatTimestampAsTime(activeState.lockNowEndTimeMillis, is24Hour)
+                    }
                   }
 
                 Row(
@@ -622,12 +627,13 @@ fun LockNowScreen(
 
                 val overlappingSchedule = activeState.activeSchedule
                 if (overlappingSchedule != null) {
-                  val schedLabel = overlappingSchedule.label.ifBlank { "Scheduled Lock" }
+                  val schedLabel = overlappingSchedule.label.ifBlank { "Schedule" }
                   val untilLabel =
                     LockEvaluator.formatScheduleActiveUntilLabel(
                       schedule = overlappingSchedule,
                       nowMillis = System.currentTimeMillis(),
                       allowExtendedLockDuration = allowExtended,
+                      is24Hour = is24Hour,
                     )
                   Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -760,7 +766,7 @@ fun LockNowScreen(
                     )
                   }
                   Text(
-                    text = sched.label.ifBlank { "Scheduled Focus Window" },
+                    text = sched.label.ifBlank { "Schedule" },
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                   )
@@ -768,6 +774,7 @@ fun LockNowScreen(
                     LockEvaluator.formatScheduleActiveUntilLabel(
                       schedule = sched,
                       allowExtendedLockDuration = allowExtended,
+                      is24Hour = is24Hour,
                     )
                   Text(
                     text =
@@ -1337,6 +1344,7 @@ fun LockNowScreen(
       usageMillisByPackage = uiState.appUsageMillisByPackage,
       drawerAppConfigs = uiState.drawerAppConfigs,
       hasUsageAccess = uiState.systemStatus.isUsageAccessGranted,
+      onEditDrawerLayout = { listId -> onOpenDrawerOrganizer(listId) },
       onDismiss = { editingList = null },
       onSave = { name, blocklistMode, packages, setAsDefault ->
         editingList = null

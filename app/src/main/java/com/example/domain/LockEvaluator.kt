@@ -352,23 +352,47 @@ object LockEvaluator {
     return (endMillis - nowMillis).coerceAtLeast(0L)
   }
 
+  fun resolveUniqueScheduleName(
+    rawName: String,
+    existingSchedules: List<ScheduleEntity>,
+    excludeScheduleId: Long = 0L,
+  ): String {
+    val base = rawName.trim().ifBlank { "Schedule" }
+    val takenLower =
+      existingSchedules
+        .asSequence()
+        .filter { excludeScheduleId == 0L || it.id != excludeScheduleId }
+        .map { it.label.trim().ifBlank { "Schedule" }.lowercase(Locale.ROOT) }
+        .toSet()
+
+    if (!takenLower.contains(base.lowercase(Locale.ROOT))) {
+      return base
+    }
+    var counter = 2
+    while (takenLower.contains("$base ($counter)".lowercase(Locale.ROOT))) {
+      counter++
+    }
+    return "$base ($counter)"
+  }
+
   fun formatScheduleActiveUntilLabel(
     schedule: ScheduleEntity,
     nowMillis: Long = System.currentTimeMillis(),
     allowExtendedLockDuration: Boolean = true,
+    is24Hour: Boolean = false,
   ): String {
     if (!schedule.isMultiDay) {
-      return "Until ${formatMinutesAsTime(schedule.endMinutes)}"
+      return "Until ${formatMinutesAsTime(schedule.endMinutes, is24Hour)}"
     }
     val endMillis =
       computeActiveScheduleEndTimeMillis(schedule, nowMillis, allowExtendedLockDuration)
-        ?: return "Until ${formatMinutesAsTime(schedule.endMinutes)}"
+        ?: return "Until ${formatMinutesAsTime(schedule.endMinutes, is24Hour)}"
     val remainingDays = (endMillis - nowMillis).coerceAtLeast(0L) / 86_400_000L
     val fmt =
       if (remainingDays >= 7L) {
-        SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
+        SimpleDateFormat(if (is24Hour) "MMM d, HH:mm" else "MMM d, h:mm a", Locale.getDefault())
       } else {
-        SimpleDateFormat("EEE, h:mm a", Locale.getDefault())
+        SimpleDateFormat(if (is24Hour) "EEE, HH:mm" else "EEE, h:mm a", Locale.getDefault())
       }
     return "Until ${fmt.format(Date(endMillis))}"
   }

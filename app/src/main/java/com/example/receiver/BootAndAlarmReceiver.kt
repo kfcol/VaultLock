@@ -5,8 +5,10 @@ import android.content.Context
 import android.content.Intent
 import com.example.VaultLockApp
 import com.example.domain.LockEvaluator
+import com.example.domain.resolveIs24Hour
 import com.example.service.LockSessionForegroundService
 import com.example.service.ScreenLockController
+import com.example.service.VaultLockAccessibilityService
 import com.example.ui.widget.VaultLockWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -96,8 +98,9 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
                 )
               }
             if (scheduleEvalState.isAnyLockActive) {
+              ScreenLockController.resetFloatingButtonTempHidden()
               LockSessionForegroundService.ensureRunning(context)
-              com.example.service.VaultLockAccessibilityService.requestFloatingButtonSync()
+              VaultLockAccessibilityService.requestFloatingButtonSync()
               if (!scheduleEvalState.isBlocklistMode) {
                 val shouldDefer =
                   prefs.delayScheduleLockUntilAppCloses &&
@@ -133,7 +136,11 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
                 schedule.reminderMinutesBefore > 0 &&
                 (prefs.allowExtendedLockDuration || !schedule.isMultiDay)
             ) {
-              com.example.service.ScheduleReminderNotifier.showReminder(context, schedule)
+              com.example.service.ScheduleReminderNotifier.showReminder(
+                context = context,
+                schedule = schedule,
+                is24Hour = resolveIs24Hour(context, prefs.timeFormatPreference),
+              )
             }
             ScreenLockController.syncScheduleAlarms(
               context = context,

@@ -40,6 +40,8 @@ class VaultLockRepository(
 
   suspend fun getLockSession(): LockSessionEntity? = dao.getLockSession()
 
+  suspend fun getAllSchedules(): List<ScheduleEntity> = dao.getAllSchedules()
+
   suspend fun getEnabledSchedules(): List<ScheduleEntity> = dao.getEnabledSchedules()
 
   suspend fun getScheduleById(id: Long): ScheduleEntity? = dao.getScheduleById(id)
@@ -184,6 +186,21 @@ class VaultLockRepository(
 
   suspend fun setDrawerAccessMode(mode: DrawerAccessMode) =
     prefsRepo.setDrawerAccessMode(mode)
+
+  suspend fun setFloatingDrawerButtonEnabled(enabled: Boolean) =
+    prefsRepo.setFloatingDrawerButtonEnabled(enabled)
+
+  suspend fun setAllowUnprotectedBlockedPopupDeactivate(enabled: Boolean) =
+    prefsRepo.setAllowUnprotectedBlockedPopupDeactivate(enabled)
+
+  suspend fun setTimeFormatPreference(preference: TimeFormatPreference) =
+    prefsRepo.setTimeFormatPreference(preference)
+
+  suspend fun setUsageBaselineWindowDays(days: Int) =
+    prefsRepo.setUsageBaselineWindowDays(days)
+
+  suspend fun resetUsageTracking(nowMillis: Long = System.currentTimeMillis()) =
+    prefsRepo.resetUsageTracking(nowMillis)
 
   fun resolveLockNowList(prefs: VaultLockPreferences, lists: List<AppListEntity>): AppListEntity? {
     val byId = lists.associateBy { it.id }

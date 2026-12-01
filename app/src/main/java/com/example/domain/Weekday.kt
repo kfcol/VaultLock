@@ -1,6 +1,11 @@
 package com.example.domain
 
+import android.content.Context
+import android.text.format.DateFormat
+import com.example.data.TimeFormatPreference
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 
 const val STANDARD_MAX_DURATION_MINUTES = 24 * 60
@@ -52,10 +57,20 @@ enum class Weekday(
   }
 }
 
-fun formatMinutesAsTime(totalMinutes: Int): String {
+fun resolveIs24Hour(context: Context, preference: TimeFormatPreference): Boolean =
+  when (preference) {
+    TimeFormatPreference.SYSTEM -> DateFormat.is24HourFormat(context)
+    TimeFormatPreference.H12 -> false
+    TimeFormatPreference.H24 -> true
+  }
+
+fun formatMinutesAsTime(totalMinutes: Int, is24Hour: Boolean = false): String {
   val clamped = ((totalMinutes % 1440) + 1440) % 1440
   val hour24 = clamped / 60
   val minute = clamped % 60
+  if (is24Hour) {
+    return String.format(Locale.US, "%02d:%02d", hour24, minute)
+  }
   val amPm = if (hour24 < 12) "AM" else "PM"
   val hour12 =
     when {
@@ -64,6 +79,11 @@ fun formatMinutesAsTime(totalMinutes: Int): String {
       else -> hour24
     }
   return String.format(Locale.US, "%d:%02d %s", hour12, minute, amPm)
+}
+
+fun formatTimestampAsTime(millis: Long, is24Hour: Boolean): String {
+  val pattern = if (is24Hour) "HH:mm" else "h:mm a"
+  return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(millis))
 }
 
 fun formatDurationHuman(minutes: Int): String {

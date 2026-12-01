@@ -7,9 +7,11 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AllowlistScope
 import com.example.data.DrawerSortMode
+import com.example.data.ScheduleEntity
 import com.example.data.UserPreferencesRepository
 import com.example.data.VaultLockDatabase
 import com.example.data.VaultLockRepository
+import com.example.domain.Weekday
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -273,6 +275,50 @@ class AppUpgradePreservationTest {
       } finally {
         migratedDb.close()
         context.deleteDatabase(dbName)
+      }
+    }
+
+  @Test
+  fun `package update preserves existing schedule enabled states and custom names`() =
+    runBlocking {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val prefsRepo = UserPreferencesRepository(context)
+      val db =
+        Room.inMemoryDatabaseBuilder(context, VaultLockDatabase::class.java)
+          .allowMainThreadQueries()
+          .build()
+      try {
+        val repo = VaultLockRepository(db.vaultLockDao(), prefsRepo)
+        val firstId =
+          repo.upsertSchedule(
+            ScheduleEntity(
+              label = "Sleep Vault",
+              daysMask = Weekday.ALL_DAYS_MASK,
+              startMinutes = 22 * 60,
+              endMinutes = 7 * 60,
+              enabled = true,
+            )
+          )
+        val secondId =
+          repo.upsertSchedule(
+            ScheduleEntity(
+              label = "Deep Work",
+              daysMask = Weekday.WEEKDAYS_MASK,
+              startMinutes = 9 * 60,
+              endMinutes = 12 * 60,
+              enabled = false,
+            )
+          )
+
+        repo.preserveUpgradeOnboardingIfNeeded(context, isPackageUpdatedBroadcast = true)
+
+        val schedules = repo.getAllSchedules().associateBy { it.id }
+        assertEquals("Sleep Vault", schedules[firstId]?.label)
+        assertEquals(true, schedules[firstId]?.enabled)
+        assertEquals("Deep Work", schedules[secondId]?.label)
+        assertEquals(false, schedules[secondId]?.enabled)
+      } finally {
+        db.close()
       }
     }
 }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -89,6 +90,7 @@ fun AllowlistScreen(
   ) -> Unit,
   onVerifyAndDeleteList: (listId: Long, password: String?, onResult: (String?) -> Unit) -> Unit,
   onSetDefaultList: (Long?) -> Unit,
+  onOpenDrawerOrganizer: (Long) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var showCreateDialog by remember { mutableStateOf(false) }
@@ -107,6 +109,7 @@ fun AllowlistScreen(
   Scaffold(
     modifier = modifier.fillMaxSize(),
     containerColor = MaterialTheme.colorScheme.background,
+    contentWindowInsets = WindowInsets(0, 0, 0, 0),
     floatingActionButton = {
       FloatingActionButton(
         onClick = { showCreateDialog = true },
@@ -417,6 +420,7 @@ fun AllowlistScreen(
       usageMillisByPackage = uiState.appUsageMillisByPackage,
       drawerAppConfigs = uiState.drawerAppConfigs,
       hasUsageAccess = uiState.systemStatus.isUsageAccessGranted,
+      onEditDrawerLayout = { listId -> onOpenDrawerOrganizer(listId) },
       onDismiss = { editingList = null },
       onSave = { name, isBlocklistMode, selectedPackages, setAsDefault ->
         editingList = null

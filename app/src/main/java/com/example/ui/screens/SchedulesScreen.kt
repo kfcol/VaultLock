@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -68,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,6 +84,7 @@ import com.example.domain.Weekday
 import com.example.domain.formatDurationCompact
 import com.example.domain.formatDurationHuman
 import com.example.domain.formatMinutesAsTime
+import com.example.domain.resolveIs24Hour
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AppListEditorDialog
 import com.example.ui.components.AppListPickerDialog
@@ -142,8 +145,11 @@ fun SchedulesScreen(
   onSetWarnZeroAllowedApps: (Boolean) -> Unit,
   onOpenSetup: () -> Unit,
   onOpenAdvancedSettings: () -> Unit,
+  onOpenDrawerOrganizer: (Long) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
+  val is24Hour = resolveIs24Hour(context, uiState.preferences.timeFormatPreference)
   var editingSchedule by remember { mutableStateOf<ScheduleEntity?>(null) }
   var showEditor by remember { mutableStateOf(false) }
   var showEnableMultiDayDialog by remember { mutableStateOf(false) }
@@ -161,12 +167,18 @@ fun SchedulesScreen(
   Scaffold(
     modifier = modifier.fillMaxSize(),
     containerColor = MaterialTheme.colorScheme.background,
+    contentWindowInsets = WindowInsets(0, 0, 0, 0),
     floatingActionButton = {
       FloatingActionButton(
         onClick = {
+          val defaultLabel =
+            LockEvaluator.resolveUniqueScheduleName(
+              rawName = "Schedule",
+              existingSchedules = uiState.schedules,
+            )
           editingSchedule =
             ScheduleEntity(
-              label = "Sleep Vault",
+              label = defaultLabel,
               daysMask = Weekday.ALL_DAYS_MASK,
               startMinutes = 22 * 60,
               endMinutes = 7 * 60,
@@ -326,6 +338,7 @@ fun SchedulesScreen(
               isActiveNow = isActiveNow,
               isMultiDayDisabled = isMultiDayDisabled,
               resolvedListInfo = resolvedInfo,
+              is24Hour = is24Hour,
               onClick = {
                 if (isMultiDayDisabled) {
                   showEnableMultiDayDialog = true
@@ -403,7 +416,7 @@ fun SchedulesScreen(
       title = { Text("Active Schedule Locked") },
       text = {
         Text(
-          "\"${blockedDeleteTarget.label.ifBlank { "Focus Schedule" }}\" is currently active and cannot be deleted while running.\n\nTurn the schedule off first, then delete it."
+          "\"${blockedDeleteTarget.label.ifBlank { "Schedule" }}\" is currently active and cannot be deleted while running.\n\nTurn the schedule off first, then delete it."
         )
       },
       confirmButton = {
@@ -435,8 +448,13 @@ fun SchedulesScreen(
       drawerAppConfigs = uiState.drawerAppConfigs,
       hasUsageAccess = uiState.systemStatus.isUsageAccessGranted,
       allowExtendedLockDuration = uiState.preferences.allowExtendedLockDuration,
+      is24Hour = is24Hour,
       requiresPasswordToSave = isEditingActive && requiresPasswordForActiveSchedule,
       onOpenSettings = onOpenAdvancedSettings,
+      onOpenDrawerOrganizer = { listId ->
+        showEditor = false
+        onOpenDrawerOrganizer(listId)
+      },
       onCreateAppList = onCreateAppList,
       onRequestListUpdate = { listId, name, isBlocklistMode, packages, setAsDefault, needsPassword ->
         if (needsPassword) {
@@ -491,13 +509,13 @@ fun SchedulesScreen(
         is SchedulePasswordGate.ToggleOff ->
           Triple(
             "Turn Off Active Schedule",
-            "\"${gate.schedule.label.ifBlank { "Focus Schedule" }}\" is currently active. Enter your deactivation password to turn it off.",
+            "\"${gate.schedule.label.ifBlank { "Schedule" }}\" is currently active. Enter your deactivation password to turn it off.",
             "Turn Off",
           )
         is SchedulePasswordGate.SaveEdit ->
           Triple(
             "Modify Active Schedule",
-            "\"${gate.updated.label.ifBlank { "Focus Schedule" }}\" is currently active. Enter your deactivation password to save changes.",
+            "\"${gate.updated.label.ifBlank { "Schedule" }}\" is currently active. Enter your deactivation password to save changes.",
             "Save Changes",
           )
         is SchedulePasswordGate.UpdateList ->
@@ -602,7 +620,7 @@ fun SchedulesScreen(
       actionSummary =
         when (firstAction) {
           is PendingFirstScheduleAction.Save ->
-            "Activate schedule \"${firstAction.schedule.label.ifBlank { "Focus Schedule" }}\""
+            "Activate schedule \"${firstAction.schedule.label.ifBlank { "Schedule" }}\""
           is PendingFirstScheduleAction.Enable -> "Enable Lock Schedule"
         },
       allowedCount = resolvedInfo?.appCount ?: 0,
@@ -634,6 +652,7 @@ private fun ScheduleCard(
   isActiveNow: Boolean,
   isMultiDayDisabled: Boolean,
   resolvedListInfo: ResolvedScheduleListInfo,
+  is24Hour: Boolean,
   onClick: () -> Unit,
   onToggle: (Boolean) -> Unit,
   onDelete: () -> Unit,
@@ -680,7 +699,7 @@ private fun ScheduleCard(
           verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
           Text(
-            text = schedule.label.ifBlank { "Focus Schedule" },
+            text = schedule.label.ifBlank { "Schedule" },
             style = MaterialTheme.typography.titleMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -775,7 +794,7 @@ private fun ScheduleCard(
       ) {
         SingleLineFitText(
           text =
-            "${formatMinutesAsTime(schedule.startMinutes)} → ${formatMinutesAsTime(schedule.endMinutes)}",
+            "${formatMinutesAsTime(schedule.startMinutes, is24Hour)} → ${formatMinutesAsTime(schedule.endMinutes, is24Hour)}",
           style = MaterialTheme.typography.titleLarge,
           color =
             if (effectivelyEnabled) MaterialTheme.colorScheme.onSurface
@@ -969,25 +988,29 @@ private fun ScheduleEditorDialog(
   drawerAppConfigs: Map<String, com.example.data.DrawerAppConfigEntity>,
   hasUsageAccess: Boolean,
   allowExtendedLockDuration: Boolean,
+  is24Hour: Boolean,
   requiresPasswordToSave: Boolean,
   onOpenSettings: () -> Unit,
+  onOpenDrawerOrganizer: (Long) -> Unit,
   onCreateAppList: (String, Boolean, Set<String>, Boolean, (Long) -> Unit) -> Unit,
   onRequestListUpdate: (Long, String, Boolean, Set<String>, Boolean, Boolean) -> Unit,
   onDismiss: () -> Unit,
   onSave: (ScheduleEntity) -> Unit,
 ) {
-  var label by remember { mutableStateOf(initial.label) }
-  var daysMask by remember { mutableIntStateOf(initial.daysMask) }
-  var startMinutes by remember { mutableIntStateOf(initial.startMinutes) }
-  var endMinutes by remember { mutableIntStateOf(initial.endMinutes) }
+  var label by remember(initial.id) { mutableStateOf(initial.label) }
+  var daysMask by remember(initial.id) { mutableIntStateOf(initial.daysMask) }
+  var startMinutes by remember(initial.id) { mutableIntStateOf(initial.startMinutes) }
+  var endMinutes by remember(initial.id) { mutableIntStateOf(initial.endMinutes) }
   var extraDays by remember(initial.id) {
     mutableIntStateOf(
       if (allowExtendedLockDuration) initial.extraDays.coerceIn(0, MAX_SCHEDULE_EXTRA_DAYS)
       else 0
     )
   }
-  var lockAtStart by remember { mutableStateOf(initial.lockAtStart) }
-  var reminderMinutesBefore by remember { mutableIntStateOf(initial.reminderMinutesBefore.coerceIn(0, 120)) }
+  var lockAtStart by remember(initial.id) { mutableStateOf(initial.lockAtStart) }
+  var reminderMinutesBefore by remember(initial.id) {
+    mutableIntStateOf(initial.reminderMinutesBefore.coerceIn(0, 120))
+  }
   var selectedListId by remember(initial.id) { mutableStateOf(initial.appListId) }
   var pickingStart by remember { mutableStateOf<Boolean?>(null) }
 
@@ -1052,7 +1075,7 @@ private fun ScheduleEditorDialog(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
               SingleLineFitText("Start", style = MaterialTheme.typography.labelSmall)
               SingleLineFitText(
-                formatMinutesAsTime(startMinutes),
+                formatMinutesAsTime(startMinutes, is24Hour),
                 style = MaterialTheme.typography.titleMedium,
               )
             }
@@ -1065,7 +1088,7 @@ private fun ScheduleEditorDialog(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
               SingleLineFitText("End", style = MaterialTheme.typography.labelSmall)
               SingleLineFitText(
-                formatMinutesAsTime(endMinutes),
+                formatMinutesAsTime(endMinutes, is24Hour),
                 style = MaterialTheme.typography.titleMedium,
               )
             }
@@ -1074,7 +1097,8 @@ private fun ScheduleEditorDialog(
 
         if (startMinutes > endMinutes && extraDays == 0) {
           Text(
-            text = "Crosses midnight: active until ${formatMinutesAsTime(endMinutes)} the following morning.",
+            text =
+              "Crosses midnight: active until ${formatMinutesAsTime(endMinutes, is24Hour)} the following morning.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.primary,
           )
@@ -1428,7 +1452,7 @@ private fun ScheduleEditorDialog(
         onClick = {
           onSave(
             initial.copy(
-              label = label.trim().ifBlank { "Focus Schedule" },
+              label = label.trim().ifBlank { "Schedule" },
               daysMask = if (daysMask == 0) Weekday.ALL_DAYS_MASK else daysMask,
               startMinutes = startMinutes,
               endMinutes = endMinutes,
@@ -1517,6 +1541,10 @@ private fun ScheduleEditorDialog(
       usageMillisByPackage = usageMillisByPackage,
       drawerAppConfigs = drawerAppConfigs,
       hasUsageAccess = hasUsageAccess,
+      onEditDrawerLayout = { listId ->
+        editingList = null
+        onOpenDrawerOrganizer(listId)
+      },
       onDismiss = { editingList = null },
       onSave = { name, isBlocklistMode, packages, setAsDefault ->
         editingList = null
@@ -1539,7 +1567,7 @@ private fun ScheduleEditorDialog(
       rememberTimePickerState(
         initialHour = initialMin / 60,
         initialMinute = initialMin % 60,
-        is24Hour = false,
+        is24Hour = is24Hour,
       )
     AlertDialog(
       onDismissRequest = { pickingStart = null },

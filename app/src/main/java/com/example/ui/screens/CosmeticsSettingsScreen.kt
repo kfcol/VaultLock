@@ -5,6 +5,9 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.graphics.drawable.Icon
 import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -50,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,7 +69,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.DrawerAccessMode
 import com.example.data.DrawerSortMode
 import com.example.domain.AppThemeOption
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
@@ -86,6 +90,7 @@ import com.example.ui.theme.WarmBedtimeAmber
 import com.example.ui.theme.WarmBedtimeBg
 import com.example.ui.widget.CompactLockWidgetProvider
 import com.example.ui.widget.WideLockWidgetProvider
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -93,7 +98,7 @@ fun CosmeticsSettingsScreen(
   uiState: VaultLockUiState,
   onBack: () -> Unit,
   onSetDrawerSortMode: (DrawerSortMode) -> Unit,
-  onSetDrawerAccessMode: (DrawerAccessMode) -> Unit,
+  onSetFloatingDrawerButtonEnabled: (Boolean) -> Unit,
   onOpenDrawerOrganizer: () -> Unit,
   onSetAppTheme: (AppThemeOption) -> Unit,
   onSetFollowSystemTheme: (Boolean) -> Unit,
@@ -101,6 +106,8 @@ fun CosmeticsSettingsScreen(
   onRemoveCustomDurationPreset: (Int) -> Unit,
   onResetCustomDurationPresets: () -> Unit,
   onShowMessage: (String) -> Unit,
+  scrollTo: String? = null,
+  onNotifySettingsSaved: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -120,21 +127,59 @@ fun CosmeticsSettingsScreen(
     }
 
   var showAddPresetDialog by remember { mutableStateOf(false) }
+  var modifiedSettings by remember { mutableStateOf(false) }
+  val listState = rememberLazyListState()
+  var highlightedId by remember { mutableStateOf<String?>(null) }
+
+  val handleBack = {
+    if (modifiedSettings) {
+      onNotifySettingsSaved()
+    }
+    onBack()
+  }
+
+  BackHandler(onBack = handleBack)
+
+  LaunchedEffect(scrollTo) {
+    if (!scrollTo.isNullOrBlank()) {
+      val cardIndex =
+        when (scrollTo) {
+          "drawer_layout", "floating_drawer_button" -> 1
+          "app_theme" -> 2
+          "quick_tile_widgets" -> 3
+          "quick_lock_presets" -> 4
+          else -> -1
+        }
+      if (cardIndex >= 0) {
+        val scrollOffset = if (scrollTo == "floating_drawer_button") 160 else 0
+        listState.animateScrollToItem(cardIndex, scrollOffset)
+        highlightedId = scrollTo
+      }
+    }
+  }
+
+  LaunchedEffect(highlightedId) {
+    if (highlightedId != null) {
+      delay(1600L)
+      highlightedId = null
+    }
+  }
 
   Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
+      state = listState,
       modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
       contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      item(contentType = "top_bar") {
+      item(key = "top_bar", contentType = "top_bar") {
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           IconButton(
-            onClick = onBack,
+            onClick = handleBack,
             modifier = Modifier.testTag("cosmetics_back_button"),
           ) {
             Icon(
@@ -158,12 +203,21 @@ fun CosmeticsSettingsScreen(
       }
 
       // 1. Notification Drawer Layout
-      item(contentType = "drawer_customization_card") {
+      item(key = "drawer_layout", contentType = "drawer_customization_card") {
         val allowlistCount = uiState.appLists.count { !it.isBlocklistMode }
+        val isDrawerHighlighted = highlightedId == "drawer_layout"
+        val drawerBorderColor by
+          animateColorAsState(
+            targetValue =
+              if (isDrawerHighlighted) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(220),
+            label = "cosmetics_drawer_border",
+          )
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          border = BorderStroke(if (isDrawerHighlighted) 2.dp else 1.dp, drawerBorderColor),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
@@ -207,6 +261,7 @@ fun CosmeticsSettingsScreen(
               checked = sortMode == DrawerSortMode.MOST_USED,
               testTag = "settings_auto_sort_drawer_switch",
               onCheckedChange = { enabled ->
+                modifiedSettings = true
                 onSetDrawerSortMode(if (enabled) DrawerSortMode.MOST_USED else DrawerSortMode.CUSTOM)
               },
             )
@@ -232,54 +287,37 @@ fun CosmeticsSettingsScreen(
               color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
             )
 
-            val accessMode = uiState.preferences.drawerAccessMode
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-              Text(
-                text = "Drawer Access",
-                style = MaterialTheme.typography.titleSmall,
-              )
-              Text(
-                text =
-                  when (accessMode) {
-                    DrawerAccessMode.NOTIFICATION_ONLY ->
-                      "Shows the Allowed Apps shortcut inside your active lock notification (default)."
-                    DrawerAccessMode.FLOATING_BUTTON_ONLY ->
-                      "Hides the drawer notification shortcut and shows a draggable floating button during allowlist locks (hidden on blocklists)."
-                    DrawerAccessMode.BOTH ->
-                      "Shows both the lock notification shortcut and a draggable floating drawer button during allowlist locks (hidden on blocklists)."
-                  },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-              FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
-                DrawerAccessMode.entries.forEach { mode ->
-                  FilterChip(
-                    selected = accessMode == mode,
-                    onClick = { onSetDrawerAccessMode(mode) },
-                    label = { Text(mode.displayLabel) },
-                    colors =
-                      FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                      ),
-                    modifier = Modifier.testTag("drawer_access_${mode.storageKey}_chip"),
-                  )
-                }
-              }
-            }
+            SettingsToggleRow(
+              title = "Floating Drawer Button",
+              subtitle =
+                "Off by default. Shows a draggable floating Allowed Apps button during allowlist locks (hidden on blocklists). Drag to × or use the drawer switch to hide temporarily until your next lock or schedule.",
+              checked = uiState.preferences.floatingDrawerButtonEnabled,
+              testTag = "toggle_floating_drawer_button",
+              highlight = highlightedId == "floating_drawer_button",
+              onCheckedChange = { enabled ->
+                modifiedSettings = true
+                onSetFloatingDrawerButtonEnabled(enabled)
+              },
+            )
           }
         }
       }
 
       // 2. App Theme
-      item(contentType = "app_theme_card") {
+      item(key = "app_theme", contentType = "app_theme_card") {
+        val isThemeHighlighted = highlightedId == "app_theme"
+        val themeBorderColor by
+          animateColorAsState(
+            targetValue =
+              if (isThemeHighlighted) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(220),
+            label = "cosmetics_theme_border",
+          )
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          border = BorderStroke(if (isThemeHighlighted) 2.dp else 1.dp, themeBorderColor),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
@@ -326,7 +364,10 @@ fun CosmeticsSettingsScreen(
                 },
               checked = followSystemTheme,
               testTag = "toggle_follow_system_theme",
-              onCheckedChange = onSetFollowSystemTheme,
+              onCheckedChange = {
+                modifiedSettings = true
+                onSetFollowSystemTheme(it)
+              },
             )
 
             FlowRow(
@@ -345,7 +386,10 @@ fun CosmeticsSettingsScreen(
                     AppThemeOption.AMOLED -> AmoledBg to ElectricBlue
                   }
                 Surface(
-                  onClick = { onSetAppTheme(option) },
+                  onClick = {
+                    modifiedSettings = true
+                    onSetAppTheme(option)
+                  },
                   shape = RoundedCornerShape(14.dp),
                   color =
                     if (isSelected) MaterialTheme.colorScheme.primaryContainer
@@ -411,11 +455,20 @@ fun CosmeticsSettingsScreen(
       }
 
       // 3. Quick Settings Tile & Home Screen Widgets
-      item(contentType = "shortcuts_widgets_card") {
+      item(key = "quick_tile_widgets", contentType = "shortcuts_widgets_card") {
+        val isTilesHighlighted = highlightedId == "quick_tile_widgets"
+        val tilesBorderColor by
+          animateColorAsState(
+            targetValue =
+              if (isTilesHighlighted) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(220),
+            label = "cosmetics_tiles_border",
+          )
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          border = BorderStroke(if (isTilesHighlighted) 2.dp else 1.dp, tilesBorderColor),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
@@ -518,11 +571,20 @@ fun CosmeticsSettingsScreen(
       }
 
       // 4. Quick Lock Presets
-      item(contentType = "quick_presets_card") {
+      item(key = "quick_lock_presets", contentType = "quick_presets_card") {
+        val isPresetsHighlighted = highlightedId == "quick_lock_presets"
+        val presetsBorderColor by
+          animateColorAsState(
+            targetValue =
+              if (isPresetsHighlighted) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(220),
+            label = "cosmetics_presets_border",
+          )
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          border = BorderStroke(if (isPresetsHighlighted) 2.dp else 1.dp, presetsBorderColor),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
@@ -581,7 +643,10 @@ fun CosmeticsSettingsScreen(
               customPresets.forEach { presetMins ->
                 InputChip(
                   selected = false,
-                  onClick = { onRemoveCustomDurationPreset(presetMins) },
+                  onClick = {
+                    modifiedSettings = true
+                    onRemoveCustomDurationPreset(presetMins)
+                  },
                   label = { Text(formatDurationCompact(presetMins)) },
                   trailingIcon = {
                     Icon(
@@ -612,7 +677,7 @@ fun CosmeticsSettingsScreen(
         }
       }
 
-      item(contentType = "bottom_spacer") { Spacer(Modifier.height(16.dp)) }
+      item(key = "bottom_spacer", contentType = "bottom_spacer") { Spacer(Modifier.height(16.dp)) }
     }
   }
 
@@ -621,6 +686,7 @@ fun CosmeticsSettingsScreen(
       allowExtendedDays = allowExtendedDuration,
       onDismiss = { showAddPresetDialog = false },
       onAdd = { mins ->
+        modifiedSettings = true
         onAddCustomDurationPreset(mins)
         showAddPresetDialog = false
       },

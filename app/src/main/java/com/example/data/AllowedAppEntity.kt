@@ -23,6 +23,17 @@ enum class BlocklistBlockAction(val storageKey: String, val displayLabel: String
   }
 }
 
+enum class TimeFormatPreference(val storageKey: String, val displayLabel: String) {
+  SYSTEM("SYSTEM", "Phone Setting"),
+  H12("H12", "12-Hour (AM/PM)"),
+  H24("H24", "24-Hour (Military)");
+
+  companion object {
+    fun fromStorageKey(key: String?): TimeFormatPreference =
+      entries.firstOrNull { it.storageKey == key } ?: SYSTEM
+  }
+}
+
 enum class DrawerAccessMode(val storageKey: String, val displayLabel: String) {
   NOTIFICATION_ONLY("NOTIFICATION_ONLY", "Notification Only"),
   FLOATING_BUTTON_ONLY("FLOATING_BUTTON_ONLY", "Floating Button Only"),

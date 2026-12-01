@@ -5,8 +5,10 @@ import com.example.data.AppFilterMode
 import com.example.data.AppListEntity
 import com.example.data.LockSessionEntity
 import com.example.data.ScheduleEntity
+import com.example.data.TimeFormatPreference
 import com.example.domain.LockEvaluator
 import com.example.domain.Weekday
+import com.example.domain.formatMinutesAsTime
 import java.util.Calendar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -542,9 +544,9 @@ class LockEvaluatorTest {
   }
 
   @Test
-  fun changelogCatalogIncludesUpdate16AsLatestAndDefaultsMatchRequirements() {
+  fun changelogCatalogIncludesUpdate17AsLatestAndDefaultsMatchRequirements() {
     val latest = com.example.domain.ChangelogCatalog.entries.first()
-    assertEquals("Update 16", latest.versionLabel)
+    assertEquals("Update 17", latest.versionLabel)
     assertTrue(latest.isLatest)
     assertTrue(latest.highlights.isNotEmpty())
     assertEquals(
@@ -556,13 +558,19 @@ class LockEvaluatorTest {
         endMinutes = 17 * 60,
       ).reminderMinutesBefore,
     )
+    val defaultPrefs = com.example.data.VaultLockPreferences()
+    assertFalse(defaultPrefs.floatingDrawerButtonEnabled)
+    assertFalse(defaultPrefs.allowUnprotectedBlockedPopupDeactivate)
+    assertEquals(TimeFormatPreference.SYSTEM, defaultPrefs.timeFormatPreference)
+    assertEquals(14, defaultPrefs.usageBaselineWindowDays)
+    assertEquals(0L, defaultPrefs.usageTrackingResetAtMillis)
     assertEquals(
       com.example.data.BlocklistBlockAction.FULLSCREEN_POPUP,
       com.example.data.BlocklistBlockAction.fromStorageKey(null),
     )
     assertEquals(
       com.example.data.BlocklistBlockAction.FULLSCREEN_POPUP,
-      com.example.data.VaultLockPreferences().blocklistBlockAction,
+      defaultPrefs.blocklistBlockAction,
     )
     assertEquals(
       com.example.data.DrawerAccessMode.NOTIFICATION_ONLY,
@@ -570,7 +578,7 @@ class LockEvaluatorTest {
     )
     assertEquals(
       com.example.data.DrawerAccessMode.NOTIFICATION_ONLY,
-      com.example.data.VaultLockPreferences().drawerAccessMode,
+      defaultPrefs.drawerAccessMode,
     )
     assertTrue(com.example.data.DrawerAccessMode.NOTIFICATION_ONLY.showsNotificationDrawerShortcut)
     assertFalse(com.example.data.DrawerAccessMode.NOTIFICATION_ONLY.showsFloatingButton)
@@ -578,6 +586,84 @@ class LockEvaluatorTest {
     assertTrue(com.example.data.DrawerAccessMode.FLOATING_BUTTON_ONLY.showsFloatingButton)
     assertTrue(com.example.data.DrawerAccessMode.BOTH.showsNotificationDrawerShortcut)
     assertTrue(com.example.data.DrawerAccessMode.BOTH.showsFloatingButton)
+  }
+
+  @Test
+  fun resolveUniqueScheduleNameNumbersBlankAndDuplicateCustomNames() {
+    val existing =
+      listOf(
+        ScheduleEntity(
+          id = 1L,
+          label = "Schedule",
+          daysMask = Weekday.ALL_DAYS_MASK,
+          startMinutes = 9 * 60,
+          endMinutes = 17 * 60,
+        ),
+        ScheduleEntity(
+          id = 2L,
+          label = "Schedule (2)",
+          daysMask = Weekday.ALL_DAYS_MASK,
+          startMinutes = 9 * 60,
+          endMinutes = 17 * 60,
+        ),
+        ScheduleEntity(
+          id = 3L,
+          label = "Work",
+          daysMask = Weekday.WEEKDAYS_MASK,
+          startMinutes = 9 * 60,
+          endMinutes = 17 * 60,
+        ),
+      )
+
+    assertEquals(
+      "Schedule (3)",
+      LockEvaluator.resolveUniqueScheduleName("", existing),
+    )
+    assertEquals(
+      "schedule (3)",
+      LockEvaluator.resolveUniqueScheduleName("schedule", existing),
+    )
+    assertEquals(
+      "Work (2)",
+      LockEvaluator.resolveUniqueScheduleName("Work", existing),
+    )
+    assertEquals(
+      "work (2)",
+      LockEvaluator.resolveUniqueScheduleName("work", existing),
+    )
+    assertEquals(
+      "Work",
+      LockEvaluator.resolveUniqueScheduleName("Work", existing, excludeScheduleId = 3L),
+    )
+    assertEquals(
+      "Deep Study",
+      LockEvaluator.resolveUniqueScheduleName("Deep Study", existing),
+    )
+  }
+
+  @Test
+  fun formatMinutesAsTimeAndScheduleUntilSupport12hAnd24h() {
+    assertEquals("12:00 AM", formatMinutesAsTime(0, is24Hour = false))
+    assertEquals("00:00", formatMinutesAsTime(0, is24Hour = true))
+    assertEquals("9:05 PM", formatMinutesAsTime(21 * 60 + 5, is24Hour = false))
+    assertEquals("21:05", formatMinutesAsTime(21 * 60 + 5, is24Hour = true))
+
+    val schedule =
+      ScheduleEntity(
+        id = 10L,
+        label = "Evening",
+        daysMask = Weekday.ALL_DAYS_MASK,
+        startMinutes = 19 * 60,
+        endMinutes = 21 * 60 + 30,
+      )
+    assertEquals(
+      "Until 9:30 PM",
+      LockEvaluator.formatScheduleActiveUntilLabel(schedule, is24Hour = false),
+    )
+    assertEquals(
+      "Until 21:30",
+      LockEvaluator.formatScheduleActiveUntilLabel(schedule, is24Hour = true),
+    )
   }
 
   @Test

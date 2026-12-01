@@ -56,6 +56,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -326,6 +327,8 @@ private fun AllowedDrawerContent(
 
   val preferences by
     app.repository.preferencesFlow.collectAsStateWithLifecycle(initialValue = VaultLockPreferences())
+  val floatingButtonTempHidden by
+    ScreenLockController.floatingButtonTempHiddenFlow.collectAsStateWithLifecycle()
   val allAppLists by
     app.repository.observeAppLists().collectAsStateWithLifecycle(initialValue = emptyList())
   val allDrawerFolders by
@@ -682,6 +685,49 @@ private fun AllowedDrawerContent(
             Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(8.dp))
             SingleLineFitText("Deactivate All Locks & Schedules")
+          }
+        }
+
+        if (
+          preferences.floatingDrawerButtonEnabled &&
+            !activeState.isBlocklistMode &&
+            !isPreviewMode
+        ) {
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(
+                modifier = Modifier.weight(1f).padding(end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                Text(
+                  text = "Floating Button",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Medium,
+                )
+                Text(
+                  text = "Hide for this lock only — returns on next lock or schedule",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Switch(
+                checked = !floatingButtonTempHidden,
+                onCheckedChange = { visible ->
+                  ScreenLockController.setFloatingButtonTempHidden(!visible)
+                  VaultLockAccessibilityService.requestFloatingButtonSync()
+                },
+                modifier = Modifier.testTag("drawer_floating_button_toggle"),
+              )
+            }
           }
         }
 

@@ -24,6 +24,8 @@ enum class UsageComparisonStatus {
 data class UsageComparisonReport(
   val status: UsageComparisonStatus = UsageComparisonStatus.PERMISSION_REQUIRED,
   val selectedRangeDays: Int = 7,
+  val baselineWindowDays: Int = 14,
+  val trackingResetAtMillis: Long = 0L,
   val totalRangeUsageMillis: Long = 0L,
   val appShares: List<AppUsageShare> = emptyList(),
   val beforeDailyAverageMillis: Long? = null,
@@ -69,10 +71,14 @@ object UsageStatsTracker {
     onPersistBaseline: suspend (dailyUsageMillis: Long, recordedAtMillis: Long) -> Unit,
   ): UsageComparisonReport =
     withContext(Dispatchers.IO) {
+      val baselineWindowDays = preferences.usageBaselineWindowDays.coerceIn(1, 30)
+      val resetAtMillis = preferences.usageTrackingResetAtMillis.coerceAtLeast(0L)
       if (!PermissionStatusHelper.hasUsageAccess(context)) {
         return@withContext UsageComparisonReport(
           status = UsageComparisonStatus.PERMISSION_REQUIRED,
           selectedRangeDays = rangeDays,
+          baselineWindowDays = baselineWindowDays,
+          trackingResetAtMillis = resetAtMillis,
         )
       }
 
@@ -80,6 +86,8 @@ object UsageStatsTracker {
         ?: return@withContext UsageComparisonReport(
           status = UsageComparisonStatus.PERMISSION_REQUIRED,
           selectedRangeDays = rangeDays,
+          baselineWindowDays = baselineWindowDays,
+          trackingResetAtMillis = resetAtMillis,
         )
 
       val now = System.currentTimeMillis()
@@ -88,9 +96,10 @@ object UsageStatsTracker {
         runCatching {
           pm.getPackageInfo(context.packageName, 0).firstInstallTime
         }.getOrDefault(now)
+      val trackingAnchorMillis = maxOf(installTime, resetAtMillis)
 
       // 1. App breakdown for selected range (1 = since local midnight, 7 = last 7d, 30 = last 30d)
-      val rangeStart =
+      val rawRangeStart =
         if (rangeDays <= 1) {
           Calendar.getInstance().apply {
             timeInMillis = now
@@ -102,6 +111,8 @@ object UsageStatsTracker {
         } else {
           now - rangeDays * ONE_DAY_MILLIS
         }
+      val rangeStart =
+        if (resetAtMillis > 0L) maxOf(rawRangeStart, resetAtMillis) else rawRangeStart
 
       val aggregatedMap =
         runCatching { usm.queryAndAggregateUsageStats(rangeStart, now) }.getOrNull().orEmpty()
@@ -140,17 +151,17 @@ object UsageStatsTracker {
       var baselineDailyMs: Long? =
         preferences.baselineDailyUsageMillis.takeIf { it > 0L }
 
-      if (baselineDailyMs == null && installTime < now) {
-        val preInstallEnd = installTime
-        val preInstallStart = preInstallEnd - (14L * ONE_DAY_MILLIS)
+      if (baselineDailyMs == null && trackingAnchorMillis < now) {
+        val preAnchorEnd = trackingAnchorMillis
+        val preAnchorStart = preAnchorEnd - (baselineWindowDays.toLong() * ONE_DAY_MILLIS)
         val preDailyBuckets =
           runCatching {
-            usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, preInstallStart, preInstallEnd)
+            usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, preAnchorStart, preAnchorEnd)
           }.getOrNull().orEmpty()
 
         val activePreDays = HashMap<String, Long>()
         for (bucket in preDailyBuckets) {
-          if (bucket.lastTimeStamp > preInstallEnd || bucket.totalTimeInForeground <= 0L) continue
+          if (bucket.lastTimeStamp > preAnchorEnd || bucket.totalTimeInForeground <= 0L) continue
           if (bucket.packageName == context.packageName) continue
           if (!isUserFacingApp(pm, bucket.packageName)) continue
           val key = FocusStatsCalculator.dayKeyForMillis(bucket.firstTimeStamp)
@@ -165,9 +176,9 @@ object UsageStatsTracker {
         }
       }
 
-      // Compute post-install daily usage average (up to last 14 days since install)
-      val daysSinceInstall = ((now - installTime).coerceAtLeast(0L) / ONE_DAY_MILLIS).toInt()
-      val postStart = maxOf(installTime, now - (14L * ONE_DAY_MILLIS))
+      // Compute post-anchor daily usage average (up to baselineWindowDays or 14d since anchor)
+      val daysSinceAnchor = ((now - trackingAnchorMillis).coerceAtLeast(0L) / ONE_DAY_MILLIS).toInt()
+      val postStart = maxOf(trackingAnchorMillis, now - (14L * ONE_DAY_MILLIS))
       val postBuckets =
         runCatching {
           usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, postStart, now)
@@ -175,7 +186,7 @@ object UsageStatsTracker {
 
       val activePostDays = HashMap<String, Long>()
       for (bucket in postBuckets) {
-        if (bucket.firstTimeStamp < installTime || bucket.totalTimeInForeground <= 0L) continue
+        if (bucket.firstTimeStamp < trackingAnchorMillis || bucket.totalTimeInForeground <= 0L) continue
         if (bucket.packageName == context.packageName) continue
         if (!isUserFacingApp(pm, bucket.packageName)) continue
         val key = FocusStatsCalculator.dayKeyForMillis(bucket.firstTimeStamp)
@@ -194,30 +205,34 @@ object UsageStatsTracker {
 
       if (baselineDailyMs != null && afterDailyMs != null) {
         val dailySaved = baselineDailyMs - afterDailyMs
-        val effectiveDays = maxOf(1, daysSinceInstall)
+        val effectiveDays = maxOf(1, daysSinceAnchor)
         val totalSaved = dailySaved * effectiveDays
         UsageComparisonReport(
           status = UsageComparisonStatus.COMPARISON_READY,
           selectedRangeDays = rangeDays,
+          baselineWindowDays = baselineWindowDays,
+          trackingResetAtMillis = resetAtMillis,
           totalRangeUsageMillis = totalRangeUsage,
           appShares = shares,
           beforeDailyAverageMillis = baselineDailyMs,
           afterDailyAverageMillis = afterDailyMs,
           dailySavedMillis = dailySaved,
           estimatedTotalSavedMillis = totalSaved,
-          daysSinceInstall = daysSinceInstall,
-          installTimeMillis = installTime,
+          daysSinceInstall = daysSinceAnchor,
+          installTimeMillis = trackingAnchorMillis,
         )
       } else {
         UsageComparisonReport(
           status = UsageComparisonStatus.INSUFFICIENT_PRE_INSTALL_DATA,
           selectedRangeDays = rangeDays,
+          baselineWindowDays = baselineWindowDays,
+          trackingResetAtMillis = resetAtMillis,
           totalRangeUsageMillis = totalRangeUsage,
           appShares = shares,
           beforeDailyAverageMillis = baselineDailyMs,
           afterDailyAverageMillis = afterDailyMs,
-          daysSinceInstall = daysSinceInstall,
-          installTimeMillis = installTime,
+          daysSinceInstall = daysSinceAnchor,
+          installTimeMillis = trackingAnchorMillis,
         )
       }
     }
