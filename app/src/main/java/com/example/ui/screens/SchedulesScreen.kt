@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,10 +61,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,11 +91,13 @@ import com.example.domain.resolveIs24Hour
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AppListEditorDialog
 import com.example.ui.components.AppListPickerDialog
+import com.example.ui.components.BackToTopButton
 import com.example.ui.components.FirstLockSafetyDialog
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
 import com.example.ui.components.ZeroAllowedAppsWarningDialog
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private sealed interface PendingFirstScheduleAction {
@@ -199,11 +204,23 @@ fun SchedulesScreen(
       }
     },
   ) { innerPadding ->
+    val scheduleListState = rememberLazyListState()
+    val scheduleScope = rememberCoroutineScope()
+    val showBackToTop by remember(uiState.schedules.size) {
+      derivedStateOf {
+        uiState.schedules.size >= 5 &&
+          (scheduleListState.firstVisibleItemIndex >= 2 ||
+            (scheduleListState.firstVisibleItemIndex >= 1 &&
+              scheduleListState.firstVisibleItemScrollOffset > 220))
+      }
+    }
+
     Box(
       modifier = Modifier.fillMaxSize().padding(innerPadding),
       contentAlignment = Alignment.TopCenter,
     ) {
       LazyColumn(
+        state = scheduleListState,
         modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -378,6 +395,12 @@ fun SchedulesScreen(
 
         item(contentType = "spacer") { Spacer(Modifier.height(72.dp)) }
       }
+
+      BackToTopButton(
+        visible = showBackToTop,
+        onClick = { scheduleScope.launch { scheduleListState.animateScrollToItem(0) } },
+        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+      )
     }
   }
 
@@ -1514,6 +1537,13 @@ private fun ScheduleEditorDialog(
       usageMillisByPackage = usageMillisByPackage,
       drawerAppConfigs = drawerAppConfigs,
       hasUsageAccess = hasUsageAccess,
+      onCreateAndEditDrawerLayout = { name, isBlocklistMode, packages, setAsDefault ->
+        showCreateListEditor = false
+        onCreateAppList(name, isBlocklistMode, packages, setAsDefault) { newId ->
+          selectedListId = newId
+          onOpenDrawerOrganizer(newId)
+        }
+      },
       onDismiss = { showCreateListEditor = false },
       onSave = { name, isBlocklistMode, packages, setAsDefault ->
         showCreateListEditor = false

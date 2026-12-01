@@ -344,9 +344,6 @@ fun StatsScreen(
               )
             } else {
               summary.scheduleConsistencies.forEach { item ->
-                val progress =
-                  (item.daysConsistent.toFloat() / item.nextMilestoneDays.coerceAtLeast(1).toFloat())
-                    .coerceIn(0.06f, 1f)
                 Surface(
                   shape = RoundedCornerShape(12.dp),
                   color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -392,30 +389,6 @@ fun StatsScreen(
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                      Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                      ) {
-                        Text(
-                          text = "Next: ${item.nextMilestoneTitle}",
-                          style = MaterialTheme.typography.labelSmall,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                          text = "${item.daysConsistent}/${item.nextMilestoneDays}d",
-                          style = MaterialTheme.typography.labelSmall,
-                          fontWeight = FontWeight.SemiBold,
-                          color = MaterialTheme.colorScheme.secondary,
-                        )
-                      }
-                      LinearProgressIndicator(
-                        progress = { progress },
-                        color = MaterialTheme.colorScheme.secondary,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-                      )
-                    }
                   }
                 }
               }

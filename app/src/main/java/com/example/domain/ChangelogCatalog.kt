@@ -22,7 +22,7 @@ object ChangelogCatalog {
             "Hidden unprotected emergency deactivation from the blocked-app popup by default unless enabled in Advanced Settings.",
             "Preserved schedule states, names, and settings reliably across updates (using TRUNCATE Room journaling and stable editor keys), and changed default schedule naming to \"Schedule\" with Windows-style numbering for any duplicate names.",
             "Added direct Settings search scroll-and-highlight navigation, a single \"Settings saved\" confirmation when exiting modified settings, fixed Schedules & Lists top spacing, shortened the Settings search hint, and updated the home subtitle to \"True Software Lockout\".",
-            "Added collapsible sections and in-place Add/Remove Apps inside Drawer Layout, added an Edit Drawer Layout shortcut in list editing, reworked the lower Stats page (schedule milestone progress, basic Screen Time tracker with round donut graph & UsageEvents app breakdown, and clickable lock-activity bars), and added Phone Setting / 12-Hour / 24-Hour Time Format options.",
+            "Added collapsible sections and in-place Add/Remove Apps inside Drawer Layout, added Edit Drawer Layout directly when creating or editing allowlists, reworked the Stats Screen Time tracker (round donut graph & multi-interval UsageStats fallback for 7-day and 30-day totals, plus clickable lock-activity bars), and added Phone Setting / 12-Hour / 24-Hour Time Format options.",
           ),
       ),
       ChangelogEntry(

@@ -196,4 +196,99 @@ class FocusStatsCalculatorTest {
     assertEquals(30 * 60_000L, agg.dailyTotalsMillis["2026-11-28"])
     assertEquals(50 * 60_000L, agg.dailyTotalsMillis["2026-11-29"])
   }
+
+  @Test
+  fun `mergeMultiDayUsage combines truncated events with daily, weekly, and aggregated fallback for 30-day screen time`() {
+    val utc = TimeZone.getTimeZone("UTC")
+    val oneDay = 86_400_000L
+    val todayMidnight = utcMillis(2026, Calendar.DECEMBER, 1, hour = 0)
+    val now = todayMidnight + 14 * 3_600_000L
+    val rangeStart = todayMidnight - 29 * oneDay
+
+    // UsageEvents only retained 35 minutes today
+    val events =
+      listOf(
+        com.example.domain.UsageEventRecord(
+          packageName = "com.instagram.android",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_FOREGROUND,
+          timeStamp = now - 35 * 60_000L,
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "com.instagram.android",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_BACKGROUND,
+          timeStamp = now,
+        ),
+      )
+    val eventAgg =
+      com.example.domain.UsageStatsTracker.computeUsageFromEvents(
+        events = events,
+        windowStart = todayMidnight - 6 * oneDay,
+        windowEnd = now,
+        timeZone = utc,
+      )
+
+    // INTERVAL_DAILY has Nov 29 & Nov 30 (2h each)
+    val dailyBuckets =
+      listOf(
+        com.example.domain.UsageBucketRecord(
+          packageName = "com.instagram.android",
+          firstTimeStamp = todayMidnight - oneDay,
+          lastTimeStamp = todayMidnight,
+          lastTimeUsed = todayMidnight - 3_600_000L,
+          totalTimeInForeground = 2 * 3_600_000L,
+        ),
+        com.example.domain.UsageBucketRecord(
+          packageName = "com.google.android.youtube",
+          firstTimeStamp = todayMidnight - 2 * oneDay,
+          lastTimeStamp = todayMidnight - oneDay,
+          lastTimeUsed = todayMidnight - oneDay - 3_600_000L,
+          totalTimeInForeground = 2 * 3_600_000L,
+        ),
+      )
+
+    // INTERVAL_WEEKLY has a 7-day bucket earlier in the month
+    val weeklyStart = todayMidnight - 14 * oneDay
+    val weeklyEnd = todayMidnight - 7 * oneDay
+    val weeklyBuckets =
+      listOf(
+        com.example.domain.UsageBucketRecord(
+          packageName = "com.google.android.youtube",
+          firstTimeStamp = weeklyStart,
+          lastTimeStamp = weeklyEnd,
+          lastTimeUsed = weeklyEnd - 3_600_000L,
+          totalTimeInForeground = 5 * 3_600_000L,
+        )
+      )
+
+    val merged =
+      com.example.domain.UsageStatsTracker.mergeMultiDayUsage(
+        rangeStart = rangeStart,
+        windowEnd = now,
+        rangeDays = 30,
+        eventAgg = eventAgg,
+        dailyBuckets = dailyBuckets,
+        weeklyBuckets = weeklyBuckets,
+        monthlyBuckets = emptyList(),
+        aggregatedFallback = emptyMap(),
+        timeZone = utc,
+      )
+
+    assertEquals(2 * 3_600_000L + 35 * 60_000L, merged["com.instagram.android"])
+    assertEquals(7 * 3_600_000L, merged["com.google.android.youtube"])
+
+    // When OEM drops interval buckets and only queryAndAggregateUsageStats returns 20h, fallback rescues it
+    val fallbackMerged =
+      com.example.domain.UsageStatsTracker.mergeMultiDayUsage(
+        rangeStart = rangeStart,
+        windowEnd = now,
+        rangeDays = 30,
+        eventAgg = eventAgg,
+        dailyBuckets = emptyList(),
+        weeklyBuckets = emptyList(),
+        monthlyBuckets = emptyList(),
+        aggregatedFallback = mapOf("com.instagram.android" to 20 * 3_600_000L),
+        timeZone = utc,
+      )
+    assertEquals(20 * 3_600_000L, fallbackMerged["com.instagram.android"])
+  }
 }

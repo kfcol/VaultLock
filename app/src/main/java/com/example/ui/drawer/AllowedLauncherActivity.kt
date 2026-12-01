@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -61,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -94,6 +96,7 @@ import com.example.service.ScreenLockController
 import com.example.service.VaultLockAccessibilityService
 import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.AppIconThumbnail
+import com.example.ui.components.BackToTopButton
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.VerifyPasswordDialog
 import com.example.ui.theme.VaultLockTheme
@@ -538,6 +541,17 @@ private fun AllowedDrawerContent(
         }
     }
 
+  val gridState = rememberLazyGridState()
+  val showBackToTop by remember {
+    derivedStateOf {
+      gridState.firstVisibleItemIndex >= 2 ||
+        (gridState.firstVisibleItemIndex >= 1 && gridState.firstVisibleItemScrollOffset > 200)
+    }
+  }
+  LaunchedEffect(openedFolderId, activeState.isBlocklistMode) {
+    gridState.scrollToItem(0)
+  }
+
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     contentWindowInsets = WindowInsets.safeDrawing,
@@ -584,222 +598,260 @@ private fun AllowedDrawerContent(
           }
         }
 
-        // Quick Extend Lock actions while Lock Now is active
-        if (activeState.isLockNowActive) {
-          AdaptiveButtonRow(
-            first = { btnMod ->
-              FilledTonalButton(
-                onClick = {
-                  scope.launch {
-                    val maxCap =
-                      if (preferences.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
-                      else STANDARD_MAX_DURATION_MINUTES
-                    val prevEnd = activeState.lockNowEndTimeMillis
-                    val updated =
-                      app.repository.extendLockNowSession(
-                        additionalMinutes = 15,
-                        maxDurationMinutes = maxCap,
-                      )
-                    refreshTrigger++
-                    VaultLockWidgetUpdater.refreshAllAsync(app)
-                    val msg =
-                      if (updated != null && updated.endTimeMillis > prevEnd) {
-                        "Extended active lock by +15m"
-                      } else {
-                        "Already at maximum lock duration"
-                      }
-                    Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
-                  }
-                },
-                shape = RoundedCornerShape(12.dp),
-                modifier = btnMod.height(48.dp).testTag("drawer_extend_15m"),
-              ) {
-                Icon(Icons.Filled.AddAlert, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.size(6.dp))
-                SingleLineFitText("Extend +15m")
-              }
-            },
-            second = { btnMod ->
-              FilledTonalButton(
-                onClick = {
-                  scope.launch {
-                    val maxCap =
-                      if (preferences.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
-                      else STANDARD_MAX_DURATION_MINUTES
-                    val prevEnd = activeState.lockNowEndTimeMillis
-                    val updated =
-                      app.repository.extendLockNowSession(
-                        additionalMinutes = 60,
-                        maxDurationMinutes = maxCap,
-                      )
-                    refreshTrigger++
-                    VaultLockWidgetUpdater.refreshAllAsync(app)
-                    val msg =
-                      if (updated != null && updated.endTimeMillis > prevEnd) {
-                        "Extended active lock by +1h"
-                      } else {
-                        "Already at maximum lock duration"
-                      }
-                    Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
-                  }
-                },
-                shape = RoundedCornerShape(12.dp),
-                modifier = btnMod.height(48.dp).testTag("drawer_extend_60m"),
-              ) {
-                Icon(Icons.Filled.AddAlert, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.size(6.dp))
-                SingleLineFitText("Extend +1h")
-              }
-            },
-          )
-        }
-
-        // Optional Emergency / Dialer quick action (only when enabled in Settings)
-        if (allowEmergencyAndKeyboards) {
-          FilledTonalButton(
-            onClick = onLaunchDialer,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(14.dp),
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+          LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Adaptive(minSize = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(bottom = 20.dp),
+            modifier = Modifier.fillMaxSize(),
           ) {
-            Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.size(8.dp))
-            SingleLineFitText("Phone / Emergency")
-          }
-        }
-
-        if (activeState.isAnyLockActive && hasPassword) {
-          OutlinedButton(
-            onClick = {
-              deactivateError = null
-              showDeactivateDialog = true
-            },
-            colors =
-              ButtonDefaults.outlinedButtonColors(
-                contentColor = MaterialTheme.colorScheme.error
-              ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
-            modifier =
-              Modifier.fillMaxWidth().height(48.dp).testTag("drawer_deactivate_all_button"),
-            shape = RoundedCornerShape(14.dp),
-          ) {
-            Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.size(8.dp))
-            SingleLineFitText("Deactivate All Locks & Schedules")
-          }
-        }
-
-        if (
-          preferences.floatingDrawerButtonEnabled &&
-            !activeState.isBlocklistMode &&
-            !isPreviewMode
-        ) {
-          Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
+          // Quick Extend Lock actions while Lock Now is active
+          if (activeState.isLockNowActive) {
+            item(
+              span = { GridItemSpan(maxLineSpan) },
+              key = "drawer_extend_controls",
+              contentType = "drawer_control_block",
             ) {
-              Column(
-                modifier = Modifier.weight(1f).padding(end = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-              ) {
-                Text(
-                  text = "Floating Button",
-                  style = MaterialTheme.typography.titleSmall,
-                  fontWeight = FontWeight.Medium,
-                )
-                Text(
-                  text = "Hide for this lock only — returns on next lock or schedule",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-              Switch(
-                checked = !floatingButtonTempHidden,
-                onCheckedChange = { visible ->
-                  ScreenLockController.setFloatingButtonTempHidden(!visible)
-                  VaultLockAccessibilityService.requestFloatingButtonSync()
+              AdaptiveButtonRow(
+                first = { btnMod ->
+                  FilledTonalButton(
+                    onClick = {
+                      scope.launch {
+                        val maxCap =
+                          if (preferences.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
+                          else STANDARD_MAX_DURATION_MINUTES
+                        val prevEnd = activeState.lockNowEndTimeMillis
+                        val updated =
+                          app.repository.extendLockNowSession(
+                            additionalMinutes = 15,
+                            maxDurationMinutes = maxCap,
+                          )
+                        refreshTrigger++
+                        VaultLockWidgetUpdater.refreshAllAsync(app)
+                        val msg =
+                          if (updated != null && updated.endTimeMillis > prevEnd) {
+                            "Extended active lock by +15m"
+                          } else {
+                            "Already at maximum lock duration"
+                          }
+                        Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+                      }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = btnMod.height(48.dp).testTag("drawer_extend_15m"),
+                  ) {
+                    Icon(Icons.Filled.AddAlert, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.size(6.dp))
+                    SingleLineFitText("Extend +15m")
+                  }
                 },
-                modifier = Modifier.testTag("drawer_floating_button_toggle"),
+                second = { btnMod ->
+                  FilledTonalButton(
+                    onClick = {
+                      scope.launch {
+                        val maxCap =
+                          if (preferences.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
+                          else STANDARD_MAX_DURATION_MINUTES
+                        val prevEnd = activeState.lockNowEndTimeMillis
+                        val updated =
+                          app.repository.extendLockNowSession(
+                            additionalMinutes = 60,
+                            maxDurationMinutes = maxCap,
+                          )
+                        refreshTrigger++
+                        VaultLockWidgetUpdater.refreshAllAsync(app)
+                        val msg =
+                          if (updated != null && updated.endTimeMillis > prevEnd) {
+                            "Extended active lock by +1h"
+                          } else {
+                            "Already at maximum lock duration"
+                          }
+                        Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+                      }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = btnMod.height(48.dp).testTag("drawer_extend_60m"),
+                  ) {
+                    Icon(Icons.Filled.AddAlert, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.size(6.dp))
+                    SingleLineFitText("Extend +1h")
+                  }
+                },
               )
             }
           }
-        }
 
-        if (isLoadingDrawerApps && scopedApps.isEmpty()) {
-          Surface(
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth().testTag("drawer_loading_card"),
-          ) {
-            Column(
-              modifier = Modifier.fillMaxWidth().padding(24.dp),
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(12.dp),
+          // Optional Emergency / Dialer quick action (only when enabled in Settings)
+          if (allowEmergencyAndKeyboards) {
+            item(
+              span = { GridItemSpan(maxLineSpan) },
+              key = "drawer_emergency_dialer",
+              contentType = "drawer_control_block",
             ) {
-              Text(
-                text =
-                  if (activeState.isBlocklistMode) "Loading blocked apps..."
-                  else "Loading allowed apps...",
-                style = MaterialTheme.typography.titleMedium,
-              )
-              LinearProgressIndicator(
+              FilledTonalButton(
+                onClick = onLaunchDialer,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+              ) {
+                Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(8.dp))
+                SingleLineFitText("Phone / Emergency")
+              }
+            }
+          }
+
+          if (activeState.isAnyLockActive && hasPassword) {
+            item(
+              span = { GridItemSpan(maxLineSpan) },
+              key = "drawer_deactivate_all",
+              contentType = "drawer_control_block",
+            ) {
+              OutlinedButton(
+                onClick = {
+                  deactivateError = null
+                  showDeactivateDialog = true
+                },
+                colors =
+                  ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error
+                  ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
                 modifier =
-                  Modifier.fillMaxWidth()
-                    .clip(RoundedCornerShape(999.dp))
-                    .testTag("drawer_loading_progress"),
-              )
-              Text(
-                text = "Preparing your drawer layout",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          }
-        } else if (activeState.isBlocklistMode) {
-          Surface(
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Column(
-              modifier = Modifier.fillMaxWidth().padding(16.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Text(
-                text = "Specific App Blocking Active (${scopedApps.size} blocked)",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-                fontWeight = FontWeight.SemiBold,
-              )
-              Text(
-                text =
-                  if (scopedApps.isEmpty()) {
-                    "Your blocklist is empty right now, so all normal apps on your phone are usable."
-                  } else {
-                    "You can use all other apps on your home screen normally. The apps listed below are blocked during this lock:"
-                  },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-              )
+                  Modifier.fillMaxWidth().height(48.dp).testTag("drawer_deactivate_all_button"),
+                shape = RoundedCornerShape(14.dp),
+              ) {
+                Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(8.dp))
+                SingleLineFitText("Deactivate All Locks & Schedules")
+              }
             }
           }
 
-          if (scopedApps.isNotEmpty()) {
-            LazyVerticalGrid(
-              columns = GridCells.Adaptive(minSize = 96.dp),
-              verticalArrangement = Arrangement.spacedBy(12.dp),
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-              contentPadding = PaddingValues(bottom = 16.dp),
-              modifier = Modifier.fillMaxSize(),
+          if (
+            preferences.floatingDrawerButtonEnabled &&
+              !activeState.isBlocklistMode &&
+              !isPreviewMode
+          ) {
+            item(
+              span = { GridItemSpan(maxLineSpan) },
+              key = "drawer_floating_toggle_card",
+              contentType = "drawer_control_block",
             ) {
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Column(
+                    modifier = Modifier.weight(1f).padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                  ) {
+                    Text(
+                      text = "Floating Button",
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                      text = "Hide for this lock only — returns on next lock or schedule",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  Switch(
+                    checked = !floatingButtonTempHidden,
+                    onCheckedChange = { visible ->
+                      ScreenLockController.setFloatingButtonTempHidden(!visible)
+                      VaultLockAccessibilityService.requestFloatingButtonSync()
+                    },
+                    modifier = Modifier.testTag("drawer_floating_button_toggle"),
+                  )
+                }
+              }
+            }
+          }
+
+          if (isLoadingDrawerApps && scopedApps.isEmpty()) {
+            item(
+              span = { GridItemSpan(maxLineSpan) },
+              key = "drawer_loading_card",
+              contentType = "drawer_loading_card",
+            ) {
+              Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth().testTag("drawer_loading_card"),
+              ) {
+                Column(
+                  modifier = Modifier.fillMaxWidth().padding(24.dp),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                  Text(
+                    text =
+                      if (activeState.isBlocklistMode) "Loading blocked apps..."
+                      else "Loading allowed apps...",
+                    style = MaterialTheme.typography.titleMedium,
+                  )
+                  LinearProgressIndicator(
+                    modifier =
+                      Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(999.dp))
+                        .testTag("drawer_loading_progress"),
+                  )
+                  Text(
+                    text = "Preparing your drawer layout",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+            }
+          } else if (activeState.isBlocklistMode) {
+            item(
+              span = { GridItemSpan(maxLineSpan) },
+              key = "drawer_blocklist_banner",
+              contentType = "drawer_control_block",
+            ) {
+              Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Column(
+                  modifier = Modifier.fillMaxWidth().padding(16.dp),
+                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Text(
+                    text = "Specific App Blocking Active (${scopedApps.size} blocked)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                  Text(
+                    text =
+                      if (scopedApps.isEmpty()) {
+                        "Your blocklist is empty right now, so all normal apps on your phone are usable."
+                      } else {
+                        "You can use all other apps on your home screen normally. The apps listed below are blocked during this lock:"
+                      },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                  )
+                }
+              }
+            }
+
+            if (scopedApps.isNotEmpty()) {
               items(
                 items = scopedApps,
                 key = { "blocked_${it.packageName}" },
@@ -846,70 +898,73 @@ private fun AllowedDrawerContent(
                 }
               }
             }
-          }
-        } else {
-          if (scopedApps.size > 6 && activeFolder == null) {
-            OutlinedTextField(
-              value = searchQuery,
-              onValueChange = { searchQuery = it },
-              placeholder = { Text("Filter allowed apps...") },
-              leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-              singleLine = true,
-              shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.fillMaxWidth(),
-            )
-          }
-
-          if (activeFolder != null) {
-            // Folder Drill-In View
-            Surface(
-              shape = RoundedCornerShape(14.dp),
-              color = MaterialTheme.colorScheme.surfaceContainerHigh,
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+          } else {
+            if (scopedApps.size > 6 && activeFolder == null) {
+              item(
+                span = { GridItemSpan(maxLineSpan) },
+                key = "drawer_search_field",
+                contentType = "drawer_control_block",
               ) {
-                IconButton(
-                  onClick = { openedFolderId = null },
-                  modifier = Modifier.testTag("drawer_folder_back_button"),
-                ) {
-                  Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back to all apps",
-                  )
-                }
-                Icon(
-                  imageVector = Icons.Filled.FolderOpen,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                  text = activeFolder.folder.name,
-                  style = MaterialTheme.typography.titleMedium,
-                  modifier = Modifier.weight(1f),
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                  text = "${activeFolder.apps.size}",
-                  style = MaterialTheme.typography.labelLarge,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.padding(end = 10.dp),
+                OutlinedTextField(
+                  value = searchQuery,
+                  onValueChange = { searchQuery = it },
+                  placeholder = { Text("Filter allowed apps...") },
+                  leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                  singleLine = true,
+                  shape = RoundedCornerShape(14.dp),
+                  modifier = Modifier.fillMaxWidth(),
                 )
               }
             }
 
-            LazyVerticalGrid(
-              columns = GridCells.Adaptive(minSize = 96.dp),
-              verticalArrangement = Arrangement.spacedBy(12.dp),
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-              contentPadding = PaddingValues(bottom = 16.dp),
-              modifier = Modifier.fillMaxSize(),
-            ) {
+            if (activeFolder != null) {
+              item(
+                span = { GridItemSpan(maxLineSpan) },
+                key = "drawer_folder_header_${activeFolder.folder.id}",
+                contentType = "drawer_control_block",
+              ) {
+                Surface(
+                  shape = RoundedCornerShape(14.dp),
+                  color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    IconButton(
+                      onClick = { openedFolderId = null },
+                      modifier = Modifier.testTag("drawer_folder_back_button"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to all apps",
+                      )
+                    }
+                    Icon(
+                      imageVector = Icons.Filled.FolderOpen,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                      text = activeFolder.folder.name,
+                      style = MaterialTheme.typography.titleMedium,
+                      modifier = Modifier.weight(1f),
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                      text = "${activeFolder.apps.size}",
+                      style = MaterialTheme.typography.labelLarge,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      modifier = Modifier.padding(end = 10.dp),
+                    )
+                  }
+                }
+              }
+
               items(
                 items = activeFolder.apps,
                 key = { "opened_${it.packageName}" },
@@ -921,41 +976,39 @@ private fun AllowedDrawerContent(
                   modifier = Modifier.animateItem(),
                 )
               }
-            }
-          } else if (scopedApps.isEmpty()) {
-            Surface(
-              shape = MaterialTheme.shapes.large,
-              color = MaterialTheme.colorScheme.surfaceContainer,
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Column(
-                modifier = Modifier.fillMaxWidth().padding(28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            } else if (scopedApps.isEmpty()) {
+              item(
+                span = { GridItemSpan(maxLineSpan) },
+                key = "drawer_empty_card",
+                contentType = "drawer_empty_card",
               ) {
-                Text("No allowed apps yet", style = MaterialTheme.typography.titleMedium)
-                Text(
-                  text =
-                    if (allowEmergencyAndKeyboards) {
-                      "Emergency Calls & Keyboards are enabled in Settings. Add more apps in the Lists tab."
-                    } else {
-                      "No apps are pre-allowed. Add exceptions in the Lists tab or enable Emergency & Keyboards in Settings."
-                    },
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  textAlign = TextAlign.Center,
-                )
+                Surface(
+                  shape = MaterialTheme.shapes.large,
+                  color = MaterialTheme.colorScheme.surfaceContainer,
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Column(
+                    modifier = Modifier.fillMaxWidth().padding(28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    Text("No allowed apps yet", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                      text =
+                        if (allowEmergencyAndKeyboards) {
+                          "Emergency Calls & Keyboards are enabled in Settings. Add more apps in the Lists tab."
+                        } else {
+                          "No apps are pre-allowed. Add exceptions in the Lists tab or enable Emergency & Keyboards in Settings."
+                        },
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      textAlign = TextAlign.Center,
+                    )
+                  }
+                }
               }
-            }
-          } else {
-            LazyVerticalGrid(
-              columns = GridCells.Adaptive(minSize = 96.dp),
-              verticalArrangement = Arrangement.spacedBy(12.dp),
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-              contentPadding = PaddingValues(bottom = 20.dp),
-              modifier = Modifier.fillMaxSize(),
-            ) {
+            } else {
               // Unified mixed grid: visible folders and visible root apps together in exact configured order
               items(
                 items = filteredTopItems,
@@ -1084,6 +1137,13 @@ private fun AllowedDrawerContent(
               }
             }
           }
+        }
+
+          BackToTopButton(
+            visible = showBackToTop,
+            onClick = { scope.launch { gridState.animateScrollToItem(0) } },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 4.dp, bottom = 10.dp),
+          )
         }
       }
     }

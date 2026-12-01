@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -44,9 +45,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,9 +61,11 @@ import com.example.data.AllowlistScope
 import com.example.data.AppListEntity
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AppListEditorDialog
+import com.example.ui.components.BackToTopButton
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
+import kotlinx.coroutines.launch
 
 private sealed interface ListsPasswordGate {
   data class UpdateList(
@@ -78,7 +83,13 @@ private sealed interface ListsPasswordGate {
 @Composable
 fun AllowlistScreen(
   uiState: VaultLockUiState,
-  onCreateList: (name: String, isBlocklistMode: Boolean, packages: Set<String>, setAsDefault: Boolean) -> Unit,
+  onCreateList: (
+    name: String,
+    isBlocklistMode: Boolean,
+    packages: Set<String>,
+    setAsDefault: Boolean,
+    onCreated: (Long) -> Unit,
+  ) -> Unit,
   onVerifyAndUpdateList: (
     listId: Long,
     name: String,
@@ -121,11 +132,22 @@ fun AllowlistScreen(
       }
     },
   ) { innerPadding ->
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val showBackToTop by remember(uiState.appLists.size) {
+      derivedStateOf {
+        uiState.appLists.size >= 5 &&
+          (listState.firstVisibleItemIndex >= 2 ||
+            (listState.firstVisibleItemIndex >= 1 && listState.firstVisibleItemScrollOffset > 220))
+      }
+    }
+
     Box(
       modifier = Modifier.fillMaxSize().padding(innerPadding),
       contentAlignment = Alignment.TopCenter,
     ) {
       LazyColumn(
+        state = listState,
         modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -377,6 +399,12 @@ fun AllowlistScreen(
 
         item(contentType = "bottom_spacer") { Spacer(Modifier.height(72.dp)) }
       }
+
+      BackToTopButton(
+        visible = showBackToTop,
+        onClick = { coroutineScope.launch { listState.animateScrollToItem(0) } },
+        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+      )
     }
   }
 
@@ -393,9 +421,15 @@ fun AllowlistScreen(
       usageMillisByPackage = uiState.appUsageMillisByPackage,
       drawerAppConfigs = uiState.drawerAppConfigs,
       hasUsageAccess = uiState.systemStatus.isUsageAccessGranted,
+      onCreateAndEditDrawerLayout = { name, isBlocklistMode, selectedPackages, setAsDefault ->
+        showCreateDialog = false
+        onCreateList(name, isBlocklistMode, selectedPackages, setAsDefault) { newId ->
+          onOpenDrawerOrganizer(newId)
+        }
+      },
       onDismiss = { showCreateDialog = false },
       onSave = { name, isBlocklistMode, selectedPackages, setAsDefault ->
-        onCreateList(name, isBlocklistMode, selectedPackages, setAsDefault)
+        onCreateList(name, isBlocklistMode, selectedPackages, setAsDefault) {}
         showCreateDialog = false
       },
     )

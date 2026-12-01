@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
@@ -55,9 +57,11 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +78,7 @@ import com.example.data.AppListEntity
 import com.example.data.DrawerAppConfigEntity
 import com.example.data.InstalledAppInfo
 import com.example.domain.formatDurationCompact
+import kotlinx.coroutines.launch
 
 private val SETTINGS_GUARD_PACKAGES =
   setOf(
@@ -130,6 +135,12 @@ fun AppListEditorDialog(
   drawerAppConfigs: Map<String, DrawerAppConfigEntity> = emptyMap(),
   hasUsageAccess: Boolean = false,
   onEditDrawerLayout: ((Long) -> Unit)? = null,
+  onCreateAndEditDrawerLayout: ((
+    name: String,
+    isBlocklistMode: Boolean,
+    selectedPackages: Set<String>,
+    setAsDefault: Boolean,
+  ) -> Unit)? = null,
   onDismiss: () -> Unit,
   onSave: (
     name: String,
@@ -258,11 +269,23 @@ fun AppListEditorDialog(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
         // Unified Full-Window Scrollable Body
-        LazyColumn(
-          modifier = Modifier.weight(1f).fillMaxWidth(),
-          contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-          verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        val editorListState = rememberLazyListState()
+        val editorScope = rememberCoroutineScope()
+        val showEditorBackToTop by remember {
+          derivedStateOf {
+            editorListState.firstVisibleItemIndex >= 3 ||
+              (editorListState.firstVisibleItemIndex >= 2 &&
+                editorListState.firstVisibleItemScrollOffset > 150)
+          }
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+          LazyColumn(
+            state = editorListState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
           if (requiresPasswordToSave) {
             item(key = "password_notice") {
               Text(
@@ -406,12 +429,26 @@ fun AppListEditorDialog(
             }
           }
 
-          if (initialList != null && !isBlocklistMode && onEditDrawerLayout != null) {
+          val canEditDrawerLayout =
+            !isBlocklistMode &&
+              ((initialList != null && onEditDrawerLayout != null) ||
+                (initialList == null && onCreateAndEditDrawerLayout != null))
+          if (canEditDrawerLayout) {
             item(key = "edit_drawer_layout_action") {
               OutlinedButton(
                 onClick = {
-                  onDismiss()
-                  onEditDrawerLayout(initialList.id)
+                  if (initialList != null) {
+                    onDismiss()
+                    onEditDrawerLayout?.invoke(initialList.id)
+                  } else {
+                    val resolvedName = name.trim().ifBlank { "Allowlist" }
+                    onCreateAndEditDrawerLayout?.invoke(
+                      resolvedName,
+                      false,
+                      selectedPackages,
+                      setAsDefault,
+                    )
+                  }
                 },
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().testTag("list_editor_edit_drawer_layout_button"),
@@ -703,6 +740,12 @@ fun AppListEditorDialog(
             }
           }
         }
+          BackToTopButton(
+            visible = showEditorBackToTop,
+            onClick = { editorScope.launch { editorListState.animateScrollToItem(0) } },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 8.dp),
+          )
+        }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
@@ -837,10 +880,19 @@ fun AppListPickerDialog(
             )
           }
         } else {
-          LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
-          ) {
+          val pickerListState = rememberLazyListState()
+          val pickerScope = rememberCoroutineScope()
+          val showPickerBackToTop by remember(appLists.size) {
+            derivedStateOf {
+              appLists.size >= 5 && pickerListState.firstVisibleItemIndex >= 2
+            }
+          }
+          Box(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+            LazyColumn(
+              state = pickerListState,
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
             items(appLists, key = { it.id }) { list ->
               val isSelected = selectedListId == list.id
               val isDefault = defaultAppListId == list.id
@@ -927,6 +979,12 @@ fun AppListPickerDialog(
                 }
               }
             }
+            }
+            BackToTopButton(
+              visible = showPickerBackToTop,
+              onClick = { pickerScope.launch { pickerListState.animateScrollToItem(0) } },
+              modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
+            )
           }
         }
       }

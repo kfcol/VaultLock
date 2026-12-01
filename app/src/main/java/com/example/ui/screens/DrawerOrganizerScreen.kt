@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -60,9 +61,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -84,11 +87,13 @@ import com.example.ui.VaultLockUiState
 import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.AppIconThumbnail
 import com.example.ui.components.AppListEditorDialog
+import com.example.ui.components.BackToTopButton
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
 import com.example.ui.drawer.AllowedLauncherActivity
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -174,8 +179,17 @@ fun DrawerOrganizerScreen(
         ?: allowlists.firstOrNull()?.id
         ?: uiState.lockNowAppList?.id
 
+    val profilesListState = rememberLazyListState()
+    val profilesScope = rememberCoroutineScope()
+    val showProfilesBackToTop by remember(allowlists.size) {
+      derivedStateOf {
+        allowlists.size >= 5 && profilesListState.firstVisibleItemIndex >= 2
+      }
+    }
+
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
       LazyColumn(
+        state = profilesListState,
         modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -371,6 +385,12 @@ fun DrawerOrganizerScreen(
 
         item(contentType = "bottom_spacer") { Spacer(Modifier.height(20.dp)) }
       }
+
+      BackToTopButton(
+        visible = showProfilesBackToTop,
+        onClick = { profilesScope.launch { profilesListState.animateScrollToItem(0) } },
+        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
+      )
     }
     return
   }
@@ -416,8 +436,19 @@ fun DrawerOrganizerScreen(
   var hiddenSectionExpanded by rememberSaveable(activeListId) { mutableStateOf(true) }
   var collapsedFolderIds by remember(activeListId) { mutableStateOf(emptySet<Long>()) }
 
+  val organizerListState = rememberLazyListState()
+  val organizerScope = rememberCoroutineScope()
+  val showOrganizerBackToTop by remember {
+    derivedStateOf {
+      organizerListState.firstVisibleItemIndex >= 3 ||
+        (organizerListState.firstVisibleItemIndex >= 2 &&
+          organizerListState.firstVisibleItemScrollOffset > 180)
+    }
+  }
+
   Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
+      state = organizerListState,
       modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
       contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1207,6 +1238,12 @@ fun DrawerOrganizerScreen(
 
       item(contentType = "bottom_spacer") { Spacer(Modifier.height(20.dp)) }
     }
+
+    BackToTopButton(
+      visible = showOrganizerBackToTop,
+      onClick = { organizerScope.launch { organizerListState.animateScrollToItem(0) } },
+      modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
+    )
   }
 
   if (showCreateFolderDialog) {

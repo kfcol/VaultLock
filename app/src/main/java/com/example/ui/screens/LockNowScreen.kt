@@ -1317,6 +1317,12 @@ fun LockNowScreen(
       usageMillisByPackage = uiState.appUsageMillisByPackage,
       drawerAppConfigs = uiState.drawerAppConfigs,
       hasUsageAccess = uiState.systemStatus.isUsageAccessGranted,
+      onCreateAndEditDrawerLayout = { name, blocklistMode, packages, setAsDefault ->
+        showCreateListDialog = false
+        onCreateAppList(name, blocklistMode, packages, setAsDefault, true) { newId ->
+          onOpenDrawerOrganizer(newId)
+        }
+      },
       onDismiss = { showCreateListDialog = false },
       onSave = { name, blocklistMode, packages, setAsDefault ->
         showCreateListDialog = false

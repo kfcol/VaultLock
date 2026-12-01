@@ -11,14 +11,21 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Schedule
@@ -40,6 +47,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -48,10 +57,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -91,6 +103,7 @@ import com.example.ui.theme.VaultLockTheme
 import com.example.ui.theme.resolveIsDarkTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 const val ROUTE_LOCK_NOW = "lock_now"
@@ -260,7 +273,17 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
   LaunchedEffect(Unit) {
     viewModel.messages.collect { message ->
       snackbarHostState.currentSnackbarData?.dismiss()
-      snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
+      if (message == "Settings saved") {
+        val autoDismissJob =
+          launch {
+            delay(2000L)
+            snackbarHostState.currentSnackbarData?.dismiss()
+          }
+        snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
+        autoDismissJob.cancel()
+      } else {
+        snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
+      }
     }
   }
 
@@ -350,7 +373,66 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
     Scaffold(
       containerColor = MaterialTheme.colorScheme.background,
       contentWindowInsets = WindowInsets.safeDrawing,
-      snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+      snackbarHost = {
+        SnackbarHost(hostState = snackbarHostState) { data ->
+          val isSavedConfirmation = data.visuals.message == "Settings saved"
+          Box(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            Surface(
+              shape = RoundedCornerShape(999.dp),
+              color =
+                if (isSavedConfirmation) {
+                  MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f)
+                } else {
+                  MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f)
+                },
+              contentColor =
+                if (isSavedConfirmation) {
+                  MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                  MaterialTheme.colorScheme.onSurface
+                },
+              border =
+                BorderStroke(
+                  width = 1.dp,
+                  color =
+                    if (isSavedConfirmation) {
+                      MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
+                    } else {
+                      MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+                    },
+                ),
+              tonalElevation = 2.dp,
+              shadowElevation = 3.dp,
+              modifier = Modifier.testTag("snackbar_pill"),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+              ) {
+                if (isSavedConfirmation) {
+                  Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(15.dp),
+                  )
+                }
+                Text(
+                  text = data.visuals.message,
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.Medium,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+          }
+        }
+      },
       bottomBar = {
         if (!useNavRail && showTopLevelNav) {
           NavigationBar {
@@ -496,12 +578,13 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
           composable(ROUTE_ALLOWLIST) {
             AllowlistScreen(
               uiState = uiState,
-              onCreateList = { name, isBlocklistMode, packages, setAsDefault ->
+              onCreateList = { name, isBlocklistMode, packages, setAsDefault, onCreated ->
                 viewModel.createAppList(
                   name = name,
                   isBlocklistMode = isBlocklistMode,
                   packages = packages,
                   setAsDefault = setAsDefault,
+                  onCreated = onCreated,
                 )
               },
               onVerifyAndUpdateList = viewModel::verifyAndUpdateAppList,

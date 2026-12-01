@@ -1,6 +1,7 @@
 package com.example.domain
 
 import android.app.usage.UsageEvents
+import android.app.usage.UsageStats
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
@@ -9,9 +10,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import com.example.data.LockDayStatEntity
 import com.example.data.VaultLockPreferences
-import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Locale
 import java.util.TimeZone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -70,15 +69,25 @@ data class UsageEventRecord(
   val timeStamp: Long,
 )
 
+data class UsageBucketRecord(
+  val packageName: String,
+  val firstTimeStamp: Long,
+  val lastTimeStamp: Long,
+  val lastTimeUsed: Long,
+  val totalTimeInForeground: Long,
+)
+
 data class EventUsageAggregation(
   val packageUsageMillis: Map<String, Long>,
   val dailyTotalsMillis: Map<String, Long>,
+  val dailyPackageUsageMillis: Map<String, Map<String, Long>>,
   val earliestTimestampMillis: Long?,
 )
 
 object UsageStatsTracker {
 
   private const val ONE_DAY_MILLIS = 86_400_000L
+  private const val TWO_HOURS_MILLIS = 2L * 3_600_000L
   private const val SIX_HOURS_MILLIS = 6L * 3_600_000L
   private const val MAX_OPEN_SESSION_TRAILING_MILLIS = 3L * 3_600_000L
 
@@ -110,40 +119,15 @@ object UsageStatsTracker {
       val now = System.currentTimeMillis()
       val pm = context.packageManager
       val launchers = resolveLauncherPackages(pm)
-      val windowStart = localMidnightMillis(now) - (rangeDays.coerceAtLeast(1) - 1) * ONE_DAY_MILLIS
       val excluded = SYSTEM_NOISE_PACKAGES + context.packageName
-      val eventAgg =
-        aggregateFromUsageEvents(
-          usm = usm,
-          windowStart = windowStart,
-          windowEnd = now,
-          excludedPackages = excluded,
-          launcherPackages = launchers,
-          pm = pm,
-        )
-      if (rangeDays <= 7 && eventAgg.packageUsageMillis.isNotEmpty()) {
-        return@withContext eventAgg.packageUsageMillis
-      }
-      val merged = HashMap(eventAgg.packageUsageMillis)
-      val earliestEvent = eventAgg.earliestTimestampMillis
-      val bucketEnd = earliestEvent?.let { minOf(now, localMidnightMillis(it)) } ?: now
-      if (bucketEnd > windowStart) {
-        val dailyStats =
-          runCatching {
-            usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, windowStart, bucketEnd)
-          }.getOrNull().orEmpty()
-        for (stat in dailyStats) {
-          val pkg = stat.packageName ?: continue
-          if (stat.firstTimeStamp >= bucketEnd || stat.lastTimeStamp <= windowStart) continue
-          if (pkg in excluded || pkg in launchers) continue
-          if (!isUserFacingApp(pm, pkg)) continue
-          val fg = stat.totalTimeInForeground.coerceIn(0L, ONE_DAY_MILLIS)
-          if (fg > 0L) {
-            merged[pkg] = (merged[pkg] ?: 0L) + fg
-          }
-        }
-      }
-      merged
+      computeRangeUsageByPackage(
+        usm = usm,
+        pm = pm,
+        rangeDays = rangeDays,
+        now = now,
+        excludedPackages = excluded,
+        launcherPackages = launchers,
+      )
     }
 
   suspend fun loadReport(
@@ -151,17 +135,15 @@ object UsageStatsTracker {
     rangeDays: Int,
     preferences: VaultLockPreferences,
     dayStats: List<LockDayStatEntity> = emptyList(),
-    onPersistBaseline: suspend (dailyUsageMillis: Long, recordedAtMillis: Long) -> Unit,
+    onPersistBaseline: suspend (dailyUsageMillis: Long, recordedAtMillis: Long) -> Unit = { _, _ -> },
   ): UsageComparisonReport =
     withContext(Dispatchers.IO) {
       val baselineWindowDays = preferences.usageBaselineWindowDays.coerceIn(1, 30)
-      val resetAtMillis = preferences.usageTrackingResetAtMillis.coerceAtLeast(0L)
       if (!PermissionStatusHelper.hasUsageAccess(context)) {
         return@withContext UsageComparisonReport(
           status = UsageComparisonStatus.PERMISSION_REQUIRED,
           selectedRangeDays = rangeDays,
           baselineWindowDays = baselineWindowDays,
-          trackingResetAtMillis = resetAtMillis,
         )
       }
 
@@ -170,91 +152,22 @@ object UsageStatsTracker {
           status = UsageComparisonStatus.PERMISSION_REQUIRED,
           selectedRangeDays = rangeDays,
           baselineWindowDays = baselineWindowDays,
-          trackingResetAtMillis = resetAtMillis,
         )
 
       val now = System.currentTimeMillis()
       val pm = context.packageManager
       val launchers = resolveLauncherPackages(pm)
       val excluded = SYSTEM_NOISE_PACKAGES + context.packageName
-      val installTime =
-        runCatching {
-          pm.getPackageInfo(context.packageName, 0).firstInstallTime
-        }.getOrDefault(now)
-      val trackingAnchorMillis = maxOf(installTime, resetAtMillis)
 
-      // 1. Selected Range Window ([rangeStart, now])
-      val todayMidnight = localMidnightMillis(now)
-      val rawRangeStart =
-        if (rangeDays <= 1) todayMidnight
-        else todayMidnight - (rangeDays - 1) * ONE_DAY_MILLIS
-      val rangeStart =
-        if (resetAtMillis > 0L) maxOf(rawRangeStart, resetAtMillis) else rawRangeStart
-
-      // Query events across at least 7 days (or selected range if longer) so both App Breakdown and 7-day Screen Time chart are accurate
-      val eventWindowStart =
-        if (resetAtMillis > 0L) maxOf(minOf(rangeStart, todayMidnight - 6L * ONE_DAY_MILLIS), resetAtMillis)
-        else minOf(rangeStart, todayMidnight - 6L * ONE_DAY_MILLIS)
-
-      val fullEventAgg =
-        aggregateFromUsageEvents(
+      val packageTotals =
+        computeRangeUsageByPackage(
           usm = usm,
-          windowStart = eventWindowStart,
-          windowEnd = now,
+          pm = pm,
+          rangeDays = rangeDays,
+          now = now,
           excludedPackages = excluded,
           launcherPackages = launchers,
-          pm = pm,
         )
-
-      val rangeEventAgg =
-        if (rangeStart == eventWindowStart) {
-          fullEventAgg
-        } else {
-          aggregateFromUsageEvents(
-            usm = usm,
-            windowStart = rangeStart,
-            windowEnd = now,
-            excludedPackages = excluded,
-            launcherPackages = launchers,
-            pm = pm,
-          )
-        }
-
-      // Supplement older days (>7d) from INTERVAL_DAILY for 30d view when events don't cover that far back
-      val packageTotals = HashMap(rangeEventAgg.packageUsageMillis)
-      val dailyScreenByDay = HashMap(fullEventAgg.dailyTotalsMillis)
-      val earliestEventDayStart =
-        rangeEventAgg.earliestTimestampMillis?.let { localMidnightMillis(it) }
-      if (rangeDays > 7 && (earliestEventDayStart == null || earliestEventDayStart > rangeStart)) {
-        val historicalEnd = earliestEventDayStart ?: now
-        val historicalStart = rangeStart
-        val dailyBuckets =
-          runCatching {
-            usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, historicalStart, historicalEnd)
-          }.getOrNull().orEmpty()
-
-        val perDayBucketPkgTotals = HashMap<String, MutableMap<String, Long>>()
-        for (bucket in dailyBuckets) {
-          val pkg = bucket.packageName ?: continue
-          if (bucket.firstTimeStamp >= historicalEnd || bucket.lastTimeStamp <= historicalStart) continue
-          if (bucket.firstTimeStamp < resetAtMillis) continue
-          if (pkg in excluded || pkg in launchers) continue
-          if (bucket.totalTimeInForeground <= 0L) continue
-          if (!isUserFacingApp(pm, pkg)) continue
-          val key = FocusStatsCalculator.dayKeyForMillis(bucket.firstTimeStamp)
-          val perPkg = perDayBucketPkgTotals.getOrPut(key) { HashMap() }
-          val existing = perPkg[pkg] ?: 0L
-          perPkg[pkg] = maxOf(existing, bucket.totalTimeInForeground.coerceAtMost(ONE_DAY_MILLIS))
-        }
-        for ((dayKey, pkgMap) in perDayBucketPkgTotals) {
-          if (!dailyScreenByDay.containsKey(dayKey)) {
-            dailyScreenByDay[dayKey] = pkgMap.values.sum().coerceAtMost(ONE_DAY_MILLIS)
-          }
-          for ((pkg, fgMs) in pkgMap) {
-            packageTotals[pkg] = (packageTotals[pkg] ?: 0L) + fgMs
-          }
-        }
-      }
 
       val rawApps =
         packageTotals.entries
@@ -281,224 +194,270 @@ object UsageStatsTracker {
           emptyList()
         }
 
-      // 2. Build 7-day Screen Time vs Lock Day chart bars
-      val statsByDay = dayStats.associateBy { it.dayKey }
-      val dayLabelFmt = SimpleDateFormat("EEE", Locale.getDefault())
-      val sevenDayBars = ArrayList<DailyScreenTimeBar>(7)
-      val lockDayTotals = ArrayList<Long>()
-      val unlockedDayTotals = ArrayList<Long>()
+      UsageComparisonReport(
+        status = UsageComparisonStatus.COMPARISON_READY,
+        comparisonMode = UsageComparisonMode.ACTIVE_WINDOW_SUMMARY,
+        selectedRangeDays = rangeDays,
+        baselineWindowDays = baselineWindowDays,
+        totalRangeUsageMillis = totalRangeUsage,
+        appShares = shares,
+      )
+    }
 
-      for (offset in 6 downTo 0) {
-        val dayStartMs = todayMidnight - offset * ONE_DAY_MILLIS
-        val key = FocusStatsCalculator.dayKeyForMillis(dayStartMs)
-        val screenMs = dailyScreenByDay[key] ?: 0L
-        val lockStat = statsByDay[key]
-        val lockedMs = lockStat?.lockedMillis ?: 0L
-        val isLockedDay = lockStat?.hadLockSuccess == true || lockedMs >= 60_000L
-        if (dayStartMs >= resetAtMillis && screenMs >= 60_000L) {
-          if (isLockedDay) lockDayTotals.add(screenMs) else unlockedDayTotals.add(screenMs)
-        }
-        sevenDayBars.add(
-          DailyScreenTimeBar(
-            dayKey = key,
-            shortLabel = dayLabelFmt.format(dayStartMs).take(2),
-            screenMillis = screenMs,
-            lockedMillis = lockedMs,
-            isLockedDay = isLockedDay,
-          )
-        )
+  private fun computeRangeUsageByPackage(
+    usm: UsageStatsManager,
+    pm: PackageManager,
+    rangeDays: Int,
+    now: Long,
+    excludedPackages: Set<String>,
+    launcherPackages: Set<String>,
+  ): Map<String, Long> {
+    val safeDays = rangeDays.coerceAtLeast(1)
+    val todayMidnight = localMidnightMillis(now)
+    val rangeStart =
+      if (safeDays <= 1) todayMidnight
+      else todayMidnight - (safeDays - 1) * ONE_DAY_MILLIS
+
+    // Query raw UsageEvents up to 7 days back (OS event log retention window).
+    val eventWindowStart =
+      if (safeDays <= 1) todayMidnight
+      else maxOf(rangeStart, todayMidnight - 6L * ONE_DAY_MILLIS)
+
+    val eventAgg =
+      aggregateFromUsageEvents(
+        usm = usm,
+        windowStart = eventWindowStart,
+        windowEnd = now,
+        excludedPackages = excludedPackages,
+        launcherPackages = launcherPackages,
+        pm = pm,
+      )
+
+    val userFacingCache = HashMap<String, Boolean>()
+    fun isAllowedApp(pkg: String): Boolean {
+      if (pkg.isBlank() || pkg in excludedPackages || pkg in launcherPackages) return false
+      return userFacingCache.getOrPut(pkg) { isUserFacingApp(pm, pkg) }
+    }
+
+    val dailyRaw =
+      runCatching {
+        usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, rangeStart, now)
+      }.getOrNull().orEmpty()
+    val dailyBuckets =
+      dailyRaw.mapNotNull { stat ->
+        val pkg = stat.packageName ?: return@mapNotNull null
+        if (!isAllowedApp(pkg) || stat.totalTimeInForeground <= 0L) return@mapNotNull null
+        stat.toBucketRecord(pkg)
       }
 
-      // 3. Before vs After / Baseline Comparison
-      val daysSinceAnchor = ((now - trackingAnchorMillis).coerceAtLeast(0L) / ONE_DAY_MILLIS).toInt()
-      var baselineDailyMs: Long? = preferences.baselineDailyUsageMillis.takeIf { it > 0L }
-      if (baselineDailyMs == null && trackingAnchorMillis > 0L) {
-        baselineDailyMs =
-          computePreAnchorDailyAverage(
-            usm = usm,
-            pm = pm,
-            preAnchorEnd = trackingAnchorMillis,
-            windowDays = baselineWindowDays,
-            excluded = excluded,
-            launchers = launchers,
-          )
-        if (baselineDailyMs != null && baselineDailyMs > 0L) {
-          onPersistBaseline(baselineDailyMs, now)
+    if (safeDays <= 1) {
+      val strictTodayBuckets =
+        dailyBuckets.filter { b ->
+          b.firstTimeStamp >= todayMidnight - 60_000L && b.lastTimeUsed >= todayMidnight
         }
+      val strictTodayMap = HashMap<String, Long>()
+      for (b in strictTodayBuckets) {
+        strictTodayMap[b.packageName] =
+          ((strictTodayMap[b.packageName] ?: 0L) + b.totalTimeInForeground)
+            .coerceAtMost(ONE_DAY_MILLIS)
+      }
+      val eventTotal = eventAgg.packageUsageMillis.values.sum()
+      val strictTodayTotal = strictTodayMap.values.sum()
+      return when {
+        eventTotal == 0L && strictTodayTotal > 0L -> strictTodayMap
+        eventAgg.earliestTimestampMillis != null &&
+          eventAgg.earliestTimestampMillis > todayMidnight + TWO_HOURS_MILLIS &&
+          strictTodayTotal > eventTotal -> {
+          val merged = HashMap(eventAgg.packageUsageMillis)
+          for ((pkg, ms) in strictTodayMap) {
+            merged[pkg] = maxOf(merged[pkg] ?: 0L, ms)
+          }
+          merged
+        }
+        else -> eventAgg.packageUsageMillis
+      }
+    }
+
+    // Multi-day (7d / 30d): combine UsageEvents + INTERVAL_DAILY + INTERVAL_WEEKLY + INTERVAL_MONTHLY.
+    val weeklyRaw =
+      runCatching {
+        usm.queryUsageStats(UsageStatsManager.INTERVAL_WEEKLY, rangeStart, now)
+      }.getOrNull().orEmpty()
+    val weeklyBuckets =
+      weeklyRaw.mapNotNull { stat ->
+        val pkg = stat.packageName ?: return@mapNotNull null
+        if (!isAllowedApp(pkg) || stat.totalTimeInForeground <= 0L) return@mapNotNull null
+        stat.toBucketRecord(pkg)
       }
 
-      // Compute post-anchor current daily average cleanly (including today if usage exists)
-      val postEventStart = maxOf(trackingAnchorMillis, todayMidnight - 13L * ONE_DAY_MILLIS)
-      val postEventsAgg =
-        if (postEventStart == eventWindowStart) fullEventAgg
-        else
-          aggregateFromUsageEvents(
-            usm = usm,
-            windowStart = postEventStart,
-            windowEnd = now,
-            excludedPackages = excluded,
-            launcherPackages = launchers,
-            pm = pm,
-          )
+    val monthlyRaw =
+      if (safeDays > 7) {
+        runCatching {
+          usm.queryUsageStats(UsageStatsManager.INTERVAL_MONTHLY, rangeStart, now)
+        }.getOrNull().orEmpty()
+      } else {
+        emptyList()
+      }
+    val monthlyBuckets =
+      monthlyRaw.mapNotNull { stat ->
+        val pkg = stat.packageName ?: return@mapNotNull null
+        if (!isAllowedApp(pkg) || stat.totalTimeInForeground <= 0L) return@mapNotNull null
+        stat.toBucketRecord(pkg)
+      }
 
-      val postDaysMap = HashMap(postEventsAgg.dailyTotalsMillis)
-      val postEarliestDayStart =
-        postEventsAgg.earliestTimestampMillis?.let { localMidnightMillis(it) }
-      if (postEarliestDayStart != null && postEarliestDayStart > postEventStart) {
-        val oldBuckets =
-          runCatching {
-            usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, postEventStart, postEarliestDayStart)
-          }.getOrNull().orEmpty()
-        val tempByDay = HashMap<String, MutableMap<String, Long>>()
-        for (bucket in oldBuckets) {
-          val pkg = bucket.packageName ?: continue
-          if (bucket.firstTimeStamp < postEventStart || bucket.firstTimeStamp >= postEarliestDayStart) continue
-          if (pkg in excluded || pkg in launchers || bucket.totalTimeInForeground <= 0L) continue
-          if (!isUserFacingApp(pm, pkg)) continue
-          val key = FocusStatsCalculator.dayKeyForMillis(bucket.firstTimeStamp)
-          val map = tempByDay.getOrPut(key) { HashMap() }
-          map[pkg] = maxOf(map[pkg] ?: 0L, bucket.totalTimeInForeground.coerceAtMost(ONE_DAY_MILLIS))
+    val aggregatedMap =
+      runCatching {
+        usm.queryAndAggregateUsageStats(rangeStart, now)
+      }.getOrNull().orEmpty()
+        .asSequence()
+        .filter { (pkg, stat) ->
+          isAllowedApp(pkg) &&
+            stat.totalTimeInForeground > 0L &&
+            stat.lastTimeUsed >= rangeStart
         }
-        for ((key, pkgMap) in tempByDay) {
-          if (!postDaysMap.containsKey(key)) {
-            postDaysMap[key] = pkgMap.values.sum().coerceAtMost(ONE_DAY_MILLIS)
+        .associate { (pkg, stat) -> pkg to stat.totalTimeInForeground }
+
+    return mergeMultiDayUsage(
+      rangeStart = rangeStart,
+      windowEnd = now,
+      rangeDays = safeDays,
+      eventAgg = eventAgg,
+      dailyBuckets = dailyBuckets,
+      weeklyBuckets = weeklyBuckets,
+      monthlyBuckets = monthlyBuckets,
+      aggregatedFallback = aggregatedMap,
+    )
+  }
+
+  internal fun mergeMultiDayUsage(
+    rangeStart: Long,
+    windowEnd: Long,
+    rangeDays: Int,
+    eventAgg: EventUsageAggregation,
+    dailyBuckets: List<UsageBucketRecord>,
+    weeklyBuckets: List<UsageBucketRecord>,
+    monthlyBuckets: List<UsageBucketRecord>,
+    aggregatedFallback: Map<String, Long> = emptyMap(),
+    timeZone: TimeZone = TimeZone.getDefault(),
+  ): Map<String, Long> {
+    if (windowEnd <= rangeStart) return emptyMap()
+    val todayMidnight = localMidnightMillis(windowEnd, timeZone)
+    val todayKey = FocusStatsCalculator.dayKeyForMillis(todayMidnight, timeZone)
+    val startKey = FocusStatsCalculator.dayKeyForMillis(rangeStart, timeZone)
+
+    // Attribute each daily bucket to the local day containing its midpoint.
+    val dailyByDayAndPkg = HashMap<String, MutableMap<String, Long>>()
+    for (bucket in dailyBuckets) {
+      if (bucket.totalTimeInForeground <= 0L) continue
+      if (bucket.lastTimeStamp <= rangeStart || bucket.firstTimeStamp >= windowEnd) continue
+      if (bucket.lastTimeUsed in 1 until rangeStart) continue
+      val boundedEnd = minOf(bucket.lastTimeStamp, windowEnd)
+      val boundedStart = maxOf(bucket.firstTimeStamp, rangeStart - SIX_HOURS_MILLIS)
+      val midMillis = boundedStart + ((boundedEnd - boundedStart).coerceAtLeast(0L) / 2L)
+      val dayKey = FocusStatsCalculator.dayKeyForMillis(midMillis, timeZone)
+      if (dayKey < startKey || dayKey > todayKey) continue
+      // Avoid dragging yesterday's partial bucket onto today unless it started on today.
+      if (dayKey == todayKey && bucket.firstTimeStamp < todayMidnight - 60_000L) continue
+      val perPkg = dailyByDayAndPkg.getOrPut(dayKey) { HashMap() }
+      perPkg[bucket.packageName] =
+        ((perPkg[bucket.packageName] ?: 0L) + bucket.totalTimeInForeground)
+          .coerceAtMost(ONE_DAY_MILLIS)
+    }
+
+    val mergedTotals = HashMap<String, Long>()
+    val allRecentKeys = (eventAgg.dailyPackageUsageMillis.keys + dailyByDayAndPkg.keys).toSortedSet()
+    var earliestCoveredDayStart = windowEnd
+
+    for (dayKey in allRecentKeys) {
+      val dayStart = FocusStatsCalculator.parseDayKeyStartMillis(dayKey, timeZone) ?: continue
+      if (dayStart < rangeStart || dayStart >= windowEnd) continue
+      val eventPkgs = eventAgg.dailyPackageUsageMillis[dayKey].orEmpty()
+      val bucketPkgs = dailyByDayAndPkg[dayKey].orEmpty()
+      val dayPkgs = eventPkgs.keys + bucketPkgs.keys
+      var daySum = 0L
+      for (pkg in dayPkgs) {
+        val ms = maxOf(eventPkgs[pkg] ?: 0L, bucketPkgs[pkg] ?: 0L)
+        if (ms > 0L) {
+          mergedTotals[pkg] = (mergedTotals[pkg] ?: 0L) + ms
+          daySum += ms
+        }
+      }
+      if (daySum > 0L && dayStart < earliestCoveredDayStart) {
+        earliestCoveredDayStart = dayStart
+      }
+    }
+
+    // Fill older days before earliestCoveredDayStart from INTERVAL_WEEKLY, then INTERVAL_MONTHLY.
+    if (earliestCoveredDayStart > rangeStart && rangeDays > 1) {
+      var weeklyCoveredFrom = earliestCoveredDayStart
+      for (bucket in weeklyBuckets) {
+        val overlapMs =
+          computeProratedOverlapMillis(
+            bucket = bucket,
+            windowStart = rangeStart,
+            windowEnd = earliestCoveredDayStart,
+          )
+        if (overlapMs > 0L) {
+          mergedTotals[bucket.packageName] =
+            (mergedTotals[bucket.packageName] ?: 0L) + overlapMs
+          val coveredStart = maxOf(bucket.firstTimeStamp, rangeStart)
+          if (coveredStart < weeklyCoveredFrom) {
+            weeklyCoveredFrom = coveredStart
           }
         }
       }
 
-      val activePostTotals = postDaysMap.values.filter { it >= 60_000L }
-      val afterDailyMs =
-        when {
-          activePostTotals.isNotEmpty() -> activePostTotals.sum() / activePostTotals.size
-          totalRangeUsage > 0L && rangeDays <= 1 -> totalRangeUsage
-          else -> null
+      if (weeklyCoveredFrom > rangeStart + ONE_DAY_MILLIS && monthlyBuckets.isNotEmpty()) {
+        for (bucket in monthlyBuckets) {
+          val overlapMs =
+            computeProratedOverlapMillis(
+              bucket = bucket,
+              windowStart = rangeStart,
+              windowEnd = weeklyCoveredFrom,
+            )
+          if (overlapMs > 0L) {
+            mergedTotals[bucket.packageName] =
+              (mergedTotals[bucket.packageName] ?: 0L) + overlapMs
+          }
         }
-
-      val lockedAvg = lockDayTotals.takeIf { it.isNotEmpty() }?.let { it.sum() / it.size }
-      val unlockedAvg = unlockedDayTotals.takeIf { it.isNotEmpty() }?.let { it.sum() / it.size }
-
-      val (mode, effectiveBefore, effectiveAfter, status) =
-        when {
-          baselineDailyMs != null && afterDailyMs != null ->
-            Quad(
-              if (resetAtMillis > installTime) UsageComparisonMode.PRE_RESET_BASELINE
-              else UsageComparisonMode.PRE_INSTALL_BASELINE,
-              baselineDailyMs,
-              afterDailyMs,
-              UsageComparisonStatus.COMPARISON_READY,
-            )
-          unlockedAvg != null && lockedAvg != null ->
-            Quad(
-              UsageComparisonMode.LOCKED_VS_UNLOCKED_DAYS,
-              unlockedAvg,
-              lockedAvg,
-              UsageComparisonStatus.COMPARISON_READY,
-            )
-          else ->
-            Quad(
-              UsageComparisonMode.ACTIVE_WINDOW_SUMMARY,
-              baselineDailyMs,
-              afterDailyMs,
-              UsageComparisonStatus.INSUFFICIENT_PRE_INSTALL_DATA,
-            )
-        }
-
-      val dailySaved =
-        if (effectiveBefore != null && effectiveAfter != null) effectiveBefore - effectiveAfter else 0L
-      val totalSaved = dailySaved * maxOf(1, daysSinceAnchor)
-
-      UsageComparisonReport(
-        status = status,
-        comparisonMode = mode,
-        selectedRangeDays = rangeDays,
-        baselineWindowDays = baselineWindowDays,
-        trackingResetAtMillis = resetAtMillis,
-        totalRangeUsageMillis = totalRangeUsage,
-        appShares = shares,
-        beforeDailyAverageMillis = effectiveBefore,
-        afterDailyAverageMillis = effectiveAfter,
-        dailySavedMillis = dailySaved,
-        estimatedTotalSavedMillis = totalSaved,
-        daysSinceInstall = daysSinceAnchor,
-        installTimeMillis = trackingAnchorMillis,
-        dailyScreenTimeBars = sevenDayBars,
-        lockedDaysScreenAvgMillis = lockedAvg,
-        unlockedDaysScreenAvgMillis = unlockedAvg,
-        activeTrackedDays = activePostTotals.size.coerceAtLeast(if (totalRangeUsage > 0L) 1 else 0),
-      )
-    }
-
-  private fun computePreAnchorDailyAverage(
-    usm: UsageStatsManager,
-    pm: PackageManager,
-    preAnchorEnd: Long,
-    windowDays: Int,
-    excluded: Set<String>,
-    launchers: Set<String>,
-  ): Long? {
-    val preAnchorStart = preAnchorEnd - windowDays.toLong() * ONE_DAY_MILLIS
-    val now = System.currentTimeMillis()
-    // 1. If preAnchorEnd is recent (within 8 days of now), UsageEvents gives ultra-clean pre-anchor usage!
-    if (now - preAnchorEnd <= 7L * ONE_DAY_MILLIS) {
-      val eventStart = maxOf(preAnchorStart, now - 8L * ONE_DAY_MILLIS)
-      val agg =
-        aggregateFromUsageEvents(
-          usm = usm,
-          windowStart = eventStart,
-          windowEnd = preAnchorEnd,
-          excludedPackages = excluded,
-          launcherPackages = launchers,
-          pm = pm,
-        )
-      val validEventDays = agg.dailyTotalsMillis.values.filter { it >= 60_000L }
-      if (validEventDays.isNotEmpty() && windowDays <= 7) {
-        return validEventDays.sum() / validEventDays.size
       }
     }
 
-    // 2. Query INTERVAL_DAILY buckets before preAnchorEnd
-    val preDailyBuckets =
-      runCatching {
-        usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, preAnchorStart, preAnchorEnd)
-      }.getOrNull().orEmpty()
-
-    val byDayAndPkg = HashMap<String, MutableMap<String, Long>>()
-    for (bucket in preDailyBuckets) {
-      val pkg = bucket.packageName ?: continue
-      if (bucket.firstTimeStamp >= preAnchorEnd || bucket.lastTimeStamp <= preAnchorStart) continue
-      if (bucket.totalTimeInForeground <= 0L) continue
-      if (pkg in excluded || pkg in launchers) continue
-      if (!isUserFacingApp(pm, pkg)) continue
-      val key = FocusStatsCalculator.dayKeyForMillis(bucket.firstTimeStamp)
-      val pkgMap = byDayAndPkg.getOrPut(key) { HashMap() }
-      pkgMap[pkg] = maxOf(pkgMap[pkg] ?: 0L, bucket.totalTimeInForeground.coerceAtMost(ONE_DAY_MILLIS))
-    }
-    val validDays = byDayAndPkg.values.map { it.values.sum().coerceAtMost(ONE_DAY_MILLIS) }.filter { it >= 60_000L }
-    if (validDays.isNotEmpty()) {
-      return validDays.sum() / validDays.size
+    // Sanity floor when OEM interval retention gaps cause merged buckets to severely undercount.
+    val mergedSum = mergedTotals.values.sum()
+    val aggSum = aggregatedFallback.values.sum()
+    if (rangeDays >= 7 && aggSum > 0L && (mergedSum == 0L || mergedSum < (aggSum * 0.65).toLong())) {
+      for ((pkg, aggMs) in aggregatedFallback) {
+        mergedTotals[pkg] = maxOf(mergedTotals[pkg] ?: 0L, aggMs)
+      }
     }
 
-    // 3. Fallback to INTERVAL_WEEKLY if daily buckets aged out for longer windows
-    val weeklyBuckets =
-      runCatching {
-        usm.queryUsageStats(UsageStatsManager.INTERVAL_WEEKLY, preAnchorStart, preAnchorEnd)
-      }.getOrNull().orEmpty()
-    val weekTotals = HashMap<Long, Long>()
-    for (bucket in weeklyBuckets) {
-      val pkg = bucket.packageName ?: continue
-      if (bucket.firstTimeStamp >= preAnchorEnd || bucket.lastTimeStamp <= preAnchorStart) continue
-      if (bucket.totalTimeInForeground <= 0L) continue
-      if (pkg in excluded || pkg in launchers) continue
-      if (!isUserFacingApp(pm, pkg)) continue
-      val weekStart = bucket.firstTimeStamp
-      weekTotals[weekStart] = (weekTotals[weekStart] ?: 0L) + bucket.totalTimeInForeground
+    return mergedTotals
+  }
+
+  internal fun computeProratedOverlapMillis(
+    bucket: UsageBucketRecord,
+    windowStart: Long,
+    windowEnd: Long,
+  ): Long {
+    if (bucket.totalTimeInForeground <= 0L || windowEnd <= windowStart) return 0L
+    if (bucket.lastTimeStamp <= windowStart || bucket.firstTimeStamp >= windowEnd) return 0L
+    if (bucket.lastTimeUsed in 1 until windowStart) return 0L
+
+    val maxPossible = (windowEnd - windowStart).coerceAtLeast(0L)
+    if (bucket.firstTimeStamp >= windowStart && bucket.lastTimeStamp <= windowEnd) {
+      return bucket.totalTimeInForeground.coerceAtMost(maxPossible)
     }
-    val weeklyDayAvgs =
-      weekTotals.values.filter { it >= 7 * 60_000L }.map { (it / 7L).coerceAtMost(ONE_DAY_MILLIS) }
-    if (weeklyDayAvgs.isNotEmpty()) {
-      return weeklyDayAvgs.sum() / weeklyDayAvgs.size
-    }
-    return null
+
+    val bucketSpan = (bucket.lastTimeStamp - bucket.firstTimeStamp).coerceAtLeast(1L)
+    val overlapStart = maxOf(bucket.firstTimeStamp, windowStart)
+    val overlapEnd = minOf(bucket.lastTimeStamp, windowEnd)
+    if (overlapEnd <= overlapStart) return 0L
+    val overlapSpan = overlapEnd - overlapStart
+    val prorated =
+      ((bucket.totalTimeInForeground.toDouble() * overlapSpan.toDouble()) / bucketSpan.toDouble())
+        .toLong()
+    return prorated.coerceIn(0L, minOf(bucket.totalTimeInForeground, overlapSpan))
   }
 
   private fun aggregateFromUsageEvents(
@@ -510,11 +469,11 @@ object UsageStatsTracker {
     pm: PackageManager,
   ): EventUsageAggregation {
     if (windowEnd <= windowStart) {
-      return EventUsageAggregation(emptyMap(), emptyMap(), null)
+      return EventUsageAggregation(emptyMap(), emptyMap(), emptyMap(), null)
     }
     val queryStart = windowStart - SIX_HOURS_MILLIS
     val usageEvents = runCatching { usm.queryEvents(queryStart, windowEnd) }.getOrNull()
-      ?: return EventUsageAggregation(emptyMap(), emptyMap(), null)
+      ?: return EventUsageAggregation(emptyMap(), emptyMap(), emptyMap(), null)
 
     val records = ArrayList<UsageEventRecord>(256)
     val event = UsageEvents.Event()
@@ -574,12 +533,13 @@ object UsageStatsTracker {
     timeZone: TimeZone = TimeZone.getDefault(),
   ): EventUsageAggregation {
     if (windowEnd <= windowStart || events.isEmpty()) {
-      return EventUsageAggregation(emptyMap(), emptyMap(), null)
+      return EventUsageAggregation(emptyMap(), emptyMap(), emptyMap(), null)
     }
 
     val sorted = events.sortedBy { it.timeStamp }
     val packageTotals = HashMap<String, Long>()
     val dailyTotals = HashMap<String, Long>()
+    val dailyPackageTotals = HashMap<String, MutableMap<String, Long>>()
     var earliestTimestamp: Long? = null
 
     var activePackage: String? = null
@@ -593,7 +553,6 @@ object UsageStatsTracker {
       val delta = end - start
       packageTotals[pkg] = (packageTotals[pkg] ?: 0L) + delta
 
-      // Attribute across local calendar days accurately
       var cursor = start
       while (cursor < end) {
         val nextMidnight = nextMidnightMillis(cursor, timeZone)
@@ -602,6 +561,8 @@ object UsageStatsTracker {
         if (segDelta > 0L) {
           val dayKey = FocusStatsCalculator.dayKeyForMillis(cursor, timeZone)
           dailyTotals[dayKey] = (dailyTotals[dayKey] ?: 0L) + segDelta
+          val dayPkgMap = dailyPackageTotals.getOrPut(dayKey) { HashMap() }
+          dayPkgMap[pkg] = (dayPkgMap[pkg] ?: 0L) + segDelta
         }
         cursor = segEnd
       }
@@ -640,7 +601,6 @@ object UsageStatsTracker {
       }
     }
 
-    // Close still-open foreground session cleanly if reasonably recent
     val trailingPkg = activePackage
     if (trailingPkg != null) {
       val cappedEnd = minOf(windowEnd, activeStartMs + MAX_OPEN_SESSION_TRAILING_MILLIS)
@@ -650,9 +610,19 @@ object UsageStatsTracker {
     return EventUsageAggregation(
       packageUsageMillis = packageTotals,
       dailyTotalsMillis = dailyTotals,
+      dailyPackageUsageMillis = dailyPackageTotals,
       earliestTimestampMillis = earliestTimestamp,
     )
   }
+
+  private fun UsageStats.toBucketRecord(pkg: String): UsageBucketRecord =
+    UsageBucketRecord(
+      packageName = pkg,
+      firstTimeStamp = firstTimeStamp,
+      lastTimeStamp = lastTimeStamp,
+      lastTimeUsed = lastTimeUsed,
+      totalTimeInForeground = totalTimeInForeground,
+    )
 
   private fun localMidnightMillis(
     timeMillis: Long,
@@ -711,11 +681,4 @@ object UsageStatsTracker {
       pm.getApplicationLabel(info).toString().ifBlank { packageName }
     }.getOrDefault(packageName)
   }
-
-  private data class Quad<A, B, C, D>(
-    val first: A,
-    val second: B,
-    val third: C,
-    val fourth: D,
-  )
 }
