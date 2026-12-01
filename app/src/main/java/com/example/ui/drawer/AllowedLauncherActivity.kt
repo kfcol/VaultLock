@@ -90,6 +90,7 @@ import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import com.example.domain.formatRemainingMillis
 import com.example.service.LockSessionForegroundService
 import com.example.service.ScreenLockController
+import com.example.service.VaultLockAccessibilityService
 import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.AppIconThumbnail
 import com.example.ui.components.SingleLineFitText
@@ -172,11 +173,13 @@ class AllowedLauncherActivity : ComponentActivity() {
     isDrawerVisible = true
     pendingFinishAfterLaunch = false
     mainHandler.removeCallbacks(delayedFinishRunnable)
+    VaultLockAccessibilityService.requestFloatingButtonSync()
   }
 
   override fun onStop() {
     isDrawerVisible = false
     super.onStop()
+    VaultLockAccessibilityService.requestFloatingButtonSync()
     if (pendingFinishAfterLaunch) {
       pendingFinishAfterLaunch = false
       mainHandler.removeCallbacks(delayedFinishRunnable)

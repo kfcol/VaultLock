@@ -38,6 +38,9 @@ import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
@@ -61,6 +64,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.DrawerAccessMode
 import com.example.data.DrawerSortMode
 import com.example.domain.AppThemeOption
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
@@ -89,6 +93,7 @@ fun CosmeticsSettingsScreen(
   uiState: VaultLockUiState,
   onBack: () -> Unit,
   onSetDrawerSortMode: (DrawerSortMode) -> Unit,
+  onSetDrawerAccessMode: (DrawerAccessMode) -> Unit,
   onOpenDrawerOrganizer: () -> Unit,
   onSetAppTheme: (AppThemeOption) -> Unit,
   onSetFollowSystemTheme: (Boolean) -> Unit,
@@ -221,6 +226,49 @@ fun CosmeticsSettingsScreen(
               Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(Modifier.size(8.dp))
               SingleLineFitText(text = "Customize Per-Allowlist Layouts & Preview")
+            }
+
+            HorizontalDivider(
+              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
+
+            val accessMode = uiState.preferences.drawerAccessMode
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Text(
+                text = "Drawer Access",
+                style = MaterialTheme.typography.titleSmall,
+              )
+              Text(
+                text =
+                  when (accessMode) {
+                    DrawerAccessMode.NOTIFICATION_ONLY ->
+                      "Shows the Allowed Apps shortcut inside your active lock notification (default)."
+                    DrawerAccessMode.FLOATING_BUTTON_ONLY ->
+                      "Hides the drawer notification shortcut and shows a draggable floating button while a lock is active."
+                    DrawerAccessMode.BOTH ->
+                      "Shows both the lock notification shortcut and a draggable floating drawer button on screen."
+                  },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                DrawerAccessMode.entries.forEach { mode ->
+                  FilterChip(
+                    selected = accessMode == mode,
+                    onClick = { onSetDrawerAccessMode(mode) },
+                    label = { Text(mode.displayLabel) },
+                    colors =
+                      FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                      ),
+                    modifier = Modifier.testTag("drawer_access_${mode.storageKey}_chip"),
+                  )
+                }
+              }
             }
           }
         }

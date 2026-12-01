@@ -172,7 +172,7 @@ fun SchedulesScreen(
               endMinutes = 7 * 60,
               enabled = true,
               lockAtStart = true,
-              reminderMinutesBefore = 10,
+              reminderMinutesBefore = 0,
               useCustomAllowlist = false,
               isBlocklistMode = uiState.defaultAppList?.isBlocklistMode ?: false,
               appListId = null,

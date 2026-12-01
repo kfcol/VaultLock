@@ -23,6 +23,23 @@ enum class BlocklistBlockAction(val storageKey: String, val displayLabel: String
   }
 }
 
+enum class DrawerAccessMode(val storageKey: String, val displayLabel: String) {
+  NOTIFICATION_ONLY("NOTIFICATION_ONLY", "Notification Only"),
+  FLOATING_BUTTON_ONLY("FLOATING_BUTTON_ONLY", "Floating Button Only"),
+  BOTH("BOTH", "Both");
+
+  val showsFloatingButton: Boolean
+    get() = this == FLOATING_BUTTON_ONLY || this == BOTH
+
+  val showsNotificationDrawerShortcut: Boolean
+    get() = this == NOTIFICATION_ONLY || this == BOTH
+
+  companion object {
+    fun fromStorageKey(key: String?): DrawerAccessMode =
+      entries.firstOrNull { it.storageKey == key } ?: NOTIFICATION_ONLY
+  }
+}
+
 enum class AllowlistScope(val storageKey: String, val displayTitle: String) {
   LOCK_NOW("LOCK_NOW", "Lock Now"),
   SCHEDULED("SCHEDULED", "Scheduled"),

@@ -12,10 +12,24 @@ object ChangelogCatalog {
   val entries: List<ChangelogEntry> =
     listOf(
       ChangelogEntry(
+        versionLabel = "Update 15",
+        dateLabel = "Dec 1, 2026",
+        title = "Silent Blocklist Kill, Floating Drawer Button & Schedule Handover",
+        isLatest = true,
+        highlights =
+          listOf(
+            "Both Specific App Blocking actions (Fullscreen Popup and Return to Home Screen) now close the blocked app silently in the background, and Fullscreen Popup is excluded from Recent Apps.",
+            "Set pre-schedule reminders to Off by default when creating new schedules.",
+            "Fixed \"Wait to lock until app closes\" so opening deactivation or confirmation popups inside Allagí while an allowlist schedule activates no longer locks the screen prematurely.",
+            "Added a Drawer Access selector in Cosmetics (Notification Only, Floating Button Only, or Both) featuring a draggable floating button overlay to open your Allowed Apps Drawer.",
+            "Improved Lock Now and Schedule concurrency so expiring Lock Now sessions seamlessly hand over to any overlapping active Schedule (including blocklist-to-allowlist transitions) with clear status feedback.",
+          ),
+      ),
+      ChangelogEntry(
         versionLabel = "Update 14",
         dateLabel = "Nov 30, 2026",
         title = "Blocklist Popup Default & Simple Home Return",
-        isLatest = true,
+        isLatest = false,
         highlights =
           listOf(
             "Made Fullscreen Popup the default blocking behavior in Advanced Settings when a blocked app is opened.",

@@ -502,6 +502,7 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               uiState = uiState,
               onBack = { navController.popBackStack() },
               onSetDrawerSortMode = viewModel::setDrawerSortMode,
+              onSetDrawerAccessMode = viewModel::setDrawerAccessMode,
               onOpenDrawerOrganizer = {
                 navController.navigate(ROUTE_DRAWER_ORGANIZER) { launchSingleTop = true }
               },

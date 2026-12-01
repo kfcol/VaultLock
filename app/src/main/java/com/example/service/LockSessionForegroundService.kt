@@ -12,6 +12,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.VaultLockApp
+import com.example.data.DrawerAccessMode
 import com.example.domain.ActiveLockState
 import com.example.domain.LockEvaluator
 import com.example.domain.formatRemainingMillis
@@ -31,6 +32,7 @@ class LockSessionForegroundService : Service() {
   private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   private var tickerJob: Job? = null
   private var lastStatTickMillis: Long = 0L
+  private var lastPostedChannelId: String? = null
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -43,7 +45,12 @@ class LockSessionForegroundService : Service() {
     isRunning = true
     lastStatTickMillis = System.currentTimeMillis()
     val initialNotification =
-      buildNotification(ActiveLockState(isLockNowActive = true), System.currentTimeMillis())
+      buildNotification(
+        state = ActiveLockState(isLockNowActive = true),
+        nowMillis = System.currentTimeMillis(),
+        accessMode = DrawerAccessMode.NOTIFICATION_ONLY,
+      )
+    lastPostedChannelId = CHANNEL_ID
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
       startForeground(
         NOTIFICATION_ID,
@@ -64,6 +71,8 @@ class LockSessionForegroundService : Service() {
     val repo = (application as VaultLockApp).repository
     val notificationManager = getSystemService(NotificationManager::class.java)
     var pendingAccumulatedMillis = 0L
+    var previousWasLockNow = false
+    var previousWasBlocklistMode = false
 
     tickerJob =
       serviceScope.launch {
@@ -74,13 +83,17 @@ class LockSessionForegroundService : Service() {
           val appLists = repo.getAppLists()
           val prefs = repo.getPreferences()
 
-          if (session != null && session.endTimeMillis <= now) {
-            repo.completeExpiredLockNowSessionIfNeeded(now)
-          }
+          val completedExpiredLockNow =
+            if (session != null && session.endTimeMillis <= now) {
+              repo.completeExpiredLockNowSessionIfNeeded(now)
+            } else {
+              false
+            }
+          val activeSession = if (completedExpiredLockNow) null else session
 
           val activeState =
             LockEvaluator.evaluateActiveLock(
-              lockSession = session,
+              lockSession = activeSession,
               schedules = schedules,
               nowMillis = now,
               separateAllowlists = prefs.separateAllowlists,
@@ -90,6 +103,42 @@ class LockSessionForegroundService : Service() {
               defaultAppListId = prefs.defaultAppListId,
               allowExtendedLockDuration = prefs.allowExtendedLockDuration,
             )
+
+          // If a Lock Now session just ended and an active allowlist schedule takes over
+          // (especially when transitioning out of a blocklist Lock Now where screen was unlocked),
+          // trigger or defer the schedule's screen lock right away.
+          if (
+            previousWasLockNow &&
+              !activeState.isLockNowActive &&
+              activeState.activeSchedule != null
+          ) {
+            if (
+              previousWasBlocklistMode &&
+                activeState.isScreenLockModeActive &&
+                prefs.lockAtScheduleStart &&
+                activeState.activeSchedule.lockAtStart
+            ) {
+              if (prefs.delayScheduleLockUntilAppCloses && ScreenLockController.isMainActivityForeground) {
+                ScreenLockController.setDeferredScheduleLockPending(true)
+              } else {
+                ScreenLockController.triggerImmediateLock(
+                  context = this@LockSessionForegroundService,
+                  preferDeviceAdmin = prefs.preferDeviceAdminLock,
+                  disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+                  cooldownMillis = prefs.cooldownMillis,
+                  respectCooldown = false,
+                )
+              }
+            }
+            VaultLockAccessibilityService.requestFloatingButtonSync()
+            VaultLockWidgetUpdater.refreshAllAsync(this@LockSessionForegroundService)
+          } else if (completedExpiredLockNow) {
+            VaultLockAccessibilityService.requestFloatingButtonSync()
+            VaultLockWidgetUpdater.refreshAllAsync(this@LockSessionForegroundService)
+          }
+
+          previousWasLockNow = activeState.isLockNowActive
+          previousWasBlocklistMode = activeState.isBlocklistMode
 
           ScreenLockController.syncKeyguardBiometricRestriction(
             context = this@LockSessionForegroundService,
@@ -114,13 +163,30 @@ class LockSessionForegroundService : Service() {
             pendingAccumulatedMillis = 0L
           }
 
-          notificationManager?.notify(NOTIFICATION_ID, buildNotification(activeState, now))
+          val targetChannelId =
+            if (prefs.drawerAccessMode.showsNotificationDrawerShortcut) CHANNEL_ID
+            else CHANNEL_ID_MINIMAL
+          if (lastPostedChannelId != null && lastPostedChannelId != targetChannelId) {
+            notificationManager?.cancel(NOTIFICATION_ID)
+          }
+          lastPostedChannelId = targetChannelId
+          notificationManager?.notify(
+            NOTIFICATION_ID,
+            buildNotification(activeState, now, prefs.drawerAccessMode),
+          )
           delay(if (activeState.isLockNowActive) 1000L else 15_000L)
         }
       }
   }
 
-  private fun buildNotification(state: ActiveLockState, nowMillis: Long): Notification {
+  private fun buildNotification(
+    state: ActiveLockState,
+    nowMillis: Long,
+    accessMode: DrawerAccessMode,
+  ): Notification {
+    val showDrawerShortcut = accessMode.showsNotificationDrawerShortcut
+    val channelId = if (showDrawerShortcut) CHANNEL_ID else CHANNEL_ID_MINIMAL
+
     val drawerIntent =
       Intent(this, AllowedLauncherActivity::class.java).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -152,52 +218,80 @@ class LockSessionForegroundService : Service() {
       val remaining = (state.lockNowEndTimeMillis - nowMillis).coerceAtLeast(0L)
       title = "Allagí Active • ${formatRemainingMillis(remaining)} left"
       subtitle =
-        if (state.isBlocklistMode) "Specific App Blocking • Tap for blocked list or Deactivate All"
-        else "Tap for Allowed Apps or use Deactivate All"
+        when {
+          !showDrawerShortcut -> "Floating drawer button active on screen"
+          state.isBlocklistMode -> "Specific App Blocking • Tap for blocked list or Deactivate All"
+          else -> "Tap for Allowed Apps or use Deactivate All"
+        }
     } else if (state.activeSchedule != null) {
       val sched = state.activeSchedule
       val label = sched.label.ifBlank { "Scheduled Lock" }
       val untilText = LockEvaluator.formatScheduleActiveUntilLabel(sched, nowMillis)
       title = "$label Active • $untilText"
       subtitle =
-        if (state.isBlocklistMode) "Specific App Blocking • Tap for blocked list or Deactivate All"
-        else "Tap for Allowed Apps or use Deactivate All"
+        when {
+          !showDrawerShortcut -> "Floating drawer button active on screen"
+          state.isBlocklistMode -> "Specific App Blocking • Tap for blocked list or Deactivate All"
+          else -> "Tap for Allowed Apps or use Deactivate All"
+        }
     } else {
       title = "Allagí Guard Running"
-      subtitle = "Tap to open Allowed Apps Drawer"
+      subtitle =
+        if (showDrawerShortcut) "Tap to open Allowed Apps Drawer"
+        else "Floating drawer button active on screen"
     }
 
-    return NotificationCompat.Builder(this, CHANNEL_ID)
-      .setSmallIcon(android.R.drawable.ic_lock_lock)
-      .setContentTitle(title)
-      .setContentText(subtitle)
-      .setOngoing(true)
-      .setOnlyAlertOnce(true)
-      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-      .setPriority(NotificationCompat.PRIORITY_LOW)
-      .setCategory(NotificationCompat.CATEGORY_STATUS)
-      .setContentIntent(drawerPendingIntent)
-      .addAction(
-        android.R.drawable.ic_menu_view,
-        if (state.isBlocklistMode) "Blocked List" else "Allowed Apps",
-        drawerPendingIntent,
-      )
-      .addAction(
+    val builder =
+      NotificationCompat.Builder(this, channelId)
+        .setSmallIcon(android.R.drawable.ic_lock_lock)
+        .setContentTitle(title)
+        .setContentText(subtitle)
+        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .setVisibility(
+          if (showDrawerShortcut) NotificationCompat.VISIBILITY_PUBLIC
+          else NotificationCompat.VISIBILITY_SECRET
+        )
+        .setPriority(
+          if (showDrawerShortcut) NotificationCompat.PRIORITY_LOW
+          else NotificationCompat.PRIORITY_MIN
+        )
+        .setCategory(NotificationCompat.CATEGORY_STATUS)
+
+    if (showDrawerShortcut) {
+      builder
+        .setContentIntent(drawerPendingIntent)
+        .addAction(
+          android.R.drawable.ic_menu_view,
+          if (state.isBlocklistMode) "Blocked List" else "Allowed Apps",
+          drawerPendingIntent,
+        )
+        .addAction(
+          android.R.drawable.ic_lock_idle_lock,
+          "Deactivate All",
+          deactivatePendingIntent,
+        )
+    } else {
+      builder.addAction(
         android.R.drawable.ic_lock_idle_lock,
         "Deactivate All",
         deactivatePendingIntent,
       )
-      .build()
+    }
+
+    return builder.build()
   }
 
   private fun stopSelfCleanly() {
     isRunning = false
+    lastPostedChannelId = null
     tickerJob?.cancel()
     ScreenLockController.syncKeyguardBiometricRestriction(
       context = this,
       lockActive = false,
       disableFaceUnlock = false,
     )
+    VaultLockAccessibilityService.requestFloatingButtonSync()
     VaultLockWidgetUpdater.refreshAllAsync(this)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
       stopForeground(STOP_FOREGROUND_REMOVE)
@@ -216,6 +310,7 @@ class LockSessionForegroundService : Service() {
 
   companion object {
     const val CHANNEL_ID = "vaultlock_active_session"
+    const val CHANNEL_ID_MINIMAL = "vaultlock_active_session_minimal"
     const val NOTIFICATION_ID = 7001
     private const val ACTION_STOP = "com.example.action.STOP_LOCK_SERVICE"
 

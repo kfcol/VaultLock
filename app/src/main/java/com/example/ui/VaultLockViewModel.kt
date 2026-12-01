@@ -12,6 +12,7 @@ import com.example.data.AllowedAppEntity
 import com.example.data.AppFilterMode
 import com.example.data.AppListEntity
 import com.example.data.BlocklistBlockAction
+import com.example.data.DrawerAccessMode
 import com.example.data.DrawerAppConfigEntity
 import com.example.data.DrawerFolderEntity
 import com.example.data.DrawerSortMode
@@ -1264,6 +1265,10 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun setBlocklistBlockAction(action: BlocklistBlockAction) {
     viewModelScope.launch { repo.setBlocklistBlockAction(action) }
+  }
+
+  fun setDrawerAccessMode(mode: DrawerAccessMode) {
+    viewModelScope.launch { repo.setDrawerAccessMode(mode) }
   }
 
   fun setAllowEmergencyAndKeyboards(enabled: Boolean) {

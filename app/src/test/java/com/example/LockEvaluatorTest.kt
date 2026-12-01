@@ -542,11 +542,20 @@ class LockEvaluatorTest {
   }
 
   @Test
-  fun changelogCatalogIncludesUpdate14AsLatestAndFullscreenPopupIsDefault() {
+  fun changelogCatalogIncludesUpdate15AsLatestAndDefaultsMatchRequirements() {
     val latest = com.example.domain.ChangelogCatalog.entries.first()
-    assertEquals("Update 14", latest.versionLabel)
+    assertEquals("Update 15", latest.versionLabel)
     assertTrue(latest.isLatest)
     assertTrue(latest.highlights.isNotEmpty())
+    assertEquals(
+      0,
+      ScheduleEntity(
+        label = "Test",
+        daysMask = Weekday.ALL_DAYS_MASK,
+        startMinutes = 9 * 60,
+        endMinutes = 17 * 60,
+      ).reminderMinutesBefore,
+    )
     assertEquals(
       com.example.data.BlocklistBlockAction.FULLSCREEN_POPUP,
       com.example.data.BlocklistBlockAction.fromStorageKey(null),
@@ -555,5 +564,73 @@ class LockEvaluatorTest {
       com.example.data.BlocklistBlockAction.FULLSCREEN_POPUP,
       com.example.data.VaultLockPreferences().blocklistBlockAction,
     )
+    assertEquals(
+      com.example.data.DrawerAccessMode.NOTIFICATION_ONLY,
+      com.example.data.DrawerAccessMode.fromStorageKey(null),
+    )
+    assertEquals(
+      com.example.data.DrawerAccessMode.NOTIFICATION_ONLY,
+      com.example.data.VaultLockPreferences().drawerAccessMode,
+    )
+    assertTrue(com.example.data.DrawerAccessMode.NOTIFICATION_ONLY.showsNotificationDrawerShortcut)
+    assertFalse(com.example.data.DrawerAccessMode.NOTIFICATION_ONLY.showsFloatingButton)
+    assertFalse(com.example.data.DrawerAccessMode.FLOATING_BUTTON_ONLY.showsNotificationDrawerShortcut)
+    assertTrue(com.example.data.DrawerAccessMode.FLOATING_BUTTON_ONLY.showsFloatingButton)
+    assertTrue(com.example.data.DrawerAccessMode.BOTH.showsNotificationDrawerShortcut)
+    assertTrue(com.example.data.DrawerAccessMode.BOTH.showsFloatingButton)
+  }
+
+  @Test
+  fun expiringLockNowSeamlesslyHandsOverToOverlappingActiveSchedule() {
+    val beforeEnd = calendarAt(2026, Calendar.NOVEMBER, 14, 15, 30).timeInMillis
+    val lockNowEnd = beforeEnd + 10 * 60_000L
+    val afterLockNowEnd = lockNowEnd + 1_000L
+
+    val lockSession =
+      LockSessionEntity(
+        endTimeMillis = lockNowEnd,
+        startedAtMillis = beforeEnd - 5 * 60_000L,
+        durationMinutes = 15,
+      )
+    val overlappingSchedule =
+      ScheduleEntity(
+        id = 5L,
+        label = "Afternoon Focus",
+        daysMask = Weekday.ALL_DAYS_MASK,
+        startMinutes = 15 * 60,
+        endMinutes = 17 * 60,
+        enabled = true,
+        appListId = 10L,
+      )
+    val allowList = AppListEntity(id = 10L, name = "Focus Allowlist", isBlocklistMode = false)
+    val blockList = AppListEntity(id = 20L, name = "Quick Blocklist", isBlocklistMode = true)
+
+    val duringOverlap =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = lockSession,
+        schedules = listOf(overlappingSchedule),
+        nowMillis = beforeEnd,
+        appLists = listOf(allowList, blockList),
+        lockNowSelectedListId = 20L,
+      )
+    assertTrue(duringOverlap.isLockNowActive)
+    assertEquals(5L, duringOverlap.activeSchedule?.id)
+    assertTrue(duringOverlap.isBlocklistMode)
+    assertFalse(duringOverlap.isScreenLockModeActive)
+
+    val afterLockNowExpires =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = lockSession,
+        schedules = listOf(overlappingSchedule),
+        nowMillis = afterLockNowEnd,
+        appLists = listOf(allowList, blockList),
+        lockNowSelectedListId = 20L,
+      )
+    assertFalse(afterLockNowExpires.isLockNowActive)
+    assertEquals(5L, afterLockNowExpires.activeSchedule?.id)
+    assertTrue(afterLockNowExpires.isAnyLockActive)
+    assertFalse(afterLockNowExpires.isBlocklistMode)
+    assertTrue(afterLockNowExpires.isScreenLockModeActive)
+    assertEquals(10L, afterLockNowExpires.activeListId)
   }
 }

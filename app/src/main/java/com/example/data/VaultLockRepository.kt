@@ -182,6 +182,9 @@ class VaultLockRepository(
   suspend fun setBlocklistBlockAction(action: BlocklistBlockAction) =
     prefsRepo.setBlocklistBlockAction(action)
 
+  suspend fun setDrawerAccessMode(mode: DrawerAccessMode) =
+    prefsRepo.setDrawerAccessMode(mode)
+
   fun resolveLockNowList(prefs: VaultLockPreferences, lists: List<AppListEntity>): AppListEntity? {
     val byId = lists.associateBy { it.id }
     return prefs.lockNowAppListId?.let { byId[it] }

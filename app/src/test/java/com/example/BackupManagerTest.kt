@@ -5,6 +5,7 @@ import com.example.data.AllowedAppEntity
 import com.example.data.AppFilterMode
 import com.example.data.AppListEntity
 import com.example.data.BlocklistBlockAction
+import com.example.data.DrawerAccessMode
 import com.example.data.DrawerAppConfigEntity
 import com.example.data.DrawerFolderEntity
 import com.example.data.DrawerSortMode
@@ -57,6 +58,7 @@ class BackupManagerTest {
             defaultAppListId = 10L,
             lockNowAppListId = 11L,
             blocklistBlockAction = BlocklistBlockAction.GO_HOME_AND_CLOSE,
+            drawerAccessMode = DrawerAccessMode.BOTH,
           ),
         appLists =
           listOf(
@@ -164,6 +166,7 @@ class BackupManagerTest {
     assertEquals(10L, parsed.preferences.defaultAppListId)
     assertEquals(11L, parsed.preferences.lockNowAppListId)
     assertEquals(BlocklistBlockAction.GO_HOME_AND_CLOSE, parsed.preferences.blocklistBlockAction)
+    assertEquals(DrawerAccessMode.BOTH, parsed.preferences.drawerAccessMode)
 
     assertEquals(2, parsed.appLists.size)
     assertEquals("Essentials", parsed.appLists[0].name)
@@ -219,6 +222,7 @@ class BackupManagerTest {
     assertEquals(1, v2Result.allowedApps.size)
     assertTrue(v2Result.preferences.requirePasswordToDisableActiveSchedule)
     assertEquals(BlocklistBlockAction.FULLSCREEN_POPUP, v2Result.preferences.blocklistBlockAction)
+    assertEquals(DrawerAccessMode.NOTIFICATION_ONLY, v2Result.preferences.drawerAccessMode)
 
     assertTrue(BackupManager.parseFromJson("{not-json").isFailure)
     assertTrue(BackupManager.parseFromJson("""{"backupVersion": 999}""").isFailure)

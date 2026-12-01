@@ -106,6 +106,7 @@ data class VaultLockPreferences(
   val defaultAppListId: Long? = null,
   val lockNowAppListId: Long? = null,
   val blocklistBlockAction: BlocklistBlockAction = BlocklistBlockAction.FULLSCREEN_POPUP,
+  val drawerAccessMode: DrawerAccessMode = DrawerAccessMode.NOTIFICATION_ONLY,
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -141,6 +142,7 @@ class UserPreferencesRepository(private val context: Context) {
     val DEFAULT_APP_LIST_ID = longPreferencesKey("default_app_list_id")
     val LOCK_NOW_APP_LIST_ID = longPreferencesKey("lock_now_app_list_id")
     val BLOCKLIST_BLOCK_ACTION = stringPreferencesKey("blocklist_block_action")
+    val DRAWER_ACCESS_MODE = stringPreferencesKey("drawer_access_mode")
   }
 
   val preferencesFlow: Flow<VaultLockPreferences> =
@@ -184,6 +186,7 @@ class UserPreferencesRepository(private val context: Context) {
         lockNowAppListId = prefs[Keys.LOCK_NOW_APP_LIST_ID]?.takeIf { it > 0L },
         blocklistBlockAction =
           BlocklistBlockAction.fromStorageKey(prefs[Keys.BLOCKLIST_BLOCK_ACTION]),
+        drawerAccessMode = DrawerAccessMode.fromStorageKey(prefs[Keys.DRAWER_ACCESS_MODE]),
       )
     }
 
@@ -307,6 +310,10 @@ class UserPreferencesRepository(private val context: Context) {
     context.vaultLockDataStore.edit { it[Keys.BLOCKLIST_BLOCK_ACTION] = action.storageKey }
   }
 
+  suspend fun setDrawerAccessMode(mode: DrawerAccessMode) {
+    context.vaultLockDataStore.edit { it[Keys.DRAWER_ACCESS_MODE] = mode.storageKey }
+  }
+
   suspend fun markUpgradeOnboardingPreserved(
     markTutorialSeen: Boolean = true,
     markEnforcementConfigured: Boolean = true,
@@ -366,6 +373,7 @@ class UserPreferencesRepository(private val context: Context) {
         prefs.remove(Keys.LOCK_NOW_APP_LIST_ID)
       }
       prefs[Keys.BLOCKLIST_BLOCK_ACTION] = restored.blocklistBlockAction.storageKey
+      prefs[Keys.DRAWER_ACCESS_MODE] = restored.drawerAccessMode.storageKey
       prefs[Keys.HAS_SEEN_TUTORIAL_PROMPT] = true
       prefs[Keys.HAS_CONFIGURED_INITIAL_ENFORCEMENT] = true
       prefs[Keys.HAS_CONFIRMED_FIRST_LOCK_WARNING] = true

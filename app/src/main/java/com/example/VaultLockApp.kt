@@ -40,6 +40,19 @@ class VaultLockApp : Application() {
             setShowBadge(false)
           }
       manager.createNotificationChannel(channel)
+
+      val minimalChannel =
+        NotificationChannel(
+            LockSessionForegroundService.CHANNEL_ID_MINIMAL,
+            getString(R.string.notification_minimal_channel_name),
+            NotificationManager.IMPORTANCE_MIN,
+          )
+          .apply {
+            description = getString(R.string.notification_minimal_channel_description)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
+            setShowBadge(false)
+          }
+      manager.createNotificationChannel(minimalChannel)
     }
   }
 }

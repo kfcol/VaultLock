@@ -620,6 +620,29 @@ fun LockNowScreen(
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
+                val overlappingSchedule = activeState.activeSchedule
+                if (overlappingSchedule != null) {
+                  val schedLabel = overlappingSchedule.label.ifBlank { "Scheduled Lock" }
+                  val untilLabel =
+                    LockEvaluator.formatScheduleActiveUntilLabel(
+                      schedule = overlappingSchedule,
+                      nowMillis = System.currentTimeMillis(),
+                      allowExtendedLockDuration = allowExtended,
+                    )
+                  Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth().testTag("overlapping_schedule_banner"),
+                  ) {
+                    Text(
+                      text = "Schedule \"$schedLabel\" is also active (${untilLabel.lowercase()}) and stays active when Lock Now ends.",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSecondaryContainer,
+                      modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                  }
+                }
+
                 AdaptiveButtonRow(
                   first = { btnMod ->
                     Button(

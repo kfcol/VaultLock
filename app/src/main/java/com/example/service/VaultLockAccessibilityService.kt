@@ -1,6 +1,7 @@
 package com.example.service
 
 import android.accessibilityservice.AccessibilityService
+import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.app.admin.DevicePolicyManager
 import android.content.BroadcastReceiver
@@ -9,14 +10,23 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.ImageView
+import com.example.R
 import com.example.VaultLockApp
 import com.example.data.AppListEntity
 import com.example.data.BlocklistBlockAction
@@ -29,6 +39,7 @@ import com.example.receiver.VaultLockDeviceAdminReceiver
 import com.example.ui.drawer.AllowedLauncherActivity
 import com.example.ui.drawer.BlockedAppActivity
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.hypot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,11 +66,17 @@ class VaultLockAccessibilityService : AccessibilityService() {
   @Volatile private var lastBlockedPopupElapsedMs: Long = 0L
   @Volatile private var lastFaceRestrictState: Boolean? = null
 
+  private var floatingButtonView: ImageView? = null
+  private var floatingButtonParams: WindowManager.LayoutParams? = null
+  private var savedOverlayX: Int = Int.MIN_VALUE
+  private var savedOverlayY: Int = Int.MIN_VALUE
+
   private val unlockReceiver =
     object : BroadcastReceiver() {
       override fun onReceive(context: Context?, intent: Intent?) {
         val action = intent?.action ?: return
         if (action == Intent.ACTION_SCREEN_OFF) {
+          postSyncFloatingButton()
           val activeState =
             LockEvaluator.evaluateActiveLock(
               lockSession = cachedSession,
@@ -99,6 +116,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
           return
         }
         if (action == Intent.ACTION_USER_PRESENT || action == Intent.ACTION_SCREEN_ON) {
+          postSyncFloatingButton()
           enforceIfNeeded(
             triggerPackageHint = null,
             triggerClassHint = null,
@@ -107,6 +125,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
           // Re-check briefly after keyguard dismissal animation settles
           mainHandler.postDelayed(
             {
+              postSyncFloatingButton()
               enforceIfNeeded(
                 triggerPackageHint = null,
                 triggerClassHint = null,
@@ -149,18 +168,21 @@ class VaultLockAccessibilityService : AccessibilityService() {
       repo.observeLockSession().collectLatest {
         cachedSession = it
         syncFaceUnlockWithCurrentState()
+        postSyncFloatingButton()
       }
     }
     scope.launch {
       repo.observeSchedules().collectLatest { all ->
         cachedSchedules = all.filter { it.enabled }
         syncFaceUnlockWithCurrentState()
+        postSyncFloatingButton()
       }
     }
     scope.launch {
       repo.observeAppLists().collectLatest { lists ->
         cachedAppLists = lists
         syncFaceUnlockWithCurrentState()
+        postSyncFloatingButton()
       }
     }
     scope.launch {
@@ -174,6 +196,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
         cachedPrefs = prefs
         refreshAlwaysAllowedIfNeeded(force = true)
         syncFaceUnlockWithCurrentState()
+        postSyncFloatingButton()
       }
     }
   }
@@ -239,6 +262,12 @@ class VaultLockAccessibilityService : AccessibilityService() {
         allowExtendedLockDuration = cachedPrefs.allowExtendedLockDuration,
       )
 
+    if (sessionSnapshot != null && sessionSnapshot.endTimeMillis <= nowMillis) {
+      serviceScope?.launch {
+        (application as VaultLockApp).repository.completeExpiredLockNowSessionIfNeeded(nowMillis)
+      }
+    }
+
     if (!activeState.isAnyLockActive) {
       if (lastFaceRestrictState == true) {
         ScreenLockController.syncKeyguardBiometricRestriction(
@@ -248,10 +277,8 @@ class VaultLockAccessibilityService : AccessibilityService() {
         )
         lastFaceRestrictState = false
       }
-      if (sessionSnapshot != null && sessionSnapshot.endTimeMillis <= nowMillis) {
-        serviceScope?.launch {
-          (application as VaultLockApp).repository.completeExpiredLockNowSessionIfNeeded(nowMillis)
-        }
+      if (floatingButtonView != null) {
+        postSyncFloatingButton()
       }
       return
     }
@@ -265,6 +292,13 @@ class VaultLockAccessibilityService : AccessibilityService() {
         disableFaceUnlock = cachedPrefs.disableFaceUnlockWhileLocked,
       )
       lastFaceRestrictState = shouldDisableFace
+    }
+
+    if (
+      (cachedPrefs.drawerAccessMode.showsFloatingButton && floatingButtonView == null) ||
+        (!cachedPrefs.drawerAccessMode.showsFloatingButton && floatingButtonView != null)
+    ) {
+      postSyncFloatingButton()
     }
 
     // Ensure the persistent Allowed Apps Drawer notification is visible during any active lock
@@ -281,29 +315,36 @@ class VaultLockAccessibilityService : AccessibilityService() {
 
     val candidatePackage = resolveActiveAppPackage(triggerPackageHint) ?: return
 
-    if (ScreenLockController.isDeferredScheduleLockPending()) {
-      if (activeState.activeSchedule == null || activeState.isBlocklistMode) {
-        ScreenLockController.setDeferredScheduleLockPending(false)
-      } else if (!activeState.isLockNowActive) {
+    val isMainOpen =
+      ScreenLockController.isMainActivityForeground ||
+        candidatePackage == this.packageName ||
+        hasVisiblePackageWindow(this.packageName)
+    val isDeferredPending = ScreenLockController.isDeferredScheduleLockPending()
+    if (
+      cachedPrefs.delayScheduleLockUntilAppCloses &&
+        activeState.activeSchedule != null &&
+        !activeState.isLockNowActive &&
+        !activeState.isBlocklistMode
+    ) {
+      if (isMainOpen) {
+        ScreenLockController.setDeferredScheduleLockPending(true)
+        return
+      }
+      if (isDeferredPending) {
         refreshAlwaysAllowedIfNeeded(force = false)
-        val isMainStillActive =
-          ScreenLockController.isMainActivityForeground ||
-            candidatePackage == this.packageName ||
-            hasVisiblePackageWindow(this.packageName) ||
-            cachedAlwaysAllowed.contains(candidatePackage) ||
-            ScreenLockController.isInDrawerLaunchGrace()
-        if (isMainStillActive) {
-          return
-        } else {
-          ScreenLockController.tryConsumeAndTriggerDeferredScheduleLock(
-            context = this,
-            preferDeviceAdmin = cachedPrefs.preferDeviceAdminLock,
-            disableFaceUnlock = cachedPrefs.disableFaceUnlockWhileLocked,
-            cooldownMillis = cachedPrefs.cooldownMillis,
-          )
+        if (cachedAlwaysAllowed.contains(candidatePackage) || ScreenLockController.isInDrawerLaunchGrace()) {
           return
         }
+        ScreenLockController.tryConsumeAndTriggerDeferredScheduleLock(
+          context = this,
+          preferDeviceAdmin = cachedPrefs.preferDeviceAdminLock,
+          disableFaceUnlock = cachedPrefs.disableFaceUnlockWhileLocked,
+          cooldownMillis = cachedPrefs.cooldownMillis,
+        )
+        return
       }
+    } else if (isDeferredPending) {
+      ScreenLockController.setDeferredScheduleLockPending(false)
     }
 
     // Always allow the notification-triggered Quick Allowed Apps Drawer and Blocked App popup,
@@ -387,12 +428,13 @@ class VaultLockAccessibilityService : AccessibilityService() {
                 putExtra(BlockedAppActivity.EXTRA_LIST_NAME, activeState.activeListName.orEmpty())
               }
             )
+            killBlockedAppInBackground(candidatePackage, delayMs = 250L)
           } finally {
             isLockPending.set(false)
           }
         }
         BlocklistBlockAction.GO_HOME_AND_CLOSE -> {
-          returnBlockedAppToHomeScreen()
+          returnBlockedAppToHomeScreen(candidatePackage)
         }
       }
       return
@@ -429,12 +471,26 @@ class VaultLockAccessibilityService : AccessibilityService() {
     )
   }
 
-  private fun returnBlockedAppToHomeScreen() {
+  private fun returnBlockedAppToHomeScreen(blockedPackage: String) {
     try {
       performHomeAction()
+      killBlockedAppInBackground(blockedPackage, delayMs = 180L)
     } finally {
       isLockPending.set(false)
     }
+  }
+
+  private fun killBlockedAppInBackground(targetPackage: String, delayMs: Long) {
+    if (targetPackage.isBlank() || targetPackage == packageName) return
+    mainHandler.postDelayed(
+      {
+        runCatching {
+          val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+          am?.killBackgroundProcesses(targetPackage)
+        }
+      },
+      delayMs,
+    )
   }
 
   private fun resolveSettingsPackages(): Set<String> {
@@ -544,6 +600,189 @@ class VaultLockAccessibilityService : AccessibilityService() {
     }
   }
 
+  private fun postSyncFloatingButton() {
+    mainHandler.post { syncFloatingButtonState() }
+  }
+
+  private fun syncFloatingButtonState() {
+    val activeState =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = cachedSession,
+        schedules = cachedSchedules,
+        nowMillis = System.currentTimeMillis(),
+        separateAllowlists = cachedPrefs.separateAllowlists,
+        lockNowFilterMode = cachedPrefs.lockNowFilterMode,
+        appLists = cachedAppLists,
+        lockNowSelectedListId = cachedPrefs.lockNowAppListId,
+        defaultAppListId = cachedPrefs.defaultAppListId,
+        allowExtendedLockDuration = cachedPrefs.allowExtendedLockDuration,
+      )
+    val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+    val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    val screenReady =
+      powerManager?.isInteractive != false && keyguardManager?.isKeyguardLocked != true
+    val shouldShow =
+      activeState.isAnyLockActive &&
+        cachedPrefs.drawerAccessMode.showsFloatingButton &&
+        screenReady &&
+        !AllowedLauncherActivity.isDrawerVisible &&
+        !BlockedAppActivity.isVisible
+
+    if (shouldShow) {
+      ensureFloatingButtonAdded()
+    } else {
+      removeFloatingButton()
+    }
+  }
+
+  private fun dpToPx(dp: Float): Int =
+    (dp * resources.displayMetrics.density).toInt().coerceAtLeast(1)
+
+  private fun ensureFloatingButtonAdded() {
+    if (floatingButtonView != null) {
+      floatingButtonView?.visibility = View.VISIBLE
+      return
+    }
+    val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+    val sizePx = dpToPx(50f)
+    val paddingPx = dpToPx(12f)
+    val metrics = resources.displayMetrics
+    val defaultX = (metrics.widthPixels - sizePx - dpToPx(12f)).coerceAtLeast(0)
+    val defaultY = (metrics.heightPixels * 0.38f).toInt().coerceAtLeast(dpToPx(48f))
+    val startX =
+      if (savedOverlayX != Int.MIN_VALUE) {
+        savedOverlayX.coerceIn(0, (metrics.widthPixels - sizePx).coerceAtLeast(0))
+      } else {
+        defaultX
+      }
+    val startY =
+      if (savedOverlayY != Int.MIN_VALUE) {
+        savedOverlayY.coerceIn(dpToPx(24f), (metrics.heightPixels - sizePx - dpToPx(24f)).coerceAtLeast(dpToPx(24f)))
+      } else {
+        defaultY
+      }
+
+    val params =
+      WindowManager.LayoutParams(
+        sizePx,
+        sizePx,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+          WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+        PixelFormat.TRANSLUCENT,
+      ).apply {
+        gravity = Gravity.TOP or Gravity.START
+        x = startX
+        y = startY
+      }
+
+    val buttonView =
+      ImageView(this).apply {
+        setImageResource(R.drawable.ic_floating_drawer)
+        setColorFilter(0xFFFFFFFF.toInt())
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setPadding(paddingPx, paddingPx, paddingPx, paddingPx)
+        contentDescription = "Open Allowed Apps Drawer"
+        elevation = dpToPx(8f).toFloat()
+        background =
+          GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0xE61E293B.toInt())
+            setStroke(dpToPx(1.5f), 0xFF60A5FA.toInt())
+          }
+      }
+
+    val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
+    var downRawX = 0f
+    var downRawY = 0f
+    var initialX = 0
+    var initialY = 0
+    var isDragging = false
+
+    buttonView.setOnTouchListener { v, event ->
+      val lp = floatingButtonParams ?: return@setOnTouchListener false
+      when (event.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+          downRawX = event.rawX
+          downRawY = event.rawY
+          initialX = lp.x
+          initialY = lp.y
+          isDragging = false
+          v.alpha = 0.85f
+          true
+        }
+        MotionEvent.ACTION_MOVE -> {
+          val dx = event.rawX - downRawX
+          val dy = event.rawY - downRawY
+          if (!isDragging && hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
+            isDragging = true
+          }
+          if (isDragging) {
+            val dm = resources.displayMetrics
+            val maxX = (dm.widthPixels - sizePx).coerceAtLeast(0)
+            val minY = dpToPx(24f)
+            val maxY = (dm.heightPixels - sizePx - dpToPx(24f)).coerceAtLeast(minY)
+            lp.x = (initialX + dx.toInt()).coerceIn(0, maxX)
+            lp.y = (initialY + dy.toInt()).coerceIn(minY, maxY)
+            savedOverlayX = lp.x
+            savedOverlayY = lp.y
+            runCatching { wm.updateViewLayout(v, lp) }
+          }
+          true
+        }
+        MotionEvent.ACTION_UP -> {
+          v.alpha = 1f
+          if (!isDragging) {
+            v.performClick()
+            openAllowedDrawerFromFloatingButton()
+          }
+          true
+        }
+        MotionEvent.ACTION_CANCEL -> {
+          v.alpha = 1f
+          true
+        }
+        else -> false
+      }
+    }
+
+    val added =
+      runCatching {
+        wm.addView(buttonView, params)
+        true
+      }.getOrDefault(false)
+
+    if (added) {
+      floatingButtonView = buttonView
+      floatingButtonParams = params
+    }
+  }
+
+  private fun openAllowedDrawerFromFloatingButton() {
+    ScreenLockController.beginDrawerLaunchGrace(packageName)
+    runCatching {
+      startActivity(
+        Intent(this, AllowedLauncherActivity::class.java).apply {
+          addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+              Intent.FLAG_ACTIVITY_CLEAR_TOP or
+              Intent.FLAG_ACTIVITY_SINGLE_TOP
+          )
+        }
+      )
+    }
+  }
+
+  private fun removeFloatingButton() {
+    val view = floatingButtonView ?: return
+    val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+    if (wm != null) {
+      runCatching { wm.removeViewImmediate(view) }
+    }
+    floatingButtonView = null
+    floatingButtonParams = null
+  }
+
   override fun onInterrupt() {
     // No ongoing speech/feedback to interrupt
   }
@@ -554,6 +793,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
       instance = null
     }
     isLockPending.set(false)
+    removeFloatingButton()
     mainHandler.removeCallbacksAndMessages(null)
     if (receiverRegistered) {
       runCatching { unregisterReceiver(unlockReceiver) }
@@ -580,5 +820,9 @@ class VaultLockAccessibilityService : AccessibilityService() {
     @Volatile
     var isRunning: Boolean = false
       private set
+
+    fun requestFloatingButtonSync() {
+      instance?.postSyncFloatingButton()
+    }
   }
 }

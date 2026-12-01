@@ -778,9 +778,9 @@ fun AdvancedSettingsScreen(
               Text(
                 text =
                   if (currentAction == BlocklistBlockAction.FULLSCREEN_POPUP) {
-                    "Shows a fullscreen Allagí blocked screen with the remaining duration instead of locking your phone (default)."
+                    "Closes the blocked app silently in the background and shows a fullscreen blocked screen with remaining duration without staying in Recent Apps (default)."
                   } else {
-                    "Simply returns you to the home screen instead of showing a popup or locking your phone."
+                    "Returns you to the home screen and closes the blocked app silently in the background instead of showing a popup or locking your phone."
                   },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

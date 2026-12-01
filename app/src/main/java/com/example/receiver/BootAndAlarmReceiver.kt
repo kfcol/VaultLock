@@ -78,17 +78,35 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
             )
           }
           ACTION_SCHEDULE_START_LOCK -> {
-            if (activeState.isAnyLockActive) {
+            val scheduleEvalState =
+              if (activeState.activeSchedule != null) {
+                activeState
+              } else {
+                // Handle sub-second early alarm delivery near the start minute boundary
+                LockEvaluator.evaluateActiveLock(
+                  lockSession = session,
+                  schedules = schedules,
+                  nowMillis = nowMillis + 2_500L,
+                  separateAllowlists = prefs.separateAllowlists,
+                  lockNowFilterMode = prefs.lockNowFilterMode,
+                  appLists = appLists,
+                  lockNowSelectedListId = prefs.lockNowAppListId,
+                  defaultAppListId = prefs.defaultAppListId,
+                  allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+                )
+              }
+            if (scheduleEvalState.isAnyLockActive) {
               LockSessionForegroundService.ensureRunning(context)
-              if (!activeState.isBlocklistMode) {
+              com.example.service.VaultLockAccessibilityService.requestFloatingButtonSync()
+              if (!scheduleEvalState.isBlocklistMode) {
                 val shouldDefer =
                   prefs.delayScheduleLockUntilAppCloses &&
                     ScreenLockController.isMainActivityForeground &&
-                    activeState.activeSchedule != null &&
-                    !activeState.isLockNowActive
+                    scheduleEvalState.activeSchedule != null &&
+                    !scheduleEvalState.isLockNowActive
                 if (shouldDefer) {
                   ScreenLockController.setDeferredScheduleLockPending(true)
-                } else {
+                } else if (!scheduleEvalState.isLockNowActive) {
                   ScreenLockController.triggerImmediateLock(
                     context = context,
                     preferDeviceAdmin = prefs.preferDeviceAdminLock,

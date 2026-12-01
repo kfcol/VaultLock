@@ -5,6 +5,7 @@ import com.example.data.AllowedAppEntity
 import com.example.data.AppFilterMode
 import com.example.data.AppListEntity
 import com.example.data.BlocklistBlockAction
+import com.example.data.DrawerAccessMode
 import com.example.data.DrawerAppConfigEntity
 import com.example.data.DrawerFolderEntity
 import com.example.data.DrawerSortMode
@@ -75,6 +76,7 @@ object BackupManager {
           put("lockNowAppListId", JSONObject.NULL)
         }
         put("blocklistBlockAction", data.preferences.blocklistBlockAction.storageKey)
+        put("drawerAccessMode", data.preferences.drawerAccessMode.storageKey)
         val presetsArr = JSONArray()
         data.preferences.customDurationPresets.forEach { presetsArr.put(it) }
         put("customDurationPresets", presetsArr)
@@ -247,6 +249,11 @@ object BackupManager {
         blocklistBlockAction =
           BlocklistBlockAction.fromStorageKey(
             if (prefsObj.has("blocklistBlockAction")) prefsObj.optString("blocklistBlockAction")
+            else null
+          ),
+        drawerAccessMode =
+          DrawerAccessMode.fromStorageKey(
+            if (prefsObj.has("drawerAccessMode")) prefsObj.optString("drawerAccessMode")
             else null
           ),
       )
