@@ -12,10 +12,22 @@ object ChangelogCatalog {
   val entries: List<ChangelogEntry> =
     listOf(
       ChangelogEntry(
+        versionLabel = "Update 16",
+        dateLabel = "Dec 1, 2026",
+        title = "Blocklist Floating Button Fix, Active Schedule Guard & Popup Background Stop",
+        isLatest = true,
+        highlights =
+          listOf(
+            "Hid the floating Allowed Apps Drawer button during Specific App Blocking (blocklist) sessions so it only appears during allowlist locks.",
+            "Fixed the bug allowing active schedules to be deleted directly while running — schedules must now be turned off first before deleting.",
+            "Updated Fullscreen Popup blocking to navigate Home first before displaying the popup and retry silent background process termination so blocked apps do not stay running behind the popup.",
+          ),
+      ),
+      ChangelogEntry(
         versionLabel = "Update 15",
         dateLabel = "Dec 1, 2026",
         title = "Silent Blocklist Kill, Floating Drawer Button & Schedule Handover",
-        isLatest = true,
+        isLatest = false,
         highlights =
           listOf(
             "Both Specific App Blocking actions (Fullscreen Popup and Return to Home Screen) now close the blocked app silently in the background, and Fullscreen Popup is excluded from Recent Apps.",

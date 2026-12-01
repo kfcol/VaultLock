@@ -219,8 +219,10 @@ class LockSessionForegroundService : Service() {
       title = "Allagí Active • ${formatRemainingMillis(remaining)} left"
       subtitle =
         when {
+          state.isBlocklistMode ->
+            if (showDrawerShortcut) "Specific App Blocking • Tap for blocked list or Deactivate All"
+            else "Specific App Blocking active"
           !showDrawerShortcut -> "Floating drawer button active on screen"
-          state.isBlocklistMode -> "Specific App Blocking • Tap for blocked list or Deactivate All"
           else -> "Tap for Allowed Apps or use Deactivate All"
         }
     } else if (state.activeSchedule != null) {
@@ -230,8 +232,10 @@ class LockSessionForegroundService : Service() {
       title = "$label Active • $untilText"
       subtitle =
         when {
+          state.isBlocklistMode ->
+            if (showDrawerShortcut) "Specific App Blocking • Tap for blocked list or Deactivate All"
+            else "Specific App Blocking active"
           !showDrawerShortcut -> "Floating drawer button active on screen"
-          state.isBlocklistMode -> "Specific App Blocking • Tap for blocked list or Deactivate All"
           else -> "Tap for Allowed Apps or use Deactivate All"
         }
     } else {

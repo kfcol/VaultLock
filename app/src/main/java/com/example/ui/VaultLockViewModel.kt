@@ -1149,21 +1149,16 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   ) {
     viewModelScope.launch {
       val prefs = repo.getPreferences()
+      val existing = repo.getScheduleById(schedule.id) ?: schedule
       val currentlyActive =
         LockEvaluator.isScheduleActiveAt(
-          schedule,
+          existing,
           Calendar.getInstance(),
           prefs.allowExtendedLockDuration,
         )
-      if (
-        currentlyActive &&
-          prefs.hasDeactivationPassword &&
-          prefs.requirePasswordToDisableActiveSchedule
-      ) {
-        if (!repo.verifyDeactivationPassword(password.orEmpty())) {
-          onResult("Incorrect deactivation password.")
-          return@launch
-        }
+      if (currentlyActive) {
+        onResult("Turn off an active schedule before deleting it.")
+        return@launch
       }
       deleteScheduleInternal(schedule.id)
       onResult(null)
@@ -1171,12 +1166,24 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   private suspend fun deleteScheduleInternal(id: Long) {
+    val prefs = repo.getPreferences()
+    val existing = repo.getScheduleById(id)
+    if (
+      existing != null &&
+        LockEvaluator.isScheduleActiveAt(
+          existing,
+          Calendar.getInstance(),
+          prefs.allowExtendedLockDuration,
+        )
+    ) {
+      _messages.tryEmit("Turn off an active schedule before deleting it.")
+      return
+    }
     repo.deleteSchedule(id)
     ScreenLockController.cancelScheduleAlarm(app, id)
     refreshBoundaryClock()
     val schedules = repo.getEnabledSchedules()
     val appLists = repo.getAppLists()
-    val prefs = repo.getPreferences()
     ScreenLockController.syncScheduleAlarms(
       context = app,
       schedules = schedules,

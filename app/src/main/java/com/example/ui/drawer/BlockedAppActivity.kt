@@ -157,15 +157,18 @@ class BlockedAppActivity : ComponentActivity() {
 
   private fun killBlockedPackageInBackground(targetPackage: String) {
     val appContext = applicationContext
-    Handler(Looper.getMainLooper()).postDelayed(
-      {
-        runCatching {
-          val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-          am?.killBackgroundProcesses(targetPackage)
-        }
-      },
-      180L,
-    )
+    val handler = Handler(Looper.getMainLooper())
+    longArrayOf(350L, 900L).forEach { delayMs ->
+      handler.postDelayed(
+        {
+          runCatching {
+            val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            am?.killBackgroundProcesses(targetPackage)
+          }
+        },
+        delayMs,
+      )
+    }
   }
 
   companion object {

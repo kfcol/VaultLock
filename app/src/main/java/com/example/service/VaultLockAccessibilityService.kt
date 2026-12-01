@@ -294,9 +294,11 @@ class VaultLockAccessibilityService : AccessibilityService() {
       lastFaceRestrictState = shouldDisableFace
     }
 
+    val shouldShowFloatingButton =
+      screenLockActive && cachedPrefs.drawerAccessMode.showsFloatingButton
     if (
-      (cachedPrefs.drawerAccessMode.showsFloatingButton && floatingButtonView == null) ||
-        (!cachedPrefs.drawerAccessMode.showsFloatingButton && floatingButtonView != null)
+      (shouldShowFloatingButton && floatingButtonView == null) ||
+        (!shouldShowFloatingButton && floatingButtonView != null)
     ) {
       postSyncFloatingButton()
     }
@@ -416,22 +418,29 @@ class VaultLockAccessibilityService : AccessibilityService() {
       }
       when (cachedPrefs.blocklistBlockAction) {
         BlocklistBlockAction.FULLSCREEN_POPUP -> {
-          try {
-            startActivity(
-              Intent(this, BlockedAppActivity::class.java).apply {
-                addFlags(
-                  Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+          performHomeAction()
+          mainHandler.postDelayed(
+            {
+              try {
+                startActivity(
+                  Intent(this, BlockedAppActivity::class.java).apply {
+                    addFlags(
+                      Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                    )
+                    putExtra(BlockedAppActivity.EXTRA_BLOCKED_PACKAGE, candidatePackage)
+                    putExtra(BlockedAppActivity.EXTRA_LIST_NAME, activeState.activeListName.orEmpty())
+                  }
                 )
-                putExtra(BlockedAppActivity.EXTRA_BLOCKED_PACKAGE, candidatePackage)
-                putExtra(BlockedAppActivity.EXTRA_LIST_NAME, activeState.activeListName.orEmpty())
+              } finally {
+                isLockPending.set(false)
               }
-            )
-            killBlockedAppInBackground(candidatePackage, delayMs = 250L)
-          } finally {
-            isLockPending.set(false)
-          }
+            },
+            90L,
+          )
+          killBlockedAppInBackground(candidatePackage)
         }
         BlocklistBlockAction.GO_HOME_AND_CLOSE -> {
           returnBlockedAppToHomeScreen(candidatePackage)
@@ -474,23 +483,46 @@ class VaultLockAccessibilityService : AccessibilityService() {
   private fun returnBlockedAppToHomeScreen(blockedPackage: String) {
     try {
       performHomeAction()
-      killBlockedAppInBackground(blockedPackage, delayMs = 180L)
+      killBlockedAppInBackground(blockedPackage)
     } finally {
       isLockPending.set(false)
     }
   }
 
-  private fun killBlockedAppInBackground(targetPackage: String, delayMs: Long) {
+  private fun killBlockedAppInBackground(targetPackage: String) {
     if (targetPackage.isBlank() || targetPackage == packageName) return
-    mainHandler.postDelayed(
-      {
-        runCatching {
-          val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-          am?.killBackgroundProcesses(targetPackage)
-        }
-      },
-      delayMs,
-    )
+    val retryDelays = longArrayOf(350L, 900L, 1800L)
+    retryDelays.forEach { delayMs ->
+      mainHandler.postDelayed(
+        {
+          val activeState =
+            LockEvaluator.evaluateActiveLock(
+              lockSession = cachedSession,
+              schedules = cachedSchedules,
+              nowMillis = System.currentTimeMillis(),
+              separateAllowlists = cachedPrefs.separateAllowlists,
+              lockNowFilterMode = cachedPrefs.lockNowFilterMode,
+              appLists = cachedAppLists,
+              lockNowSelectedListId = cachedPrefs.lockNowAppListId,
+              defaultAppListId = cachedPrefs.defaultAppListId,
+              allowExtendedLockDuration = cachedPrefs.allowExtendedLockDuration,
+            )
+          val stillBlocked =
+            activeState.isAnyLockActive &&
+              activeState.isBlocklistMode &&
+              cachedAllowedByScope[activeState.effectiveAllowlistScopeKey]
+                .orEmpty()
+                .contains(targetPackage)
+          if (stillBlocked && resolveActiveAppPackage(null) != targetPackage) {
+            runCatching {
+              val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+              am?.killBackgroundProcesses(targetPackage)
+            }
+          }
+        },
+        delayMs,
+      )
+    }
   }
 
   private fun resolveSettingsPackages(): Set<String> {
@@ -622,7 +654,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
     val screenReady =
       powerManager?.isInteractive != false && keyguardManager?.isKeyguardLocked != true
     val shouldShow =
-      activeState.isAnyLockActive &&
+      activeState.isScreenLockModeActive &&
         cachedPrefs.drawerAccessMode.showsFloatingButton &&
         screenReady &&
         !AllowedLauncherActivity.isDrawerVisible &&

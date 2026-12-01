@@ -99,7 +99,6 @@ private sealed interface PendingFirstScheduleAction {
 
 private sealed interface SchedulePasswordGate {
   data class ToggleOff(val schedule: ScheduleEntity) : SchedulePasswordGate
-  data class Delete(val schedule: ScheduleEntity) : SchedulePasswordGate
   data class SaveEdit(val updated: ScheduleEntity) : SchedulePasswordGate
   data class UpdateList(
     val listId: Long,
@@ -148,6 +147,7 @@ fun SchedulesScreen(
   var editingSchedule by remember { mutableStateOf<ScheduleEntity?>(null) }
   var showEditor by remember { mutableStateOf(false) }
   var showEnableMultiDayDialog by remember { mutableStateOf(false) }
+  var activeScheduleBlockedDelete by remember { mutableStateOf<ScheduleEntity?>(null) }
 
   val hasPassword = uiState.preferences.hasDeactivationPassword
   val requiresPasswordForActiveSchedule =
@@ -352,9 +352,8 @@ fun SchedulesScreen(
                 }
               },
               onDelete = {
-                if (isActiveNow && requiresPasswordForActiveSchedule) {
-                  passwordError = null
-                  passwordGate = SchedulePasswordGate.Delete(schedule)
+                if (isActiveNow) {
+                  activeScheduleBlockedDelete = schedule
                 } else {
                   onDeleteSchedule(schedule.id)
                 }
@@ -392,6 +391,25 @@ fun SchedulesScreen(
       },
       dismissButton = {
         TextButton(onClick = { showEnableMultiDayDialog = false }) { Text("Cancel") }
+      },
+    )
+  }
+
+  val blockedDeleteTarget = activeScheduleBlockedDelete
+  if (blockedDeleteTarget != null) {
+    AlertDialog(
+      onDismissRequest = { activeScheduleBlockedDelete = null },
+      modifier = Modifier.testTag("cannot_delete_active_schedule_dialog"),
+      title = { Text("Active Schedule Locked") },
+      text = {
+        Text(
+          "\"${blockedDeleteTarget.label.ifBlank { "Focus Schedule" }}\" is currently active and cannot be deleted while running.\n\nTurn the schedule off first, then delete it."
+        )
+      },
+      confirmButton = {
+        Button(onClick = { activeScheduleBlockedDelete = null }) {
+          Text("OK")
+        }
       },
     )
   }
@@ -476,12 +494,6 @@ fun SchedulesScreen(
             "\"${gate.schedule.label.ifBlank { "Focus Schedule" }}\" is currently active. Enter your deactivation password to turn it off.",
             "Turn Off",
           )
-        is SchedulePasswordGate.Delete ->
-          Triple(
-            "Delete Active Schedule",
-            "\"${gate.schedule.label.ifBlank { "Focus Schedule" }}\" is currently active. Enter your deactivation password to delete it.",
-            "Delete",
-          )
         is SchedulePasswordGate.SaveEdit ->
           Triple(
             "Modify Active Schedule",
@@ -527,8 +539,6 @@ fun SchedulesScreen(
         when (gate) {
           is SchedulePasswordGate.ToggleOff ->
             onVerifyAndToggleSchedule(gate.schedule, false, candidate, callback)
-          is SchedulePasswordGate.Delete ->
-            onVerifyAndDeleteSchedule(gate.schedule, candidate, callback)
           is SchedulePasswordGate.SaveEdit ->
             onVerifyAndSaveSchedule(gate.updated, candidate, false, callback)
           is SchedulePasswordGate.UpdateList ->
@@ -728,8 +738,12 @@ private fun ScheduleCard(
           ) {
             Icon(
               imageVector = Icons.Filled.DeleteOutline,
-              contentDescription = "Delete schedule",
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              contentDescription =
+                if (isActiveNow) "Active schedule cannot be deleted while running"
+                else "Delete schedule",
+              tint =
+                if (isActiveNow) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                else MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
           Box {

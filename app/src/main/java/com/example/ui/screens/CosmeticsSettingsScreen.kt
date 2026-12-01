@@ -244,9 +244,9 @@ fun CosmeticsSettingsScreen(
                     DrawerAccessMode.NOTIFICATION_ONLY ->
                       "Shows the Allowed Apps shortcut inside your active lock notification (default)."
                     DrawerAccessMode.FLOATING_BUTTON_ONLY ->
-                      "Hides the drawer notification shortcut and shows a draggable floating button while a lock is active."
+                      "Hides the drawer notification shortcut and shows a draggable floating button during allowlist locks (hidden on blocklists)."
                     DrawerAccessMode.BOTH ->
-                      "Shows both the lock notification shortcut and a draggable floating drawer button on screen."
+                      "Shows both the lock notification shortcut and a draggable floating drawer button during allowlist locks (hidden on blocklists)."
                   },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
