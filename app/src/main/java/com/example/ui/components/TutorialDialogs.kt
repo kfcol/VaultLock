@@ -83,7 +83,7 @@ private val TUTORIAL_STEPS =
       points =
         listOf(
           TutorialPoint("Accessibility & Notifications", "Enforces blocked apps and shows your Allowed Drawer."),
-          TutorialPoint("Device Admin", "Blocks accidental uninstall and disables Face Unlock while locked."),
+          TutorialPoint("Device Admin", "Optional guard that disables Face Unlock while locked and locks the screen on Android 7–8."),
         ),
     ),
     TutorialStep(

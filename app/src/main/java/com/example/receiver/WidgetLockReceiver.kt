@@ -10,6 +10,7 @@ import com.example.MainActivity
 import com.example.VaultLockApp
 import com.example.data.AllowlistScope
 import com.example.data.AppFilterMode
+import com.example.data.VaultLockRepository
 import com.example.domain.DEFAULT_QUICK_LOCK_DURATION_MINUTES
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
 import com.example.domain.LockEvaluator
@@ -122,6 +123,26 @@ class WidgetLockReceiver : BroadcastReceiver() {
           if (prefs.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
           else STANDARD_MAX_DURATION_MINUTES
         repo.startLockNowSession(durationMinutes, maxDurationMinutes = maxMinutes)
+        val startedSession = repo.getLockSession()
+        val startedState =
+          LockEvaluator.evaluateActiveLock(
+            lockSession = startedSession,
+            schedules = schedules,
+            nowMillis = now,
+            separateAllowlists = prefs.separateAllowlists,
+            lockNowFilterMode = prefs.lockNowFilterMode,
+            appLists = appLists,
+            lockNowSelectedListId = prefs.lockNowAppListId,
+            defaultAppListId = prefs.defaultAppListId,
+            allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+          )
+        repo.ensureLockLogSessionActive(
+          activeState = startedState,
+          lockSession = startedSession,
+          sourceEvent = VaultLockRepository.LOG_SOURCE_WIDGET_OR_TILE,
+          startDetail = "Started via Home Screen Widget",
+          nowMillis = now,
+        )
         ScreenLockController.resetFloatingButtonTempHidden()
         ScreenLockController.syncKeyguardBiometricRestriction(
           context = appContext,
@@ -131,13 +152,25 @@ class WidgetLockReceiver : BroadcastReceiver() {
         LockSessionForegroundService.ensureRunning(appContext)
         com.example.service.VaultLockAccessibilityService.requestFloatingButtonSync()
         if (!resolvedIsBlocklist) {
-          ScreenLockController.triggerImmediateLock(
-            context = appContext,
-            preferDeviceAdmin = prefs.preferDeviceAdminLock,
-            disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
-            cooldownMillis = prefs.cooldownMillis,
-            respectCooldown = false,
-          )
+          val locked =
+            ScreenLockController.triggerImmediateLock(
+              context = appContext,
+              preferDeviceAdmin = prefs.preferDeviceAdminLock,
+              disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+              cooldownMillis = prefs.cooldownMillis,
+              respectCooldown = false,
+            )
+          if (locked) {
+            repo.recordLockLogTrigger(
+              activeState = startedState,
+              lockSession = startedSession,
+              triggerKind = VaultLockRepository.LOG_TRIGGER_MANUAL_LOCK,
+              sourceEvent = VaultLockRepository.LOG_SOURCE_WIDGET_OR_TILE,
+              enforcementAction = "Screen Locked",
+              detail = "Locked via Home Screen Widget",
+              nowMillis = now,
+            )
+          }
         } else {
           Handler(Looper.getMainLooper()).post {
             Toast.makeText(

@@ -44,7 +44,7 @@ object ScreenLockController {
     floatingButtonTempHiddenFlowMutable.value = false
   }
 
-  fun beginDrawerLaunchGrace(targetPackage: String?, durationMs: Long = 1800L) {
+  fun beginDrawerLaunchGrace(targetPackage: String?, durationMs: Long = 2600L) {
     drawerLaunchTargetPackage.set(targetPackage)
     drawerLaunchGraceUntilElapsedMs.set(SystemClock.elapsedRealtime() + durationMs.coerceAtLeast(0L))
   }
@@ -52,6 +52,15 @@ object ScreenLockController {
   fun clearDrawerLaunchGrace() {
     drawerLaunchGraceUntilElapsedMs.set(0L)
     drawerLaunchTargetPackage.set(null)
+  }
+
+  fun consumeLaunchGraceIfTargetReached(activePackage: String): Boolean {
+    val target = drawerLaunchTargetPackage.get() ?: return false
+    if (activePackage == target && isInDrawerLaunchGrace()) {
+      clearDrawerLaunchGrace()
+      return true
+    }
+    return false
   }
 
   fun isInDrawerLaunchGrace(): Boolean =

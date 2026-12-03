@@ -72,6 +72,7 @@ import com.example.VaultLockApp
 import com.example.data.AllowlistScope
 import com.example.data.AppFilterMode
 import com.example.data.VaultLockPreferences
+import com.example.data.VaultLockRepository
 import com.example.domain.ActiveLockState
 import com.example.domain.DEFAULT_QUICK_LOCK_DURATION_MINUTES
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
@@ -139,9 +140,25 @@ class QuickLockMenuActivity : ComponentActivity() {
     }
   }
 
+  override fun onStart() {
+    super.onStart()
+    isVisible = true
+    VaultLockAccessibilityService.requestFloatingButtonSync()
+  }
+
+  override fun onStop() {
+    isVisible = false
+    VaultLockAccessibilityService.requestFloatingButtonSync()
+    super.onStop()
+  }
+
   companion object {
     const val EXTRA_PREFILL_DURATION_MINUTES = "extra_prefill_duration_minutes"
     const val EXTRA_TRIGGER_ZERO_WARNING = "extra_trigger_zero_warning"
+
+    @Volatile
+    var isVisible: Boolean = false
+      private set
   }
 }
 
@@ -262,9 +279,31 @@ private fun QuickLockPopupContent(
       val cap =
         if (currentPrefs.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
         else STANDARD_MAX_DURATION_MINUTES
+      val duration = selectedMinutes.coerceIn(1, cap)
+      val now = System.currentTimeMillis()
       app.repository.startLockNowSession(
-        selectedMinutes.coerceIn(1, cap),
+        duration,
         maxDurationMinutes = cap,
+      )
+      val newSession = app.repository.getLockSession()
+      val newState =
+        LockEvaluator.evaluateActiveLock(
+          lockSession = newSession,
+          schedules = app.repository.getEnabledSchedules(),
+          nowMillis = now,
+          separateAllowlists = currentPrefs.separateAllowlists,
+          lockNowFilterMode = currentPrefs.lockNowFilterMode,
+          appLists = currentLists,
+          lockNowSelectedListId = currentPrefs.lockNowAppListId,
+          defaultAppListId = currentPrefs.defaultAppListId,
+          allowExtendedLockDuration = currentPrefs.allowExtendedLockDuration,
+        )
+      app.repository.ensureLockLogSessionActive(
+        activeState = newState,
+        lockSession = newSession,
+        sourceEvent = VaultLockRepository.LOG_SOURCE_WIDGET_OR_TILE,
+        startDetail = "Started via Quick Lock menu (${formatDurationHuman(duration)})",
+        nowMillis = now,
       )
       ScreenLockController.resetFloatingButtonTempHidden()
       ScreenLockController.syncKeyguardBiometricRestriction(
@@ -275,13 +314,25 @@ private fun QuickLockPopupContent(
       LockSessionForegroundService.ensureRunning(app)
       VaultLockAccessibilityService.requestFloatingButtonSync()
       if (!activeIsBlocklist) {
-        ScreenLockController.triggerImmediateLock(
-          context = app,
-          preferDeviceAdmin = currentPrefs.preferDeviceAdminLock,
-          disableFaceUnlock = currentPrefs.disableFaceUnlockWhileLocked,
-          cooldownMillis = currentPrefs.cooldownMillis,
-          respectCooldown = false,
-        )
+        val locked =
+          ScreenLockController.triggerImmediateLock(
+            context = app,
+            preferDeviceAdmin = currentPrefs.preferDeviceAdminLock,
+            disableFaceUnlock = currentPrefs.disableFaceUnlockWhileLocked,
+            cooldownMillis = currentPrefs.cooldownMillis,
+            respectCooldown = false,
+          )
+        if (locked) {
+          app.repository.recordLockLogTrigger(
+            activeState = newState,
+            lockSession = newSession,
+            triggerKind = VaultLockRepository.LOG_TRIGGER_MANUAL_LOCK,
+            sourceEvent = VaultLockRepository.LOG_SOURCE_WIDGET_OR_TILE,
+            enforcementAction = "Screen Locked",
+            detail = "Locked immediately from Quick Lock menu",
+            nowMillis = now,
+          )
+        }
       } else {
         Toast.makeText(app, "Specific app blocking started", Toast.LENGTH_SHORT).show()
       }
@@ -418,13 +469,25 @@ private fun QuickLockPopupContent(
                   OutlinedButton(
                     onClick = {
                       scope.launch {
-                        ScreenLockController.triggerImmediateLock(
-                          context = app,
-                          preferDeviceAdmin = prefs.preferDeviceAdminLock,
-                          disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
-                          cooldownMillis = prefs.cooldownMillis,
-                          respectCooldown = false,
-                        )
+                        val locked =
+                          ScreenLockController.triggerImmediateLock(
+                            context = app,
+                            preferDeviceAdmin = prefs.preferDeviceAdminLock,
+                            disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+                            cooldownMillis = prefs.cooldownMillis,
+                            respectCooldown = false,
+                          )
+                        if (locked) {
+                          app.repository.recordLockLogTrigger(
+                            activeState = activeState,
+                            lockSession = app.repository.getLockSession(),
+                            triggerKind = VaultLockRepository.LOG_TRIGGER_MANUAL_LOCK,
+                            sourceEvent = VaultLockRepository.LOG_SOURCE_WIDGET_OR_TILE,
+                            enforcementAction = "Screen Locked",
+                            detail = "Re-locked from Quick Lock menu",
+                            nowMillis = System.currentTimeMillis(),
+                          )
+                        }
                         onDismiss()
                       }
                     },

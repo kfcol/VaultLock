@@ -291,4 +291,157 @@ class FocusStatsCalculatorTest {
       )
     assertEquals(20 * 3_600_000L, fallbackMerged["com.instagram.android"])
   }
+
+  @Test
+  fun `computeUsageFromEvents preserves intra-app multi-activity sessions and closes on keyguard or excluded apps`() {
+    val utc = TimeZone.getTimeZone("UTC")
+    val dayStart = utcMillis(2026, Calendar.DECEMBER, 1, hour = 0)
+    val dayEnd = dayStart + 4 * 3_600_000L
+
+    val events =
+      listOf(
+        // Instagram Main -> Reels -> Main paused/stopped -> DM -> Keyguard shown (25m continuous)
+        com.example.domain.UsageEventRecord(
+          packageName = "com.instagram.android",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_FOREGROUND,
+          timeStamp = dayStart + 1_000_000L,
+          className = "MainActivity",
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "com.instagram.android",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_FOREGROUND,
+          timeStamp = dayStart + 1_060_000L,
+          className = "ReelsActivity",
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "com.instagram.android",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_BACKGROUND,
+          timeStamp = dayStart + 1_060_015L,
+          className = "MainActivity",
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "com.instagram.android",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_ACTIVITY_STOPPED,
+          timeStamp = dayStart + 1_060_500L,
+          className = "MainActivity",
+        ),
+        // Nested same-class navigation in Instagram
+        com.example.domain.UsageEventRecord(
+          packageName = "com.instagram.android",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_FOREGROUND,
+          timeStamp = dayStart + 1_500_000L,
+          className = "ReelsActivity",
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "com.instagram.android",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_BACKGROUND,
+          timeStamp = dayStart + 1_500_020L,
+          className = "ReelsActivity",
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "com.instagram.android",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_ACTIVITY_STOPPED,
+          timeStamp = dayStart + 1_500_500L,
+          className = "ReelsActivity",
+        ),
+        // Lock phone via KEYGUARD_SHOWN at +25m
+        com.example.domain.UsageEventRecord(
+          packageName = "android",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_KEYGUARD_SHOWN,
+          timeStamp = dayStart + 1_000_000L + 25 * 60_000L,
+        ),
+        // Chrome opens for 10m, then excluded SystemUI Recents opens and closes Chrome
+        com.example.domain.UsageEventRecord(
+          packageName = "com.android.chrome",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_FOREGROUND,
+          timeStamp = dayStart + 3_000_000L,
+          className = "ChromeTabbedActivity",
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "com.android.systemui",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_FOREGROUND,
+          timeStamp = dayStart + 3_000_000L + 10 * 60_000L,
+          className = "RecentsActivity",
+        ),
+      )
+
+    val agg =
+      com.example.domain.UsageStatsTracker.computeUsageFromEvents(
+        events = events,
+        windowStart = dayStart,
+        windowEnd = dayEnd,
+        excludedPackages = setOf("android", "com.android.systemui"),
+        timeZone = utc,
+      )
+
+    assertEquals(25 * 60_000L, agg.packageUsageMillis["com.instagram.android"])
+    assertEquals(10 * 60_000L, agg.packageUsageMillis["com.android.chrome"])
+    assertNull(agg.packageUsageMillis["com.android.systemui"])
+  }
+
+  @Test
+  fun `mergeMultiDayUsage trusts full 7-day UsageEvents without double counting shifted buckets or unclipped weekly fallback`() {
+    val utc = TimeZone.getTimeZone("UTC")
+    val oneDay = 86_400_000L
+    val todayMidnight = utcMillis(2026, Calendar.DECEMBER, 1, hour = 0)
+    val now = todayMidnight + 14 * 3_600_000L
+    val rangeStart = todayMidnight - 6 * oneDay
+
+    // UsageEvents pre-buffer has event before rangeStart, plus 3h Instagram inside 7-day range
+    val events =
+      listOf(
+        com.example.domain.UsageEventRecord(
+          packageName = "com.android.systemui",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_SCREEN_NON_INTERACTIVE,
+          timeStamp = rangeStart - 2 * 3_600_000L,
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "com.instagram.android",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_FOREGROUND,
+          timeStamp = rangeStart + 18 * 3_600_000L,
+          className = "MainActivity",
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "com.instagram.android",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_BACKGROUND,
+          timeStamp = rangeStart + 21 * 3_600_000L,
+          className = "MainActivity",
+        ),
+      )
+    val eventAgg =
+      com.example.domain.UsageStatsTracker.computeUsageFromEvents(
+        events = events,
+        windowStart = rangeStart,
+        windowEnd = now,
+        excludedPackages = setOf("com.android.systemui"),
+        timeZone = utc,
+      )
+
+    // Shifted daily bucket includes extra pre-range hours, and aggregatedFallback has 14 days (9h)
+    val shiftedDaily =
+      listOf(
+        com.example.domain.UsageBucketRecord(
+          packageName = "com.instagram.android",
+          firstTimeStamp = rangeStart - 8 * 3_600_000L,
+          lastTimeStamp = rangeStart + 16 * 3_600_000L,
+          lastTimeUsed = rangeStart + 15 * 3_600_000L,
+          totalTimeInForeground = 5 * 3_600_000L,
+        )
+      )
+
+    val merged7d =
+      com.example.domain.UsageStatsTracker.mergeMultiDayUsage(
+        rangeStart = rangeStart,
+        windowEnd = now,
+        rangeDays = 7,
+        eventAgg = eventAgg,
+        dailyBuckets = shiftedDaily,
+        weeklyBuckets = emptyList(),
+        monthlyBuckets = emptyList(),
+        aggregatedFallback = mapOf("com.instagram.android" to 9 * 3_600_000L),
+        timeZone = utc,
+      )
+
+    assertEquals(3 * 3_600_000L, merged7d["com.instagram.android"])
+  }
 }

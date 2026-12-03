@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -48,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +84,7 @@ fun SetupScreen(
 
   var showBatteryGuide by remember { mutableStateOf(false) }
   var showDeactivateAdminPrompt by remember { mutableStateOf(false) }
+  var showAccessibilityDisclosureDialog by remember { mutableStateOf(false) }
   var verifyPasswordError by remember { mutableStateOf<String?>(null) }
   var isVerifying by remember { mutableStateOf(false) }
 
@@ -139,11 +142,15 @@ fun SetupScreen(
           badge = if (status.isAccessibilityEnabled) "ENABLED" else "REQUIRED",
           isGranted = status.isAccessibilityEnabled,
           description =
-            "Detects foreground app launches (TYPE_WINDOW_STATE_CHANGED), sends you Home, and locks the screen on Android 9+.",
+            "Inspects foreground window transitions locally during active locks to enforce Allowlists (lock on disallowed app or Home) and Specific App Blocking (block overlay or Home return), with zero data collected.",
           actionLabel = if (status.isAccessibilityEnabled) "Manage" else "Enable Service",
           testTag = "setup_accessibility_button",
           onAction = {
-            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            if (status.isAccessibilityEnabled) {
+              context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } else {
+              showAccessibilityDisclosureDialog = true
+            }
           },
         )
       }
@@ -157,11 +164,11 @@ fun SetupScreen(
             when {
               status.isDeviceAdminEnabled -> "ENABLED"
               !status.supportsGlobalLockAction -> "REQUIRED (API < 28)"
-              else -> "RECOMMENDED"
+              else -> "OPTIONAL"
             },
           isGranted = status.isDeviceAdminEnabled,
           description =
-            "Disables Face Unlock while locked so auto-unlock loops don't skip your drawer, provides lockNow() fallback on Android 7–8, and guards against accidental uninstall.",
+            "Disables Face Unlock while locked so auto-unlock loops don't skip your drawer, and provides lockNow() support on Android 7–8.",
           actionLabel = if (status.isDeviceAdminEnabled) "Deactivate" else "Enable Admin",
           testTag = "setup_device_admin_button",
           onAction = {
@@ -181,7 +188,7 @@ fun SetupScreen(
                   putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent)
                   putExtra(
                     DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                    "Used to lock the screen, disable Face Unlock while locked, and protect against accidental uninstall.",
+                    "Optional device guard to disable Face Unlock while locked and lock the screen on Android 8 and below.",
                   )
                 }
               deviceAdminLauncher.launch(intent)
@@ -232,31 +239,28 @@ fun SetupScreen(
         )
       }
 
-      // 5. Ignore Battery Optimization
+      // 5. Battery Optimization Settings
       item(contentType = "permission_card") {
         PermissionCard(
           icon = Icons.Filled.BatteryChargingFull,
           title = "Unrestricted Battery",
-          badge = if (status.isIgnoringBatteryOptimizations) "UNRESTRICTED" else "RECOMMENDED",
+          badge = if (status.isIgnoringBatteryOptimizations) "UNRESTRICTED" else "SETTINGS",
           isGranted = status.isIgnoringBatteryOptimizations,
           description =
-            "Prevents Android Doze from killing the foreground countdown service or Accessibility enforcement.",
+            "Opens Android Battery settings so you can set Allagí to Unrestricted and prevent Doze from pausing countdown timers or Accessibility enforcement.",
           actionLabel =
-            if (status.isIgnoringBatteryOptimizations) "Battery Settings" else "Disable Optimization",
+            if (status.isIgnoringBatteryOptimizations) "Battery Settings" else "Open Battery Settings",
           testTag = "setup_battery_button",
           onAction = {
-            val intent =
-              if (!status.isIgnoringBatteryOptimizations) {
-                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            runCatching {
+              context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }.onFailure {
+              val appDetailsIntent =
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                   data = Uri.parse("package:${context.packageName}")
                 }
-              } else {
-                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-              }
-            runCatching { context.startActivity(intent) }
-              .onFailure {
-                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-              }
+              runCatching { context.startActivity(appDetailsIntent) }
+            }
           },
         )
       }
@@ -385,6 +389,64 @@ fun SetupScreen(
 
       item(contentType = "spacer") { Spacer(Modifier.height(16.dp)) }
     }
+  }
+
+  if (showAccessibilityDisclosureDialog) {
+    AlertDialog(
+      onDismissRequest = { showAccessibilityDisclosureDialog = false },
+      icon = {
+        Icon(
+          imageVector = Icons.Filled.AccessibilityNew,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+        )
+      },
+      title = { Text("Accessibility Service Disclosure") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            text =
+              "Allagí uses Android's AccessibilityService API locally on your device to power distraction locks while a Lock Now or Scheduled session is active:",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          GuideParagraph(
+            title = "What is inspected",
+            body =
+              "Foreground window package transitions (including split-screen and Home Screen navigation) strictly to tell whether the active window is allowed, blocked, or your Home launcher.",
+          )
+          GuideParagraph(
+            title = "Blocking behaviors",
+            body =
+              "In Allowlist mode, navigating Home or opening a disallowed app returns Home and locks the screen. In Specific App Blocking mode, blocked apps show the fullscreen block overlay or return you to the Home Screen.",
+          )
+          GuideParagraph(
+            title = "Privacy guarantee",
+            body =
+              "Allagí never reads, collects, stores, or transmits screen text, keystrokes, passwords, notifications, or personal data. All checks run 100% offline on-device.",
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            showAccessibilityDisclosureDialog = false
+            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+          },
+          modifier = Modifier.testTag("accessibility_disclosure_continue_button"),
+        ) {
+          Text("Continue to Settings")
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { showAccessibilityDisclosureDialog = false },
+          modifier = Modifier.testTag("accessibility_disclosure_cancel_button"),
+        ) {
+          Text("Cancel")
+        }
+      },
+    )
   }
 
   if (showDeactivateAdminPrompt) {

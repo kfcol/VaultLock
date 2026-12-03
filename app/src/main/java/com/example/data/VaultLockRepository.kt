@@ -1,18 +1,23 @@
 package com.example.data
 
 import android.content.Context
+import com.example.domain.ActiveLockState
 import com.example.domain.AppThemeOption
 import com.example.domain.FocusStatsCalculator
 import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import com.example.domain.VaultLockBackupData
+import com.example.domain.formatDurationHuman
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class VaultLockRepository(
   private val dao: VaultLockDao,
   private val prefsRepo: UserPreferencesRepository,
 ) {
+  private val lockLogMutex = Mutex()
   val preferencesFlow: Flow<VaultLockPreferences> = prefsRepo.preferencesFlow
 
   fun observeAllowedPackages(scope: AllowlistScope): Flow<Set<String>> =
@@ -37,6 +42,15 @@ class VaultLockRepository(
     dao.observeDrawerAppConfigsForList(appListId)
 
   fun observeLockDayStats(): Flow<List<LockDayStatEntity>> = dao.observeLockDayStats()
+
+  fun observeRecentLockLogSessions(): Flow<List<LockLogSessionWithEvents>> =
+    dao.observeRecentLockLogSessions()
+
+  suspend fun clearLockLog() {
+    lockLogMutex.withLock {
+      dao.clearAllLockLogSessions()
+    }
+  }
 
   suspend fun getLockSession(): LockSessionEntity? = dao.getLockSession()
 
@@ -258,11 +272,36 @@ class VaultLockRepository(
         durationMinutes = updatedDurationMinutes,
       )
     dao.upsertLockSession(updated)
+    lockLogMutex.withLock {
+      dao.getLatestOpenLockLogSessionByType(LockLogSessionEntity.TYPE_LOCK_NOW)?.let { logSession ->
+        dao.updateLockLogSession(logSession.copy(plannedEndAtMillis = targetEnd))
+        dao.insertLockLogEvent(
+          LockLogEventEntity(
+            sessionId = logSession.id,
+            occurredAtMillis = nowMillis,
+            triggerKind = LOG_TRIGGER_LOCK_EXTENDED,
+            sourceEvent = LOG_SOURCE_USER_ACTION,
+            enforcementAction = "Session Extended",
+            detail = "Added +${formatDurationHuman(safeAddMinutes)}",
+          )
+        )
+      }
+    }
     return updated
   }
 
-  suspend fun clearLockNowSession() {
+  suspend fun clearLockNowSession(
+    endReason: String = "Ended Early",
+    nowMillis: Long = System.currentTimeMillis(),
+  ) {
     dao.clearLockSession()
+    closeOpenLogSessionsLocked(
+      sessionType = LockLogSessionEntity.TYPE_LOCK_NOW,
+      scheduleId = null,
+      endReason = endReason,
+      sourceEvent = LOG_SOURCE_USER_ACTION,
+      nowMillis = nowMillis,
+    )
   }
 
   suspend fun completeExpiredLockNowSessionIfNeeded(
@@ -271,6 +310,13 @@ class VaultLockRepository(
     val existing = dao.getLockSession() ?: return false
     if (existing.endTimeMillis > nowMillis) return false
     dao.clearLockSession()
+    closeOpenLogSessionsLocked(
+      sessionType = LockLogSessionEntity.TYPE_LOCK_NOW,
+      scheduleId = null,
+      endReason = "Timer Expired",
+      sourceEvent = LOG_SOURCE_TIMER_EXPIRED,
+      nowMillis = nowMillis,
+    )
     val dayKey = FocusStatsCalculator.dayKeyForMillis(existing.endTimeMillis)
     val prev = dao.getLockDayStat(dayKey) ?: LockDayStatEntity(dayKey = dayKey)
     dao.upsertLockDayStat(
@@ -346,11 +392,295 @@ class VaultLockRepository(
         0L
       }
     dao.setScheduleEnabled(id, enabled, since)
+    if (!enabled) {
+      closeOpenLogSessionsLocked(
+        sessionType = LockLogSessionEntity.TYPE_SCHEDULED,
+        scheduleId = id,
+        endReason = "Schedule Disabled",
+        sourceEvent = LOG_SOURCE_USER_ACTION,
+        nowMillis = System.currentTimeMillis(),
+      )
+    }
   }
 
-  suspend fun deactivateAllLocksAndSchedules() {
+  suspend fun deactivateAllLocksAndSchedules(
+    endReason: String = "Deactivated All",
+    nowMillis: Long = System.currentTimeMillis(),
+  ) {
     dao.clearLockSession()
     dao.disableAllSchedules()
+    closeOpenLogSessionsLocked(
+      sessionType = null,
+      scheduleId = null,
+      endReason = endReason,
+      sourceEvent = LOG_SOURCE_USER_ACTION,
+      nowMillis = nowMillis,
+    )
+  }
+
+  suspend fun ensureLockLogSessionActive(
+    activeState: ActiveLockState,
+    lockSession: LockSessionEntity?,
+    sourceEvent: String,
+    startDetail: String = "",
+    nowMillis: Long = System.currentTimeMillis(),
+  ): Long? =
+    lockLogMutex.withLock {
+      ensureLockLogSessionLocked(
+        activeState = activeState,
+        lockSession = lockSession,
+        sourceEvent = sourceEvent,
+        startDetail = startDetail,
+        nowMillis = nowMillis,
+      )
+    }
+
+  suspend fun recordLockLogTrigger(
+    activeState: ActiveLockState,
+    lockSession: LockSessionEntity?,
+    triggerKind: String,
+    sourceEvent: String,
+    triggerPackage: String? = null,
+    triggerAppLabel: String? = null,
+    enforcementAction: String,
+    detail: String = "",
+    nowMillis: Long = System.currentTimeMillis(),
+  ) {
+    lockLogMutex.withLock {
+      val sessionId =
+        ensureLockLogSessionLocked(
+          activeState = activeState,
+          lockSession = lockSession,
+          sourceEvent = sourceEvent,
+          startDetail = "",
+          nowMillis = nowMillis,
+        ) ?: return@withLock
+      dao.insertLockLogEvent(
+        LockLogEventEntity(
+          sessionId = sessionId,
+          occurredAtMillis = nowMillis,
+          triggerKind = triggerKind,
+          sourceEvent = sourceEvent,
+          triggerPackage = triggerPackage?.takeIf { it.isNotBlank() },
+          triggerAppLabel = triggerAppLabel?.takeIf { it.isNotBlank() },
+          enforcementAction = enforcementAction,
+          detail = detail,
+        )
+      )
+    }
+  }
+
+  suspend fun syncClosedLogSessionsIfIdle(
+    activeState: ActiveLockState,
+    endReason: String = "Schedule Window Ended",
+    nowMillis: Long = System.currentTimeMillis(),
+  ) {
+    if (activeState.isAnyLockActive) return
+    closeOpenLogSessionsLocked(
+      sessionType = null,
+      scheduleId = null,
+      endReason = endReason,
+      sourceEvent = LOG_SOURCE_TIMER_EXPIRED,
+      nowMillis = nowMillis,
+    )
+  }
+
+  private suspend fun closeOpenLogSessionsLocked(
+    sessionType: String?,
+    scheduleId: Long?,
+    endReason: String,
+    sourceEvent: String,
+    nowMillis: Long,
+  ) {
+    lockLogMutex.withLock {
+      closeOpenLogSessionsAlreadyLocked(
+        sessionType = sessionType,
+        scheduleId = scheduleId,
+        endReason = endReason,
+        sourceEvent = sourceEvent,
+        nowMillis = nowMillis,
+      )
+    }
+  }
+
+  private suspend fun closeOpenLogSessionsAlreadyLocked(
+    sessionType: String?,
+    scheduleId: Long?,
+    endReason: String,
+    sourceEvent: String,
+    nowMillis: Long,
+  ) {
+    val openSessions = dao.getOpenLockLogSessions()
+    for (open in openSessions) {
+      val typeMatches = sessionType == null || open.sessionType == sessionType
+      val schedMatches = scheduleId == null || open.scheduleId == scheduleId
+      if (typeMatches && schedMatches) {
+        val safeEnd = maxOf(nowMillis, open.startedAtMillis)
+        dao.updateLockLogSession(
+          open.copy(
+            endedAtMillis = safeEnd,
+            endReason = endReason,
+          )
+        )
+        dao.insertLockLogEvent(
+          LockLogEventEntity(
+            sessionId = open.id,
+            occurredAtMillis = safeEnd,
+            triggerKind = LOG_TRIGGER_SESSION_ENDED,
+            sourceEvent = sourceEvent,
+            enforcementAction = "Session Ended",
+            detail = endReason,
+          )
+        )
+      }
+    }
+  }
+
+  private suspend fun ensureLockLogSessionLocked(
+    activeState: ActiveLockState,
+    lockSession: LockSessionEntity?,
+    sourceEvent: String,
+    startDetail: String,
+    nowMillis: Long,
+  ): Long? {
+    if (!activeState.isAnyLockActive) {
+      closeOpenLogSessionsAlreadyLocked(
+        sessionType = null,
+        scheduleId = null,
+        endReason = "Session Ended",
+        sourceEvent = sourceEvent,
+        nowMillis = nowMillis,
+      )
+      return null
+    }
+
+    if (activeState.isLockNowActive) {
+      closeOpenLogSessionsAlreadyLocked(
+        sessionType = LockLogSessionEntity.TYPE_SCHEDULED,
+        scheduleId = null,
+        endReason = "Superseded by Lock Now",
+        sourceEvent = sourceEvent,
+        nowMillis = nowMillis,
+      )
+      val existing = dao.getLatestOpenLockLogSessionByType(LockLogSessionEntity.TYPE_LOCK_NOW)
+      val sessionStart = lockSession?.startedAtMillis ?: nowMillis
+      val plannedEnd = lockSession?.endTimeMillis ?: activeState.lockNowEndTimeMillis
+      if (existing != null && kotlin.math.abs(existing.startedAtMillis - sessionStart) <= 3_000L) {
+        if (existing.plannedEndAtMillis != plannedEnd) {
+          dao.updateLockLogSession(existing.copy(plannedEndAtMillis = plannedEnd))
+        }
+        return existing.id
+      }
+      if (existing != null) {
+        closeOpenLogSessionsAlreadyLocked(
+          sessionType = LockLogSessionEntity.TYPE_LOCK_NOW,
+          scheduleId = null,
+          endReason = "Replaced by New Lock Now",
+          sourceEvent = sourceEvent,
+          nowMillis = nowMillis,
+        )
+      }
+      val durMinutes = lockSession?.durationMinutes ?: 0
+      val title =
+        if (durMinutes > 0) "Lock Now (${formatDurationHuman(durMinutes)})"
+        else "Lock Now Session"
+      val newId =
+        dao.insertLockLogSession(
+          LockLogSessionEntity(
+            sessionType = LockLogSessionEntity.TYPE_LOCK_NOW,
+            sessionTitle = title,
+            scheduleId = null,
+            listName = activeState.activeListName.orEmpty(),
+            isBlocklistMode = activeState.isBlocklistMode,
+            startedAtMillis = sessionStart,
+            plannedEndAtMillis = plannedEnd.takeIf { it > 0L },
+          )
+        )
+      dao.insertLockLogEvent(
+        LockLogEventEntity(
+          sessionId = newId,
+          occurredAtMillis = nowMillis,
+          triggerKind = LOG_TRIGGER_SESSION_STARTED,
+          sourceEvent = sourceEvent,
+          enforcementAction =
+            if (activeState.isBlocklistMode) "Specific App Blocking Active"
+            else "Allowlist Lock Active",
+          detail =
+            startDetail.ifBlank {
+              val modeLabel = if (activeState.isBlocklistMode) "Blocklist" else "Allowlist"
+              val listSuffix =
+                activeState.activeListName?.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+              "$modeLabel mode$listSuffix"
+            },
+        )
+      )
+      dao.pruneOldLockLogSessions()
+      return newId
+    }
+
+    val sched = activeState.activeSchedule ?: return null
+    closeOpenLogSessionsAlreadyLocked(
+      sessionType = LockLogSessionEntity.TYPE_LOCK_NOW,
+      scheduleId = null,
+      endReason = "Timer Expired",
+      sourceEvent = LOG_SOURCE_TIMER_EXPIRED,
+      nowMillis = nowMillis,
+    )
+    val openAll = dao.getOpenLockLogSessions()
+    openAll
+      .filter { it.sessionType == LockLogSessionEntity.TYPE_SCHEDULED && it.scheduleId != sched.id }
+      .forEach { stale ->
+        val safeEnd = maxOf(nowMillis, stale.startedAtMillis)
+        dao.updateLockLogSession(stale.copy(endedAtMillis = safeEnd, endReason = "Schedule Ended"))
+        dao.insertLockLogEvent(
+          LockLogEventEntity(
+            sessionId = stale.id,
+            occurredAtMillis = safeEnd,
+            triggerKind = LOG_TRIGGER_SESSION_ENDED,
+            sourceEvent = LOG_SOURCE_TIMER_EXPIRED,
+            enforcementAction = "Schedule Ended",
+            detail = "Schedule window completed",
+          )
+        )
+      }
+
+    val existingSched = dao.getOpenScheduledLogSession(sched.id)
+    if (existingSched != null) {
+      return existingSched.id
+    }
+
+    val newId =
+      dao.insertLockLogSession(
+        LockLogSessionEntity(
+          sessionType = LockLogSessionEntity.TYPE_SCHEDULED,
+          sessionTitle = sched.label.ifBlank { "Scheduled Lock" },
+          scheduleId = sched.id,
+          listName = activeState.activeListName.orEmpty(),
+          isBlocklistMode = activeState.isBlocklistMode,
+          startedAtMillis = nowMillis,
+          plannedEndAtMillis = null,
+        )
+      )
+    dao.insertLockLogEvent(
+      LockLogEventEntity(
+        sessionId = newId,
+        occurredAtMillis = nowMillis,
+        triggerKind = LOG_TRIGGER_SESSION_STARTED,
+        sourceEvent = sourceEvent,
+        enforcementAction =
+          if (activeState.isBlocklistMode) "Scheduled Blocking Active"
+          else "Scheduled Lock Active",
+        detail =
+          startDetail.ifBlank {
+            val modeLabel = if (activeState.isBlocklistMode) "Blocklist" else "Allowlist"
+            val listSuffix =
+              activeState.activeListName?.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+            "$modeLabel mode$listSuffix"
+          },
+      )
+    )
+    dao.pruneOldLockLogSessions()
+    return newId
   }
 
   // Backup & Restore
@@ -672,5 +1002,29 @@ class VaultLockRepository(
   companion object {
     const val TOP_KEY_FOLDER_PREFIX = "F_"
     const val TOP_KEY_APP_PREFIX = "A_"
+
+    const val LOG_TRIGGER_SESSION_STARTED = "SESSION_STARTED"
+    const val LOG_TRIGGER_SESSION_ENDED = "SESSION_ENDED"
+    const val LOG_TRIGGER_LOCK_EXTENDED = "LOCK_EXTENDED"
+    const val LOG_TRIGGER_DISALLOWED_APP = "DISALLOWED_APP"
+    const val LOG_TRIGGER_HOME_SCREEN = "HOME_SCREEN"
+    const val LOG_TRIGGER_SETTINGS_GUARD = "SETTINGS_GUARD"
+    const val LOG_TRIGGER_UNLOCK_CHECK = "UNLOCK_CHECK"
+    const val LOG_TRIGGER_DEFERRED_CLOSE = "DEFERRED_CLOSE"
+    const val LOG_TRIGGER_MANUAL_LOCK = "MANUAL_LOCK"
+    const val LOG_TRIGGER_SCHEDULE_START = "SCHEDULE_START"
+    const val LOG_TRIGGER_BOOT_RESUME = "BOOT_RESUME"
+    const val LOG_TRIGGER_BLOCKED_POPUP = "BLOCKED_POPUP"
+    const val LOG_TRIGGER_BLOCKED_HOME = "BLOCKED_HOME"
+
+    const val LOG_SOURCE_WINDOW_STATE_CHANGED = "WINDOW_STATE_CHANGED"
+    const val LOG_SOURCE_WINDOWS_CHANGED = "WINDOWS_CHANGED"
+    const val LOG_SOURCE_USER_PRESENT = "USER_PRESENT"
+    const val LOG_SOURCE_APP_CLOSED = "APP_CLOSED"
+    const val LOG_SOURCE_USER_ACTION = "USER_ACTION"
+    const val LOG_SOURCE_WIDGET_OR_TILE = "WIDGET_OR_TILE"
+    const val LOG_SOURCE_SCHEDULE_ALARM = "SCHEDULE_ALARM"
+    const val LOG_SOURCE_BOOT = "DEVICE_BOOT"
+    const val LOG_SOURCE_TIMER_EXPIRED = "TIMER_EXPIRED"
   }
 }

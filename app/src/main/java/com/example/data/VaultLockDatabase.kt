@@ -17,8 +17,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     DrawerFolderEntity::class,
     DrawerAppConfigEntity::class,
     LockDayStatEntity::class,
+    LockLogSessionEntity::class,
+    LockLogEventEntity::class,
   ],
-  version = 8,
+  version = 9,
   exportSchema = false,
 )
 abstract class VaultLockDatabase : RoomDatabase() {
@@ -320,6 +322,47 @@ abstract class VaultLockDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_8_9 =
+      object : Migration(8, 9) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `lock_log_sessions` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `sessionType` TEXT NOT NULL,
+              `sessionTitle` TEXT NOT NULL,
+              `scheduleId` INTEGER,
+              `listName` TEXT NOT NULL DEFAULT '',
+              `isBlocklistMode` INTEGER NOT NULL DEFAULT 0,
+              `startedAtMillis` INTEGER NOT NULL,
+              `plannedEndAtMillis` INTEGER,
+              `endedAtMillis` INTEGER,
+              `endReason` TEXT
+            )
+            """.trimIndent()
+          )
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `lock_log_events` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `sessionId` INTEGER NOT NULL,
+              `occurredAtMillis` INTEGER NOT NULL,
+              `triggerKind` TEXT NOT NULL,
+              `sourceEvent` TEXT NOT NULL,
+              `triggerPackage` TEXT,
+              `triggerAppLabel` TEXT,
+              `enforcementAction` TEXT NOT NULL,
+              `detail` TEXT NOT NULL DEFAULT '',
+              FOREIGN KEY(`sessionId`) REFERENCES `lock_log_sessions`(`id`) ON DELETE CASCADE
+            )
+            """.trimIndent()
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_lock_log_events_sessionId` ON `lock_log_events` (`sessionId`)"
+          )
+        }
+      }
+
     fun getInstance(context: Context): VaultLockDatabase =
       instance
         ?: synchronized(this) {
@@ -338,6 +381,7 @@ abstract class VaultLockDatabase : RoomDatabase() {
                 MIGRATION_5_6,
                 MIGRATION_6_7,
                 MIGRATION_7_8,
+                MIGRATION_8_9,
               )
               .build()
               .also { instance = it }

@@ -90,6 +90,7 @@ class AppUpgradePreservationTest {
             VaultLockDatabase.MIGRATION_5_6,
             VaultLockDatabase.MIGRATION_6_7,
             VaultLockDatabase.MIGRATION_7_8,
+            VaultLockDatabase.MIGRATION_8_9,
           )
           .allowMainThreadQueries()
           .build()
@@ -256,7 +257,11 @@ class AppUpgradePreservationTest {
 
       val migratedDb =
         Room.databaseBuilder(context, VaultLockDatabase::class.java, dbName)
-          .addMigrations(VaultLockDatabase.MIGRATION_6_7, VaultLockDatabase.MIGRATION_7_8)
+          .addMigrations(
+            VaultLockDatabase.MIGRATION_6_7,
+            VaultLockDatabase.MIGRATION_7_8,
+            VaultLockDatabase.MIGRATION_8_9,
+          )
           .allowMainThreadQueries()
           .build()
 

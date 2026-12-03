@@ -12,6 +12,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.VaultLockApp
+import com.example.data.VaultLockRepository
 import com.example.domain.ActiveLockState
 import com.example.domain.LockEvaluator
 import com.example.domain.formatRemainingMillis
@@ -105,6 +106,15 @@ class LockSessionForegroundService : Service() {
               allowExtendedLockDuration = prefs.allowExtendedLockDuration,
             )
 
+          if (activeState.isAnyLockActive) {
+            repo.ensureLockLogSessionActive(
+              activeState = activeState,
+              lockSession = activeSession,
+              sourceEvent = VaultLockRepository.LOG_SOURCE_SCHEDULE_ALARM,
+              nowMillis = now,
+            )
+          }
+
           val currentScheduleId = activeState.activeSchedule?.id
           if (currentScheduleId != null && currentScheduleId != previousActiveScheduleId) {
             ScreenLockController.resetFloatingButtonTempHidden()
@@ -128,13 +138,25 @@ class LockSessionForegroundService : Service() {
               if (prefs.delayScheduleLockUntilAppCloses && ScreenLockController.isMainActivityForeground) {
                 ScreenLockController.setDeferredScheduleLockPending(true)
               } else {
-                ScreenLockController.triggerImmediateLock(
-                  context = this@LockSessionForegroundService,
-                  preferDeviceAdmin = prefs.preferDeviceAdminLock,
-                  disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
-                  cooldownMillis = prefs.cooldownMillis,
-                  respectCooldown = false,
-                )
+                val locked =
+                  ScreenLockController.triggerImmediateLock(
+                    context = this@LockSessionForegroundService,
+                    preferDeviceAdmin = prefs.preferDeviceAdminLock,
+                    disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+                    cooldownMillis = prefs.cooldownMillis,
+                    respectCooldown = false,
+                  )
+                if (locked) {
+                  repo.recordLockLogTrigger(
+                    activeState = activeState,
+                    lockSession = activeSession,
+                    triggerKind = VaultLockRepository.LOG_TRIGGER_SCHEDULE_START,
+                    sourceEvent = VaultLockRepository.LOG_SOURCE_SCHEDULE_ALARM,
+                    enforcementAction = "Screen Locked",
+                    detail = "Schedule started after Lock Now ended",
+                    nowMillis = now,
+                  )
+                }
               }
             }
             VaultLockAccessibilityService.requestFloatingButtonSync()
@@ -155,6 +177,12 @@ class LockSessionForegroundService : Service() {
           )
 
           if (!activeState.isAnyLockActive) {
+            repo.syncClosedLogSessionsIfIdle(
+              activeState = activeState,
+              endReason =
+                if (completedExpiredLockNow) "Timer Expired" else "Schedule Window Ended",
+              nowMillis = now,
+            )
             if (pendingAccumulatedMillis > 0L) {
               repo.recordActiveLockMillis(pendingAccumulatedMillis, now)
               pendingAccumulatedMillis = 0L

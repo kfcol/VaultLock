@@ -26,7 +26,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.FaceRetouchingOff
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.Visibility
@@ -97,6 +99,7 @@ fun AdvancedSettingsScreen(
   onDisableDeactivationPassword: (String, (String?) -> Unit) -> Unit,
   scrollTo: String? = null,
   onNotifySettingsSaved: () -> Unit = {},
+  onOpenLockEventLog: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val isAnyLockActive = uiState.activeLockState.isAnyLockActive
@@ -151,6 +154,7 @@ fun AdvancedSettingsScreen(
         "blocked_popup_early_deactivate" -> 7 to 260
         "time_format" -> 8 to 0
         "lock_engine" -> 9 to 0
+        "lock_event_log" -> 10 to 0
         else -> null
       }
     }
@@ -1135,6 +1139,82 @@ fun AdvancedSettingsScreen(
                 }
               }
             }
+          }
+        }
+      }
+
+      // I. Lock Event Log
+      item(key = "lock_event_log", contentType = "lock_event_log_card") {
+        val isLogHighlighted = highlightedId == "lock_event_log"
+        val logCount = uiState.lockLogSessions.size
+        val logBorder by
+          animateColorAsState(
+            targetValue =
+              if (isLogHighlighted) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(220),
+            label = "lock_log_card_border",
+          )
+        Surface(
+          onClick = onOpenLockEventLog,
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(if (isLogHighlighted) 2.dp else 1.dp, logBorder),
+          modifier = Modifier.fillMaxWidth().testTag("open_lock_event_log_button"),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.History,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text = "Lock Event Log",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                StatusPill(
+                  text = "$logCount/10 SESSIONS",
+                  containerColor =
+                    if (logCount > 0) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                  contentColor =
+                    if (logCount > 0) MaterialTheme.colorScheme.onSecondaryContainer
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Icon(
+                  imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                  contentDescription = "Open Lock Event Log",
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+
+            Text(
+              text =
+                "Inspect up to 10 recent Lock Now and Scheduled sessions to see exact timestamps and which app or action triggered every screen lock.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
           }
         }
       }

@@ -96,9 +96,11 @@ import com.example.ui.screens.SetupScreen
 import com.example.ui.screens.StatsScreen
 import android.os.Handler
 import android.os.Looper
+import com.example.data.VaultLockRepository
 import com.example.domain.LockEvaluator
 import com.example.service.ScreenLockController
 import com.example.ui.drawer.AllowedLauncherActivity
+import com.example.ui.screens.LockEventLogScreen
 import com.example.ui.theme.VaultLockTheme
 import com.example.ui.theme.resolveIsDarkTheme
 import kotlinx.coroutines.CoroutineScope
@@ -114,6 +116,7 @@ const val ROUTE_SETUP = "setup"
 const val ROUTE_SETTINGS = "settings"
 const val ROUTE_COSMETICS_SETTINGS = "cosmetics_settings"
 const val ROUTE_ADVANCED_SETTINGS = "advanced_settings"
+const val ROUTE_LOCK_EVENT_LOG = "lock_event_log"
 const val ROUTE_DRAWER_ORGANIZER = "drawer_organizer"
 const val ROUTE_CHANGELOG = "changelog"
 
@@ -235,12 +238,27 @@ class MainActivity : ComponentActivity() {
           )
         if (active.activeSchedule != null && !active.isLockNowActive && !active.isBlocklistMode) {
           Handler(Looper.getMainLooper()).post {
-            ScreenLockController.tryConsumeAndTriggerDeferredScheduleLock(
-              context = appContext,
-              preferDeviceAdmin = prefs.preferDeviceAdminLock,
-              disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
-              cooldownMillis = prefs.cooldownMillis,
-            )
+            val locked =
+              ScreenLockController.tryConsumeAndTriggerDeferredScheduleLock(
+                context = appContext,
+                preferDeviceAdmin = prefs.preferDeviceAdminLock,
+                disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+                cooldownMillis = prefs.cooldownMillis,
+              )
+            if (locked) {
+              CoroutineScope(Dispatchers.IO).launch {
+                repo.recordLockLogTrigger(
+                  activeState = active,
+                  lockSession = repo.getLockSession(),
+                  triggerKind = VaultLockRepository.LOG_TRIGGER_DEFERRED_CLOSE,
+                  sourceEvent = VaultLockRepository.LOG_SOURCE_APP_CLOSED,
+                  triggerPackage = appContext.packageName,
+                  triggerAppLabel = "Allagí",
+                  enforcementAction = "Screen Locked",
+                  detail = "Locked on exit from Allagí (deferred schedule lock)",
+                )
+              }
+            }
           }
         } else {
           ScreenLockController.setDeferredScheduleLockPending(false)
@@ -368,6 +386,7 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
           ROUTE_CHANGELOG,
           ROUTE_COSMETICS_SETTINGS,
           ROUTE_ADVANCED_SETTINGS,
+          ROUTE_LOCK_EVENT_LOG,
         )
 
     Scaffold(
@@ -696,6 +715,16 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onDisableDeactivationPassword = viewModel::disableDeactivationPassword,
               scrollTo = backStackEntry.arguments?.getString("scrollTo"),
               onNotifySettingsSaved = viewModel::notifySettingsSaved,
+              onOpenLockEventLog = {
+                navController.navigate(ROUTE_LOCK_EVENT_LOG) { launchSingleTop = true }
+              },
+            )
+          }
+          composable(ROUTE_LOCK_EVENT_LOG) {
+            LockEventLogScreen(
+              uiState = uiState,
+              onBack = { navController.popBackStack() },
+              onClearLog = viewModel::clearLockLog,
             )
           }
           composable(

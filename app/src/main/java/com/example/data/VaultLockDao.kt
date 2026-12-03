@@ -193,6 +193,41 @@ interface VaultLockDao {
   @Query("DELETE FROM lock_day_stats")
   suspend fun deleteAllLockDayStats()
 
+  // Lock Event Log (capped to 10 most recent sessions)
+  @Transaction
+  @Query("SELECT * FROM lock_log_sessions ORDER BY startedAtMillis DESC, id DESC LIMIT 10")
+  fun observeRecentLockLogSessions(): Flow<List<LockLogSessionWithEvents>>
+
+  @Query("SELECT * FROM lock_log_sessions WHERE endedAtMillis IS NULL ORDER BY startedAtMillis DESC, id DESC")
+  suspend fun getOpenLockLogSessions(): List<LockLogSessionEntity>
+
+  @Query(
+    "SELECT * FROM lock_log_sessions WHERE sessionType = :sessionType AND endedAtMillis IS NULL ORDER BY startedAtMillis DESC, id DESC LIMIT 1"
+  )
+  suspend fun getLatestOpenLockLogSessionByType(sessionType: String): LockLogSessionEntity?
+
+  @Query(
+    "SELECT * FROM lock_log_sessions WHERE sessionType = 'SCHEDULED' AND scheduleId = :scheduleId AND endedAtMillis IS NULL ORDER BY startedAtMillis DESC, id DESC LIMIT 1"
+  )
+  suspend fun getOpenScheduledLogSession(scheduleId: Long): LockLogSessionEntity?
+
+  @Insert
+  suspend fun insertLockLogSession(session: LockLogSessionEntity): Long
+
+  @Update
+  suspend fun updateLockLogSession(session: LockLogSessionEntity)
+
+  @Insert
+  suspend fun insertLockLogEvent(event: LockLogEventEntity): Long
+
+  @Query(
+    "DELETE FROM lock_log_sessions WHERE id NOT IN (SELECT id FROM lock_log_sessions ORDER BY startedAtMillis DESC, id DESC LIMIT 10)"
+  )
+  suspend fun pruneOldLockLogSessions()
+
+  @Query("DELETE FROM lock_log_sessions")
+  suspend fun clearAllLockLogSessions()
+
   @Transaction
   suspend fun restoreBackupTransaction(
     schedules: List<ScheduleEntity>,

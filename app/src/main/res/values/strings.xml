@@ -1,9 +1,9 @@
 <resources>
     <string name="app_name">Allagí</string>
     <string name="accessibility_service_label">Allagí Screen Enforcer</string>
-    <string name="accessibility_service_description">Detects when a non-allowed app opens during an active Lock Now session or Schedule, returns to the Home screen, and immediately locks the device.</string>
+    <string name="accessibility_service_description">Detects foreground apps, Home screen navigation, and window switches during active Lock Now or Scheduled sessions so Allagí can enforce your Allowlist lock (returning Home and locking the screen) or Specific App Blocking (fullscreen block overlay or return to Home screen). Allagí processes app switch events locally on your device and never reads, collects, stores, or shares screen content, keystrokes, passwords, or personal data.</string>
     <string name="device_admin_label">Allagí Device Guard</string>
-    <string name="device_admin_description">Allows Allagí to disable Face Unlock while a lock is active so you can read lock-screen notifications, lock the screen on Android 8 and below, and prevent accidental uninstallation.</string>
+    <string name="device_admin_description">Allows Allagí to disable Face Unlock while a focus lock is active so notifications stay readable without auto-unlocking, and optionally lock the screen (required on Android 8 and below).</string>
     <string name="notification_channel_name">Active Focus Lock</string>
     <string name="notification_channel_description">Displays the live lock countdown and quick access to your allowed apps drawer.</string>
     <string name="notification_minimal_channel_name">Background Lock Service</string>

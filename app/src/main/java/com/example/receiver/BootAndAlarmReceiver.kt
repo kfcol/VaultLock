@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.example.VaultLockApp
+import com.example.data.VaultLockRepository
 import com.example.domain.LockEvaluator
 import com.example.domain.resolveIs24Hour
 import com.example.service.LockSessionForegroundService
@@ -55,22 +56,46 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
 
         when (action) {
           Intent.ACTION_BOOT_COMPLETED,
-          ACTION_LOCKED_BOOT_COMPLETED,
-          ACTION_QUICKBOOT_POWERON,
-          ACTION_HTC_QUICKBOOT_POWERON,
-          Intent.ACTION_REBOOT,
           Intent.ACTION_MY_PACKAGE_REPLACED -> {
             if (activeState.isAnyLockActive) {
+              repo.ensureLockLogSessionActive(
+                activeState = activeState,
+                lockSession = session,
+                sourceEvent = VaultLockRepository.LOG_SOURCE_BOOT,
+                startDetail =
+                  if (action == Intent.ACTION_MY_PACKAGE_REPLACED) "Resumed after app update"
+                  else "Resumed after device boot",
+                nowMillis = nowMillis,
+              )
               LockSessionForegroundService.ensureRunning(context)
               if (!activeState.isBlocklistMode) {
-                ScreenLockController.triggerImmediateLock(
-                  context = context,
-                  preferDeviceAdmin = prefs.preferDeviceAdminLock,
-                  disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
-                  cooldownMillis = prefs.cooldownMillis,
-                  respectCooldown = false,
-                )
+                val locked =
+                  ScreenLockController.triggerImmediateLock(
+                    context = context,
+                    preferDeviceAdmin = prefs.preferDeviceAdminLock,
+                    disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+                    cooldownMillis = prefs.cooldownMillis,
+                    respectCooldown = false,
+                  )
+                if (locked) {
+                  repo.recordLockLogTrigger(
+                    activeState = activeState,
+                    lockSession = session,
+                    triggerKind = VaultLockRepository.LOG_TRIGGER_BOOT_RESUME,
+                    sourceEvent = VaultLockRepository.LOG_SOURCE_BOOT,
+                    enforcementAction = "Screen Locked",
+                    detail =
+                      if (action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+                        "Locked after app update resume"
+                      } else {
+                        "Locked after device boot resume"
+                      },
+                    nowMillis = nowMillis,
+                  )
+                }
               }
+            } else {
+              repo.syncClosedLogSessionsIfIdle(activeState, nowMillis = nowMillis)
             }
             ScreenLockController.syncScheduleAlarms(
               context = context,
@@ -98,6 +123,13 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
                 )
               }
             if (scheduleEvalState.isAnyLockActive) {
+              repo.ensureLockLogSessionActive(
+                activeState = scheduleEvalState,
+                lockSession = session,
+                sourceEvent = VaultLockRepository.LOG_SOURCE_SCHEDULE_ALARM,
+                startDetail = "Schedule window started",
+                nowMillis = nowMillis,
+              )
               ScreenLockController.resetFloatingButtonTempHidden()
               LockSessionForegroundService.ensureRunning(context)
               VaultLockAccessibilityService.requestFloatingButtonSync()
@@ -110,15 +142,29 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
                 if (shouldDefer) {
                   ScreenLockController.setDeferredScheduleLockPending(true)
                 } else if (!scheduleEvalState.isLockNowActive) {
-                  ScreenLockController.triggerImmediateLock(
-                    context = context,
-                    preferDeviceAdmin = prefs.preferDeviceAdminLock,
-                    disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
-                    cooldownMillis = prefs.cooldownMillis,
-                    respectCooldown = false,
-                  )
+                  val locked =
+                    ScreenLockController.triggerImmediateLock(
+                      context = context,
+                      preferDeviceAdmin = prefs.preferDeviceAdminLock,
+                      disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+                      cooldownMillis = prefs.cooldownMillis,
+                      respectCooldown = false,
+                    )
+                  if (locked) {
+                    repo.recordLockLogTrigger(
+                      activeState = scheduleEvalState,
+                      lockSession = session,
+                      triggerKind = VaultLockRepository.LOG_TRIGGER_SCHEDULE_START,
+                      sourceEvent = VaultLockRepository.LOG_SOURCE_SCHEDULE_ALARM,
+                      enforcementAction = "Screen Locked",
+                      detail = "Locked automatically at schedule start",
+                      nowMillis = nowMillis,
+                    )
+                  }
                 }
               }
+            } else {
+              repo.syncClosedLogSessionsIfIdle(scheduleEvalState, nowMillis = nowMillis)
             }
             ScreenLockController.syncScheduleAlarms(
               context = context,
@@ -161,9 +207,5 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
     const val ACTION_SCHEDULE_START_LOCK = "com.example.action.SCHEDULE_START_LOCK"
     const val ACTION_SCHEDULE_REMINDER = "com.example.action.SCHEDULE_REMINDER"
     const val EXTRA_SCHEDULE_ID = "extra_schedule_id"
-
-    private const val ACTION_LOCKED_BOOT_COMPLETED = "android.intent.action.LOCKED_BOOT_COMPLETED"
-    private const val ACTION_QUICKBOOT_POWERON = "android.intent.action.QUICKBOOT_POWERON"
-    private const val ACTION_HTC_QUICKBOOT_POWERON = "com.htc.intent.action.QUICKBOOT_POWERON"
   }
 }

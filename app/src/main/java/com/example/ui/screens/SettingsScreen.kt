@@ -235,6 +235,15 @@ private val SETTINGS_SEARCH_INDEX =
       destination = SettingsSearchDestination.ADVANCED,
     ),
     SettingsSearchEntry(
+      id = "lock_event_log",
+      title = "Lock Event Log (Last 10 Sessions)",
+      locationLabel = "Advanced Settings",
+      description = "Inspect exact timestamps and apps/actions that triggered every lock",
+      keywords = "lock event log history trigger forensic debug timestamps sessions",
+      icon = Icons.Filled.History,
+      destination = SettingsSearchDestination.ADVANCED,
+    ),
+    SettingsSearchEntry(
       id = "floating_drawer_button",
       title = "Floating Drawer Button",
       locationLabel = "Cosmetics",

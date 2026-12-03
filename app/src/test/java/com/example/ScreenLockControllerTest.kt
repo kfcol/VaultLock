@@ -82,6 +82,12 @@ class ScreenLockControllerTest {
     assertTrue(ScreenLockController.isInDrawerLaunchGrace())
     ScreenLockController.clearDrawerLaunchGrace()
     assertFalse(ScreenLockController.isInDrawerLaunchGrace())
+
+    ScreenLockController.beginDrawerLaunchGrace("com.example.allowed", durationMs = 2600L)
+    assertFalse(ScreenLockController.consumeLaunchGraceIfTargetReached("com.example.other"))
+    assertTrue(ScreenLockController.isInDrawerLaunchGrace())
+    assertTrue(ScreenLockController.consumeLaunchGraceIfTargetReached("com.example.allowed"))
+    assertFalse(ScreenLockController.isInDrawerLaunchGrace())
   }
 
   @Test

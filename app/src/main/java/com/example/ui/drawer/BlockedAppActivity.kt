@@ -1,11 +1,7 @@
 package com.example.ui.drawer
 
-import android.app.ActivityManager
-import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -125,21 +121,16 @@ class BlockedAppActivity : ComponentActivity() {
   }
 
   override fun onStop() {
-    val pkgToKill = blockedPackage
     isVisible = false
     currentBlockedPackage = null
     super.onStop()
     VaultLockAccessibilityService.requestFloatingButtonSync()
     if (!isChangingConfigurations && !isFinishing) {
-      if (pkgToKill.isNotBlank()) {
-        killBlockedPackageInBackground(pkgToKill)
-      }
       finishAndRemoveTask()
     }
   }
 
   private fun returnToHomeAndFinish() {
-    val pkgToKill = blockedPackage
     val homeTriggered = VaultLockAccessibilityService.instance?.performHomeAction() == true
     if (!homeTriggered) {
       val homeIntent =
@@ -149,26 +140,7 @@ class BlockedAppActivity : ComponentActivity() {
         }
       runCatching { startActivity(homeIntent) }
     }
-    if (pkgToKill.isNotBlank()) {
-      killBlockedPackageInBackground(pkgToKill)
-    }
     finishAndRemoveTask()
-  }
-
-  private fun killBlockedPackageInBackground(targetPackage: String) {
-    val appContext = applicationContext
-    val handler = Handler(Looper.getMainLooper())
-    longArrayOf(350L, 900L).forEach { delayMs ->
-      handler.postDelayed(
-        {
-          runCatching {
-            val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            am?.killBackgroundProcesses(targetPackage)
-          }
-        },
-        delayMs,
-      )
-    }
   }
 
   companion object {

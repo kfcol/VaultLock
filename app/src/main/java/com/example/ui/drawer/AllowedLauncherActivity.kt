@@ -247,10 +247,10 @@ class AllowedLauncherActivity : ComponentActivity() {
     targetPackage: String?,
     onLaunched: () -> Unit = {},
   ) {
-    ScreenLockController.beginDrawerLaunchGrace(targetPackage = targetPackage, durationMs = 1800L)
+    ScreenLockController.beginDrawerLaunchGrace(targetPackage = targetPackage, durationMs = 2600L)
 
     fun startAndDeferFinish() {
-      ScreenLockController.beginDrawerLaunchGrace(targetPackage = targetPackage, durationMs = 1800L)
+      ScreenLockController.beginDrawerLaunchGrace(targetPackage = targetPackage, durationMs = 2600L)
       onLaunched()
       val started = runCatching {
         startActivity(intent)
