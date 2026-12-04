@@ -4,14 +4,23 @@ import android.content.Context
 import com.example.domain.ActiveLockState
 import com.example.domain.AppThemeOption
 import com.example.domain.FocusStatsCalculator
+import com.example.domain.LockEvaluator
 import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import com.example.domain.VaultLockBackupData
 import com.example.domain.formatDurationHuman
+import java.util.Calendar
+import java.util.TimeZone
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+data class DeactivateActiveResult(
+  val clearedLockNow: Boolean,
+  val deactivatedScheduleIds: List<Long>,
+  val remainingEnabledSchedules: List<ScheduleEntity>,
+)
 
 class VaultLockRepository(
   private val dao: VaultLockDao,
@@ -415,6 +424,64 @@ class VaultLockRepository(
       endReason = endReason,
       sourceEvent = LOG_SOURCE_USER_ACTION,
       nowMillis = nowMillis,
+    )
+  }
+
+  suspend fun deactivateCurrentlyActiveLocksAndSchedules(
+    endReason: String = "Deactivated Active",
+    nowMillis: Long = System.currentTimeMillis(),
+    timeZone: TimeZone = TimeZone.getDefault(),
+  ): DeactivateActiveResult {
+    val prefs = getPreferences()
+    val cal = Calendar.getInstance(timeZone).apply { timeInMillis = nowMillis }
+    val enabledSchedules = dao.getEnabledSchedules()
+    val activeSchedules =
+      enabledSchedules.filter { sched ->
+        LockEvaluator.isScheduleActiveAt(
+          schedule = sched,
+          calendar = cal,
+          allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+        )
+      }
+    val activeIds = activeSchedules.map { it.id }.toSet()
+    val remainingEnabled = enabledSchedules.filterNot { activeIds.contains(it.id) }
+
+    val hadLockNow = dao.getLockSession() != null
+    if (hadLockNow) {
+      dao.clearLockSession()
+      closeOpenLogSessionsLocked(
+        sessionType = LockLogSessionEntity.TYPE_LOCK_NOW,
+        scheduleId = null,
+        endReason = endReason,
+        sourceEvent = LOG_SOURCE_USER_ACTION,
+        nowMillis = nowMillis,
+      )
+    }
+
+    activeSchedules.forEach { sched ->
+      dao.setScheduleEnabled(sched.id, false, 0L)
+      closeOpenLogSessionsLocked(
+        sessionType = LockLogSessionEntity.TYPE_SCHEDULED,
+        scheduleId = sched.id,
+        endReason = endReason,
+        sourceEvent = LOG_SOURCE_USER_ACTION,
+        nowMillis = nowMillis,
+      )
+    }
+
+    // Close any remaining stale open sessions since no lock/schedule is currently active now
+    closeOpenLogSessionsLocked(
+      sessionType = null,
+      scheduleId = null,
+      endReason = endReason,
+      sourceEvent = LOG_SOURCE_USER_ACTION,
+      nowMillis = nowMillis,
+    )
+
+    return DeactivateActiveResult(
+      clearedLockNow = hadLockNow,
+      deactivatedScheduleIds = activeSchedules.map { it.id },
+      remainingEnabledSchedules = remainingEnabled,
     )
   }
 

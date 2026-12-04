@@ -127,6 +127,7 @@ class QuickLockMenuActivity : ComponentActivity() {
             finish()
           },
           onOpenDrawer = {
+            ScreenLockController.beginDrawerLaunchGrace(null, 1500L)
             startActivity(
               Intent(this, AllowedLauncherActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

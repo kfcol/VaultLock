@@ -444,4 +444,73 @@ class FocusStatsCalculatorTest {
 
     assertEquals(3 * 3_600_000L, merged7d["com.instagram.android"])
   }
+
+  @Test
+  fun `computeUsageFromEvents tracks concurrent visible PiP or split sessions via ACTIVITY_STOPPED and merges screen total`() {
+    val utc = TimeZone.getTimeZone("UTC")
+    val dayStart = utcMillis(2026, Calendar.DECEMBER, 3, hour = 0)
+    val dayEnd = dayStart + 4 * 3_600_000L
+
+    // YouTube starts at +10m, enters PiP (ACTIVITY_PAUSED / MOVE_TO_BACKGROUND without ACTIVITY_STOPPED) at +20m
+    // while Chess opens at +20m and runs until +50m (30m). Both close on SCREEN_NON_INTERACTIVE at +50m.
+    val events =
+      listOf(
+        com.example.domain.UsageEventRecord(
+          packageName = "com.google.android.youtube",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_FOREGROUND,
+          timeStamp = dayStart + 10 * 60_000L,
+          className = "WatchActivity",
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "com.google.android.youtube",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_BACKGROUND,
+          timeStamp = dayStart + 20 * 60_000L,
+          className = "WatchActivity",
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "com.chess",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_FOREGROUND,
+          timeStamp = dayStart + 20 * 60_000L,
+          className = "MainActivity",
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "com.chess",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_BACKGROUND,
+          timeStamp = dayStart + 50 * 60_000L,
+          className = "MainActivity",
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "com.chess",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_ACTIVITY_STOPPED,
+          timeStamp = dayStart + 50 * 60_000L,
+          className = "MainActivity",
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "com.google.android.youtube",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_ACTIVITY_STOPPED,
+          timeStamp = dayStart + 50 * 60_000L,
+          className = "WatchActivity",
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "android",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_SCREEN_NON_INTERACTIVE,
+          timeStamp = dayStart + 50 * 60_000L,
+        ),
+      )
+
+    val agg =
+      com.example.domain.UsageStatsTracker.computeUsageFromEvents(
+        events = events,
+        windowStart = dayStart,
+        windowEnd = dayEnd,
+        excludedPackages = setOf("android"),
+        timeZone = utc,
+      )
+
+    assertEquals(40 * 60_000L, agg.packageUsageMillis["com.google.android.youtube"])
+    assertEquals(30 * 60_000L, agg.packageUsageMillis["com.chess"])
+    // Wall-clock active screen total is 40m (non-overlapping union [10m..50m]), NOT 40m + 30m = 70m
+    assertEquals(40 * 60_000L, agg.mergedTotalMillis)
+    assertEquals(40 * 60_000L, agg.dailyTotalsMillis["2026-12-03"])
+  }
 }

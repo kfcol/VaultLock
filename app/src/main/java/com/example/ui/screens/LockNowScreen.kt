@@ -110,6 +110,7 @@ import com.example.domain.formatDurationHuman
 import com.example.domain.formatRemainingMillis
 import com.example.domain.formatTimestampAsTime
 import com.example.domain.resolveIs24Hour
+import com.example.service.ScreenLockController
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.AppListEditorDialog
@@ -653,6 +654,7 @@ fun LockNowScreen(
                   first = { btnMod ->
                     Button(
                       onClick = {
+                        ScreenLockController.beginDrawerLaunchGrace(null, 1500L)
                         context.startActivity(Intent(context, AllowedLauncherActivity::class.java))
                       },
                       modifier = btnMod.height(48.dp).testTag("open_drawer_button"),
@@ -788,6 +790,7 @@ fun LockNowScreen(
                   )
                   Button(
                     onClick = {
+                      ScreenLockController.beginDrawerLaunchGrace(null, 1500L)
                       context.startActivity(Intent(context, AllowedLauncherActivity::class.java))
                     },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -819,7 +822,7 @@ fun LockNowScreen(
                     ) {
                       Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                       Spacer(Modifier.width(8.dp))
-                      SingleLineFitText(text = "Deactivate All Locks (Password)")
+                      SingleLineFitText(text = "Deactivate Active Locks (Password)")
                     }
                   }
                 }
@@ -1229,9 +1232,9 @@ fun LockNowScreen(
           )
         LockScreenPasswordAction.DeactivateAll ->
           Triple(
-            "Deactivate All Locks",
-            "Enter your deactivation password to turn off all active locks and schedules.",
-            "Deactivate All",
+            "Deactivate Active Locks",
+            "Enter your deactivation password to turn off the current lock session and any currently active schedules. Upcoming schedules remain enabled.",
+            "Deactivate Active",
           )
         is LockScreenPasswordAction.UpdateList ->
           Triple(

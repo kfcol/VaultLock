@@ -762,12 +762,18 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       }
       cancelPreLockCountdown()
       ScreenLockController.setDeferredScheduleLockPending(false)
-      val enabledSchedules = repo.getEnabledSchedules()
-      enabledSchedules.forEach { ScreenLockController.cancelScheduleAlarm(app, it.id) }
-      repo.deactivateAllLocksAndSchedules(
-        endReason =
-          if (prefs.hasDeactivationPassword) "Deactivated with Password"
-          else "Deactivated All"
+      val result =
+        repo.deactivateCurrentlyActiveLocksAndSchedules(
+          endReason =
+            if (prefs.hasDeactivationPassword) "Deactivated Active with Password"
+            else "Deactivated Active"
+        )
+      result.deactivatedScheduleIds.forEach { ScreenLockController.cancelScheduleAlarm(app, it) }
+      ScreenLockController.syncScheduleAlarms(
+        context = app,
+        schedules = result.remainingEnabledSchedules,
+        lockAtScheduleStart = prefs.lockAtScheduleStart,
+        allowExtendedLockDuration = prefs.allowExtendedLockDuration,
       )
       ScreenLockController.syncKeyguardBiometricRestriction(
         context = app,
@@ -775,9 +781,16 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
       )
       LockSessionForegroundService.stop(app)
+      VaultLockAccessibilityService.requestFloatingButtonSync()
       refreshBoundaryClock()
       VaultLockWidgetUpdater.refreshAllAsync(app)
-      _messages.tryEmit("All active locks and schedules deactivated.")
+      _messages.tryEmit(
+        if (result.remainingEnabledSchedules.isNotEmpty()) {
+          "Active lock turned off. Upcoming schedules remain enabled."
+        } else {
+          "Active locks deactivated."
+        }
+      )
       onResult(null)
     }
   }

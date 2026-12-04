@@ -406,15 +406,15 @@ private fun BlockedAppPopupContent(
           ) {
             Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            SingleLineFitText(text = "Deactivate All Locks (Password)")
+            SingleLineFitText(text = "Deactivate Active Locks (Password)")
           }
         } else if (preferences.allowUnprotectedBlockedPopupDeactivate) {
           HoldToActionButton(
-            idleText = "Hold 2.5s to Deactivate All",
+            idleText = "Hold 2.5s to Deactivate Active",
             holdingText = "Keep holding to deactivate...",
             onCompleted = {
               scope.launch {
-                deactivateAllNow(app, preferences.disableFaceUnlockWhileLocked)
+                deactivateActiveNow(app, preferences)
                 onDeactivatedAll()
               }
             },
@@ -427,9 +427,10 @@ private fun BlockedAppPopupContent(
 
   if (showDeactivateDialog) {
     VerifyPasswordDialog(
-      title = "Deactivate All Locks",
-      subtitle = "Enter your deactivation password to stop all active blocks and schedules.",
-      confirmLabel = "Deactivate All",
+      title = "Deactivate Active Locks",
+      subtitle =
+        "Enter your deactivation password to stop currently active blocks or schedules. Upcoming schedules remain enabled.",
+      confirmLabel = "Deactivate Active",
       isDestructive = true,
       errorMessage = passwordError,
       isVerifying = isVerifying,
@@ -445,7 +446,7 @@ private fun BlockedAppPopupContent(
             isVerifying = false
             passwordError = "Incorrect deactivation password."
           } else {
-            deactivateAllNow(app, preferences.disableFaceUnlockWhileLocked)
+            deactivateActiveNow(app, preferences)
             isVerifying = false
             showDeactivateDialog = false
             onDeactivatedAll()
@@ -456,17 +457,32 @@ private fun BlockedAppPopupContent(
   }
 }
 
-private suspend fun deactivateAllNow(app: VaultLockApp, disableFaceUnlock: Boolean) {
+private suspend fun deactivateActiveNow(
+  app: VaultLockApp,
+  preferences: VaultLockPreferences,
+) {
   ScreenLockController.setDeferredScheduleLockPending(false)
-  app.repository.getEnabledSchedules().forEach {
-    ScreenLockController.cancelScheduleAlarm(app, it.id)
+  val result =
+    app.repository.deactivateCurrentlyActiveLocksAndSchedules(
+      endReason =
+        if (preferences.hasDeactivationPassword) "Deactivated Active with Password"
+        else "Deactivated Active"
+    )
+  result.deactivatedScheduleIds.forEach {
+    ScreenLockController.cancelScheduleAlarm(app, it)
   }
-  app.repository.deactivateAllLocksAndSchedules()
+  ScreenLockController.syncScheduleAlarms(
+    context = app,
+    schedules = result.remainingEnabledSchedules,
+    lockAtScheduleStart = preferences.lockAtScheduleStart,
+    allowExtendedLockDuration = preferences.allowExtendedLockDuration,
+  )
   ScreenLockController.syncKeyguardBiometricRestriction(
     context = app,
     lockActive = false,
-    disableFaceUnlock = disableFaceUnlock,
+    disableFaceUnlock = preferences.disableFaceUnlockWhileLocked,
   )
   LockSessionForegroundService.stop(app)
+  VaultLockAccessibilityService.requestFloatingButtonSync()
   VaultLockWidgetUpdater.refreshAllAsync(app)
 }

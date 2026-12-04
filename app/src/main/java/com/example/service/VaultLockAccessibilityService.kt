@@ -369,9 +369,10 @@ class VaultLockAccessibilityService : AccessibilityService() {
       ) ?: return
 
     val isMainOpen =
-      ScreenLockController.isMainActivityForeground ||
-        candidatePackage == this.packageName ||
-        hasVisiblePackageWindow(this.packageName)
+      ScreenLockController.isMainActivityForeground &&
+        !AllowedLauncherActivity.isDrawerVisible &&
+        !BlockedAppActivity.isVisible &&
+        !QuickLockMenuActivity.isVisible
     val isDeferredPending = ScreenLockController.isDeferredScheduleLockPending()
     if (
       cachedPrefs.delayScheduleLockUntilAppCloses &&
@@ -385,7 +386,19 @@ class VaultLockAccessibilityService : AccessibilityService() {
       }
       if (isDeferredPending) {
         refreshAlwaysAllowedIfNeeded(force = false)
-        if (cachedAlwaysAllowed.contains(candidatePackage) || ScreenLockController.isInDrawerLaunchGrace()) {
+        if (
+          cachedAlwaysAllowed.contains(candidatePackage) ||
+            ScreenLockController.isInDrawerLaunchGrace() ||
+            ScreenLockController.isSelfPackageExemptFromEnforcement(
+              ownPackageName = this.packageName,
+              candidatePackage = candidatePackage,
+              isMainActivityForeground = ScreenLockController.isMainActivityForeground,
+              isDrawerVisible = AllowedLauncherActivity.isDrawerVisible,
+              isBlockedPopupVisible = BlockedAppActivity.isVisible,
+              isQuickLockMenuVisible = QuickLockMenuActivity.isVisible,
+              triggerClassHint = triggerClassHint,
+            )
+        ) {
           return
         }
         val locked =
@@ -418,26 +431,19 @@ class VaultLockAccessibilityService : AccessibilityService() {
       ScreenLockController.setDeferredScheduleLockPending(false)
     }
 
-    // Always allow the Quick Allowed Apps Drawer, Blocked App popup, and Quick Lock popup,
-    // while keeping Allagí's MainActivity governed by the user's filter rules.
+    // Always allow the Quick Allowed Apps Drawer, Blocked App popup, Quick Lock popup, and
+    // own-package windows when MainActivity isn't foreground, while keeping MainActivity governed
+    // by the user's allowlist/blocklist rules.
     if (
-      candidatePackage == this.packageName &&
-        (AllowedLauncherActivity.isDrawerVisible ||
-          BlockedAppActivity.isVisible ||
-          QuickLockMenuActivity.isVisible ||
-          triggerClassHint == AllowedLauncherActivity::class.java.name ||
-          triggerClassHint == BlockedAppActivity::class.java.name ||
-          triggerClassHint == QuickLockMenuActivity::class.java.name)
-    ) {
-      return
-    }
-
-    // If TYPE_WINDOWS_CHANGED fires without an explicit app launch and only Allagí overlay/drawer
-    // teardown was observed while MainActivity isn't foreground, do not self-lock on our own package.
-    if (
-      candidatePackage == this.packageName &&
-        !ScreenLockController.isMainActivityForeground &&
-        isWindowsChangedNoise
+      ScreenLockController.isSelfPackageExemptFromEnforcement(
+        ownPackageName = this.packageName,
+        candidatePackage = candidatePackage,
+        isMainActivityForeground = ScreenLockController.isMainActivityForeground,
+        isDrawerVisible = AllowedLauncherActivity.isDrawerVisible,
+        isBlockedPopupVisible = BlockedAppActivity.isVisible,
+        isQuickLockMenuVisible = QuickLockMenuActivity.isVisible,
+        triggerClassHint = triggerClassHint,
+      )
     ) {
       return
     }
@@ -460,6 +466,19 @@ class VaultLockAccessibilityService : AccessibilityService() {
       }
 
       val scopePackages = cachedAllowedByScope[activeState.effectiveAllowlistScopeKey].orEmpty()
+      val isShadeFocused = isNotificationShadeFocused(triggerPackageHint)
+      if (
+        ScreenLockController.shouldSuppressForNotificationShade(
+          isNotificationShadeFocused = isShadeFocused,
+          candidatePackage = candidatePackage,
+          homePackages = cachedHomePackages,
+          hasVisibleAllowedOrDrawerWindow =
+            hasAnyVisibleAllowedOrDrawerWindow(scopePackages, activeState.isBlocklistMode),
+        )
+      ) {
+        return
+      }
+
       if (activeState.isBlocklistMode) {
         // Specific App Blocking (Negative lock): only apps in scopePackages are blocked
         if (!scopePackages.contains(candidatePackage)) {
@@ -470,11 +489,11 @@ class VaultLockAccessibilityService : AccessibilityService() {
         if (scopePackages.contains(candidatePackage)) {
           return
         }
-        // Protect against transient system/OEM sidebars, permission prompts, and sharesheets
-        // popping up on top of an allowed app window.
+        // Protect against transient system/OEM sidebars, notification banners, permission prompts,
+        // and sharesheets popping up on top of an allowed app or drawer window.
         if (
           isTransientOverlayPackage(candidatePackage) &&
-            hasAnyVisibleAllowedAppWindow(scopePackages, activeState.isBlocklistMode)
+            hasAnyVisibleAllowedOrDrawerWindow(scopePackages, activeState.isBlocklistMode)
         ) {
           return
         }
@@ -702,29 +721,51 @@ class VaultLockAccessibilityService : AccessibilityService() {
     }.getOrNull() ?: packageName
   }
 
-  private fun hasVisiblePackageWindow(packageName: String): Boolean {
-    return runCatching {
-        windows?.any { window ->
-          window.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
-            window.root?.packageName?.toString() == packageName
-        } == true
-      }
-      .getOrDefault(false)
-  }
-
-  private fun hasAnyVisibleAllowedAppWindow(
+  private fun hasAnyVisibleAllowedOrDrawerWindow(
     scopePackages: Set<String>,
     isBlocklistMode: Boolean,
   ): Boolean {
+    if (
+      AllowedLauncherActivity.isDrawerVisible ||
+        BlockedAppActivity.isVisible ||
+        QuickLockMenuActivity.isVisible
+    ) {
+      return true
+    }
     return runCatching {
         windows?.any { window ->
           if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) return@any false
           val pkg = window.root?.packageName?.toString() ?: return@any false
+          if (pkg == this.packageName && !ScreenLockController.isMainActivityForeground) {
+            return@any true
+          }
           if (isBlocklistMode) !scopePackages.contains(pkg)
           else scopePackages.contains(pkg) || cachedAlwaysAllowed.contains(pkg)
         } == true
       }
       .getOrDefault(false)
+  }
+
+  private fun isNotificationShadeFocused(triggerPackageHint: String?): Boolean {
+    val activeRoot = runCatching { rootInActiveWindow }.getOrNull()
+    val activeRootPkg = runCatching { activeRoot?.packageName?.toString() }.getOrNull()
+    if (!activeRootPkg.isNullOrBlank() && isTransientSystemShell(activeRootPkg)) {
+      return true
+    }
+    val hasFocusedSystemWindow =
+      runCatching {
+          windows?.any { window ->
+            (window.isFocused || window.isActive) &&
+              isTransientSystemShell(window.root?.packageName?.toString().orEmpty())
+          } == true
+        }
+        .getOrDefault(false)
+    if (hasFocusedSystemWindow) {
+      return true
+    }
+    return !triggerPackageHint.isNullOrBlank() &&
+      isTransientSystemShell(triggerPackageHint) &&
+      activeRootPkg == null
   }
 
   private fun resolveActiveAppPackage(
@@ -770,7 +811,11 @@ class VaultLockAccessibilityService : AccessibilityService() {
   }
 
   private fun isTransientSystemShell(pkg: String): Boolean =
-    pkg == "com.android.systemui" || pkg == "android"
+    pkg == "com.android.systemui" ||
+      pkg == "android" ||
+      pkg == "com.oplus.systemui" ||
+      pkg == "com.oplus.notificationmanager" ||
+      pkg == "com.coloros.notificationmanager"
 
   private fun isTransientOverlayPackage(pkg: String): Boolean =
     TRANSIENT_OVERLAY_PACKAGES.contains(pkg)
@@ -1156,7 +1201,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
   }
 
   private fun openAllowedDrawerFromFloatingButton() {
-    ScreenLockController.beginDrawerLaunchGrace(targetPackage = null, durationMs = 900L)
+    ScreenLockController.beginDrawerLaunchGrace(targetPackage = null, durationMs = 1800L)
     runCatching {
       startActivity(
         Intent(this, AllowedLauncherActivity::class.java).apply {
@@ -1223,6 +1268,9 @@ class VaultLockAccessibilityService : AccessibilityService() {
         "com.google.android.intentresolver",
         "com.oplus.smartsidebar",
         "com.coloros.smartsidebar",
+        "com.oplus.notificationmanager",
+        "com.coloros.notificationmanager",
+        "com.oplus.systemui",
         "com.samsung.android.app.cocktailbarservice",
         "com.google.android.gms",
       )

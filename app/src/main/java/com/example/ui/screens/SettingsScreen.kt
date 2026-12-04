@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SettingsSuggest
@@ -85,6 +86,7 @@ private enum class SettingsSearchDestination {
   UPDATES_SECTION,
   CHANGELOG,
   TUTORIAL,
+  PRIVACY_POLICY,
 }
 
 private data class SettingsSearchEntry(
@@ -315,6 +317,24 @@ private val SETTINGS_SEARCH_INDEX =
       icon = Icons.Filled.School,
       destination = SettingsSearchDestination.TUTORIAL,
     ),
+    SettingsSearchEntry(
+      id = "privacy_policy",
+      title = "Privacy Policy & Permission Disclosures",
+      locationLabel = "Privacy & Legal",
+      description = "100% offline processing, zero tracking, Accessibility & Usage disclosures",
+      keywords = "privacy policy data collection offline accessibility usage stats permissions disclosure",
+      icon = Icons.Filled.PrivacyTip,
+      destination = SettingsSearchDestination.PRIVACY_POLICY,
+    ),
+    SettingsSearchEntry(
+      id = "terms_of_use",
+      title = "Terms of Use & Legal Info",
+      locationLabel = "Privacy & Legal",
+      description = "Self-lock safety notice, emergency dialer rules & version details",
+      keywords = "terms of use conditions legal safety disclaimer license version about",
+      icon = Icons.Filled.PrivacyTip,
+      destination = SettingsSearchDestination.PRIVACY_POLICY,
+    ),
   )
 
 @Composable
@@ -328,6 +348,7 @@ fun SettingsScreen(
   onShowMessage: (String) -> Unit,
   onOpenSetup: () -> Unit,
   onOpenChangelog: () -> Unit,
+  onOpenPrivacyPolicy: () -> Unit,
   onReplayTutorial: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -519,6 +540,7 @@ fun SettingsScreen(
                   SettingsSearchDestination.ADVANCED -> onOpenAdvancedSettings(entry.id)
                   SettingsSearchDestination.SETUP -> onOpenSetup()
                   SettingsSearchDestination.CHANGELOG -> onOpenChangelog()
+                  SettingsSearchDestination.PRIVACY_POLICY -> onOpenPrivacyPolicy()
                   SettingsSearchDestination.TUTORIAL -> {
                     isSearchOpen = false
                     searchQuery = ""
@@ -779,6 +801,19 @@ fun SettingsScreen(
               )
             }
           }
+        }
+        // 6. Privacy Policy & Legal Card
+        item(key = "privacy_legal_card", contentType = "privacy_legal_card") {
+          SettingsNavigationCard(
+            icon = Icons.Filled.PrivacyTip,
+            iconTint = MaterialTheme.colorScheme.secondary,
+            title = "Privacy & Legal",
+            subtitle = "Privacy Policy, Accessibility & permission disclosures, data deletion & Terms",
+            summary = "100% offline • Zero ads, analytics, or external data sharing",
+            testTag = "open_privacy_policy_button",
+            onClick = onOpenPrivacyPolicy,
+            modifier = Modifier.animateItem(),
+          )
         }
       }
 

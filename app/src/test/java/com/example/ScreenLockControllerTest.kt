@@ -136,4 +136,89 @@ class ScreenLockControllerTest {
     assertFalse(ScreenLockController.isFloatingButtonTempHidden())
     assertFalse(ScreenLockController.floatingButtonTempHiddenFlow.value)
   }
+
+  @Test
+  fun `isSelfPackageExemptFromEnforcement exempts drawer and non-MainActivity windows while enforcing MainActivity`() {
+    val own = "com.aistudio.vaultlock.kpxwrm"
+    // Drawer, blocked popup, quick menu are always exempt even if triggerClassHint is missing (e.g. Dialog/WINDOWS_CHANGED)
+    assertTrue(
+      ScreenLockController.isSelfPackageExemptFromEnforcement(
+        ownPackageName = own,
+        candidatePackage = own,
+        isMainActivityForeground = true,
+        isDrawerVisible = true,
+        isBlockedPopupVisible = false,
+        isQuickLockMenuVisible = false,
+        triggerClassHint = null,
+      )
+    )
+    // Own-package transition when MainActivity is not foreground must not lock
+    assertTrue(
+      ScreenLockController.isSelfPackageExemptFromEnforcement(
+        ownPackageName = own,
+        candidatePackage = own,
+        isMainActivityForeground = false,
+        isDrawerVisible = false,
+        isBlockedPopupVisible = false,
+        isQuickLockMenuVisible = false,
+        triggerClassHint = null,
+      )
+    )
+    // Genuine MainActivity foreground opens ARE enforced when Allagí isn't in allowlist
+    assertFalse(
+      ScreenLockController.isSelfPackageExemptFromEnforcement(
+        ownPackageName = own,
+        candidatePackage = own,
+        isMainActivityForeground = true,
+        isDrawerVisible = false,
+        isBlockedPopupVisible = false,
+        isQuickLockMenuVisible = false,
+        triggerClassHint = "com.example.MainActivity",
+      )
+    )
+    // Other apps are never self-exempt
+    assertFalse(
+      ScreenLockController.isSelfPackageExemptFromEnforcement(
+        ownPackageName = own,
+        candidatePackage = "com.instagram.android",
+        isMainActivityForeground = false,
+        isDrawerVisible = true,
+        isBlockedPopupVisible = false,
+        isQuickLockMenuVisible = false,
+        triggerClassHint = null,
+      )
+    )
+  }
+
+  @Test
+  fun `shouldSuppressForNotificationShade suppresses accidental locks while shade is open without blocking Home Screen enforcement`() {
+    val homes = setOf("com.android.launcher", "com.oppo.launcher")
+    // Pulling down notification shade with allowed app or drawer behind it -> suppressed
+    assertTrue(
+      ScreenLockController.shouldSuppressForNotificationShade(
+        isNotificationShadeFocused = true,
+        candidatePackage = "com.android.launcher",
+        homePackages = homes,
+        hasVisibleAllowedOrDrawerWindow = true,
+      )
+    )
+    // Pulling down notification shade where OEM temporarily exposes launcher beneath -> suppressed
+    assertTrue(
+      ScreenLockController.shouldSuppressForNotificationShade(
+        isNotificationShadeFocused = true,
+        candidatePackage = "com.oppo.launcher",
+        homePackages = homes,
+        hasVisibleAllowedOrDrawerWindow = false,
+      )
+    )
+    // Once notification shade closes onto Home Screen -> NOT suppressed (locks normally)
+    assertFalse(
+      ScreenLockController.shouldSuppressForNotificationShade(
+        isNotificationShadeFocused = false,
+        candidatePackage = "com.android.launcher",
+        homePackages = homes,
+        hasVisibleAllowedOrDrawerWindow = false,
+      )
+    )
+  }
 }

@@ -123,6 +123,8 @@ class AllowedLauncherActivity : ComponentActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    isDrawerVisible = true
+    ScreenLockController.beginDrawerLaunchGrace(targetPackage = null, durationMs = 1500L)
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
 
@@ -161,6 +163,8 @@ class AllowedLauncherActivity : ComponentActivity() {
   }
 
   override fun onNewIntent(intent: Intent) {
+    isDrawerVisible = true
+    ScreenLockController.beginDrawerLaunchGrace(targetPackage = null, durationMs = 1500L)
     super.onNewIntent(intent)
     setIntent(intent)
     pendingFinishAfterLaunch = false
@@ -194,6 +198,7 @@ class AllowedLauncherActivity : ComponentActivity() {
   }
 
   override fun onDestroy() {
+    isDrawerVisible = false
     mainHandler.removeCallbacksAndMessages(null)
     super.onDestroy()
   }
@@ -218,7 +223,7 @@ class AllowedLauncherActivity : ComponentActivity() {
   }
 
   private fun finishAfterDeactivation() {
-    Toast.makeText(this, "All locks and schedules deactivated", Toast.LENGTH_SHORT).show()
+    Toast.makeText(this, "Active locks deactivated", Toast.LENGTH_SHORT).show()
     val km = getSystemService(KeyguardManager::class.java)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && km?.isKeyguardLocked == true) {
       km.requestDismissKeyguard(
@@ -724,7 +729,7 @@ private fun AllowedDrawerContent(
               ) {
                 Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.size(8.dp))
-                SingleLineFitText("Deactivate All Locks & Schedules")
+                SingleLineFitText("Deactivate Active Locks")
               }
             }
           }
@@ -1151,10 +1156,10 @@ private fun AllowedDrawerContent(
 
   if (showDeactivateDialog) {
     VerifyPasswordDialog(
-      title = "Deactivate All Locks",
+      title = "Deactivate Active Locks",
       subtitle =
-        "Enter your deactivation password to turn off all active locks and disable active schedules so you can use the phone normally.",
-      confirmLabel = "Deactivate All",
+        "Enter your deactivation password to turn off the current lock session and any currently active schedules. Upcoming schedules stay enabled.",
+      confirmLabel = "Deactivate Active",
       isDestructive = true,
       errorMessage = deactivateError,
       isVerifying = isVerifying,
@@ -1171,15 +1176,25 @@ private fun AllowedDrawerContent(
             isVerifying = false
             return@launch
           }
-          val enabledSchedules = app.repository.getEnabledSchedules()
-          enabledSchedules.forEach { ScreenLockController.cancelScheduleAlarm(app, it.id) }
-          app.repository.deactivateAllLocksAndSchedules()
+          ScreenLockController.setDeferredScheduleLockPending(false)
+          val result =
+            app.repository.deactivateCurrentlyActiveLocksAndSchedules(
+              endReason = "Deactivated Active with Password"
+            )
+          result.deactivatedScheduleIds.forEach { ScreenLockController.cancelScheduleAlarm(app, it) }
+          ScreenLockController.syncScheduleAlarms(
+            context = app,
+            schedules = result.remainingEnabledSchedules,
+            lockAtScheduleStart = preferences.lockAtScheduleStart,
+            allowExtendedLockDuration = preferences.allowExtendedLockDuration,
+          )
           ScreenLockController.syncKeyguardBiometricRestriction(
             context = app,
             lockActive = false,
             disableFaceUnlock = preferences.disableFaceUnlockWhileLocked,
           )
           LockSessionForegroundService.stop(app)
+          VaultLockAccessibilityService.requestFloatingButtonSync()
           VaultLockWidgetUpdater.refreshAllAsync(app)
           isVerifying = false
           showDeactivateDialog = false

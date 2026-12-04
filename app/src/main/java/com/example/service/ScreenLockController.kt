@@ -14,6 +14,9 @@ import com.example.domain.LockEvaluator
 import com.example.domain.PermissionStatusHelper
 import com.example.receiver.BootAndAlarmReceiver
 import com.example.receiver.VaultLockDeviceAdminReceiver
+import com.example.ui.drawer.AllowedLauncherActivity
+import com.example.ui.drawer.BlockedAppActivity
+import com.example.ui.widget.QuickLockMenuActivity
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -33,6 +36,42 @@ object ScreenLockController {
     floatingButtonTempHiddenFlowMutable.asStateFlow()
 
   @Volatile var isMainActivityForeground: Boolean = false
+
+  fun isSelfPackageExemptFromEnforcement(
+    ownPackageName: String,
+    candidatePackage: String,
+    isMainActivityForeground: Boolean,
+    isDrawerVisible: Boolean,
+    isBlockedPopupVisible: Boolean,
+    isQuickLockMenuVisible: Boolean,
+    triggerClassHint: String?,
+  ): Boolean {
+    if (candidatePackage != ownPackageName) return false
+    if (isDrawerVisible || isBlockedPopupVisible || isQuickLockMenuVisible) return true
+    if (
+      triggerClassHint == AllowedLauncherActivity::class.java.name ||
+        triggerClassHint == BlockedAppActivity::class.java.name ||
+        triggerClassHint == QuickLockMenuActivity::class.java.name
+    ) {
+      return true
+    }
+    // Only Allagí's MainActivity obeys the user's allowlist/blocklist rules; whenever MainActivity
+    // is not foreground, own-package windows belong to the drawer, blocked popup, or quick menu.
+    return !isMainActivityForeground
+  }
+
+  fun shouldSuppressForNotificationShade(
+    isNotificationShadeFocused: Boolean,
+    candidatePackage: String,
+    homePackages: Set<String>,
+    hasVisibleAllowedOrDrawerWindow: Boolean,
+  ): Boolean {
+    if (!isNotificationShadeFocused) return false
+    if (hasVisibleAllowedOrDrawerWindow) return true
+    // While pulling down or interacting with the system Notification Shade over an allowed app
+    // or drawer, some launchers expose a background window beneath the shade overlay.
+    return homePackages.contains(candidatePackage)
+  }
 
   fun isFloatingButtonTempHidden(): Boolean = floatingButtonTempHiddenFlowMutable.value
 

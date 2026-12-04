@@ -90,6 +90,7 @@ import com.example.ui.screens.ChangelogScreen
 import com.example.ui.screens.CosmeticsSettingsScreen
 import com.example.ui.screens.DrawerOrganizerScreen
 import com.example.ui.screens.LockNowScreen
+import com.example.ui.screens.PrivacyPolicyScreen
 import com.example.ui.screens.SchedulesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SetupScreen
@@ -119,6 +120,7 @@ const val ROUTE_ADVANCED_SETTINGS = "advanced_settings"
 const val ROUTE_LOCK_EVENT_LOG = "lock_event_log"
 const val ROUTE_DRAWER_ORGANIZER = "drawer_organizer"
 const val ROUTE_CHANGELOG = "changelog"
+const val ROUTE_PRIVACY_POLICY = "privacy_policy"
 
 private data class NavDestinationItem(
   val route: String,
@@ -384,6 +386,7 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
           ROUTE_SETUP,
           ROUTE_DRAWER_ORGANIZER,
           ROUTE_CHANGELOG,
+          ROUTE_PRIVACY_POLICY,
           ROUTE_COSMETICS_SETTINGS,
           ROUTE_ADVANCED_SETTINGS,
           ROUTE_LOCK_EVENT_LOG,
@@ -642,6 +645,9 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onOpenChangelog = {
                 navController.navigate(ROUTE_CHANGELOG) { launchSingleTop = true }
               },
+              onOpenPrivacyPolicy = {
+                navController.navigate(ROUTE_PRIVACY_POLICY) { launchSingleTop = true }
+              },
               onReplayTutorial = { showTutorialWalkthrough = true },
             )
           }
@@ -764,6 +770,9 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
           }
           composable(ROUTE_CHANGELOG) {
             ChangelogScreen(onBack = { navController.popBackStack() })
+          }
+          composable(ROUTE_PRIVACY_POLICY) {
+            PrivacyPolicyScreen(onBack = { navController.popBackStack() })
           }
         }
       }

@@ -250,9 +250,9 @@ class LockSessionForegroundService : Service() {
       title = "Allagí Active • ${formatRemainingMillis(remaining)} left"
       subtitle =
         if (state.isBlocklistMode) {
-          "Specific App Blocking • Tap for blocked list or Deactivate All"
+          "Specific App Blocking • Tap for blocked list or Deactivate"
         } else {
-          "Tap for Allowed Apps or use Deactivate All"
+          "Tap for Allowed Apps or use Deactivate"
         }
     } else if (state.activeSchedule != null) {
       val sched = state.activeSchedule
@@ -266,9 +266,9 @@ class LockSessionForegroundService : Service() {
       title = "$label Active • $untilText"
       subtitle =
         if (state.isBlocklistMode) {
-          "Specific App Blocking • Tap for blocked list or Deactivate All"
+          "Specific App Blocking • Tap for blocked list or Deactivate"
         } else {
-          "Tap for Allowed Apps or use Deactivate All"
+          "Tap for Allowed Apps or use Deactivate"
         }
     } else {
       title = "Allagí Guard Running"
@@ -292,7 +292,7 @@ class LockSessionForegroundService : Service() {
       )
       .addAction(
         android.R.drawable.ic_lock_idle_lock,
-        "Deactivate All",
+        "Deactivate",
         deactivatePendingIntent,
       )
       .build()

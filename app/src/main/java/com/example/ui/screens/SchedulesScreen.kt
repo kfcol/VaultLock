@@ -302,7 +302,7 @@ fun SchedulesScreen(
             ) {
               Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(Modifier.size(8.dp))
-              SingleLineFitText(text = "Deactivate All Active Locks (Password)")
+              SingleLineFitText(text = "Deactivate Active Locks (Password)")
             }
           }
         }
@@ -549,9 +549,9 @@ fun SchedulesScreen(
           )
         SchedulePasswordGate.DeactivateAll ->
           Triple(
-            "Deactivate All Locks",
-            "Enter your deactivation password to stop all active Lock Now sessions and disable all active schedules.",
-            "Deactivate All",
+            "Deactivate Active Locks",
+            "Enter your deactivation password to stop the current Lock Now session and any currently active schedules. Upcoming schedules stay enabled.",
+            "Deactivate Active",
           )
       }
 
