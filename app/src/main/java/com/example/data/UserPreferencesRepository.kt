@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.AppThemeOption
+import com.example.domain.CustomThemePalette
 import com.example.domain.DEFAULT_LOCK_DURATION_PRESETS
 import com.example.domain.DeactivationPasswordHelper
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
@@ -91,6 +92,7 @@ data class VaultLockPreferences(
   val allowExtendedLockDuration: Boolean = false,
   val appTheme: AppThemeOption = AppThemeOption.DEFAULT,
   val followSystemTheme: Boolean = true,
+  val customThemePalette: CustomThemePalette = CustomThemePalette.DEFAULT,
   val guardAndroidSettings: Boolean = false,
   val preLockDelaySeconds: Int = 10,
   val customDurationPresets: List<Int> = DEFAULT_LOCK_DURATION_PRESETS,
@@ -130,6 +132,7 @@ class UserPreferencesRepository(private val context: Context) {
     val ALLOW_EXTENDED_LOCK_DURATION = booleanPreferencesKey("allow_extended_lock_duration")
     val APP_THEME = stringPreferencesKey("app_theme")
     val FOLLOW_SYSTEM_THEME = booleanPreferencesKey("follow_system_theme")
+    val CUSTOM_THEME_PALETTE = stringPreferencesKey("custom_theme_palette")
     val GUARD_ANDROID_SETTINGS = booleanPreferencesKey("guard_android_settings")
     val PRE_LOCK_DELAY_SECONDS = intPreferencesKey("pre_lock_delay_seconds")
     val CUSTOM_DURATION_PRESETS = stringPreferencesKey("custom_duration_presets")
@@ -183,6 +186,7 @@ class UserPreferencesRepository(private val context: Context) {
         allowExtendedLockDuration = prefs[Keys.ALLOW_EXTENDED_LOCK_DURATION] ?: false,
         appTheme = AppThemeOption.fromStorageKey(prefs[Keys.APP_THEME]),
         followSystemTheme = prefs[Keys.FOLLOW_SYSTEM_THEME] ?: true,
+        customThemePalette = CustomThemePalette.fromStorageString(prefs[Keys.CUSTOM_THEME_PALETTE]),
         guardAndroidSettings = prefs[Keys.GUARD_ANDROID_SETTINGS] ?: false,
         preLockDelaySeconds = (prefs[Keys.PRE_LOCK_DELAY_SECONDS] ?: 10).coerceIn(0, 60),
         customDurationPresets = parsedPresets,
@@ -254,6 +258,12 @@ class UserPreferencesRepository(private val context: Context) {
 
   suspend fun setFollowSystemTheme(enabled: Boolean) {
     context.vaultLockDataStore.edit { it[Keys.FOLLOW_SYSTEM_THEME] = enabled }
+  }
+
+  suspend fun setCustomThemePalette(palette: CustomThemePalette) {
+    context.vaultLockDataStore.edit {
+      it[Keys.CUSTOM_THEME_PALETTE] = palette.sanitized().toStorageString()
+    }
   }
 
   suspend fun setGuardAndroidSettings(enabled: Boolean) {
@@ -409,6 +419,7 @@ class UserPreferencesRepository(private val context: Context) {
       prefs[Keys.ALLOW_EXTENDED_LOCK_DURATION] = restored.allowExtendedLockDuration
       prefs[Keys.APP_THEME] = restored.appTheme.storageKey
       prefs[Keys.FOLLOW_SYSTEM_THEME] = restored.followSystemTheme
+      prefs[Keys.CUSTOM_THEME_PALETTE] = restored.customThemePalette.sanitized().toStorageString()
       prefs[Keys.GUARD_ANDROID_SETTINGS] = restored.guardAndroidSettings
       prefs[Keys.PRE_LOCK_DELAY_SECONDS] = restored.preLockDelaySeconds.coerceIn(0, 60)
       prefs[Keys.CUSTOM_DURATION_PRESETS] = sanitized.joinToString(",")

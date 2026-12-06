@@ -265,10 +265,10 @@ private val SETTINGS_SEARCH_INDEX =
     ),
     SettingsSearchEntry(
       id = "app_theme",
-      title = "App Theme (Light, Dark, Bedtime, AMOLED)",
+      title = "App Theme (Red & Black, Custom Palette & More)",
       locationLabel = "Cosmetics",
-      description = "Switch between 5 color themes or follow system Light / Dark",
-      keywords = "theme dark light warm bedtime amoled auto switch colors",
+      description = "Switch between 7 themes including Red & Black and Custom color palette, or follow system",
+      keywords = "theme dark light warm bedtime amoled red black crimson custom palette color picker auto switch colors",
       icon = Icons.Filled.Palette,
       destination = SettingsSearchDestination.COSMETICS,
     ),

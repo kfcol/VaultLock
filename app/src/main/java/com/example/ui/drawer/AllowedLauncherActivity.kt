@@ -146,6 +146,7 @@ class AllowedLauncherActivity : ComponentActivity() {
       VaultLockTheme(
         appTheme = prefs.appTheme,
         followSystemTheme = prefs.followSystemTheme,
+        customThemePalette = prefs.customThemePalette,
       ) {
         AllowedDrawerContent(
           app = app,

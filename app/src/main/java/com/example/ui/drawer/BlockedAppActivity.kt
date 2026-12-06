@@ -93,6 +93,7 @@ class BlockedAppActivity : ComponentActivity() {
       VaultLockTheme(
         appTheme = prefs.appTheme,
         followSystemTheme = prefs.followSystemTheme,
+        customThemePalette = prefs.customThemePalette,
       ) {
         BlockedAppPopupContent(
           app = app,

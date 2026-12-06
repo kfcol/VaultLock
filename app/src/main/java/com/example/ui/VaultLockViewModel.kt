@@ -27,6 +27,7 @@ import com.example.data.VaultLockRepository
 import com.example.domain.ActiveLockState
 import com.example.domain.AlwaysAllowedPackages
 import com.example.domain.AppThemeOption
+import com.example.domain.CustomThemePalette
 import com.example.domain.BackupManager
 import com.example.domain.DEFAULT_LOCK_DURATION_PRESETS
 import com.example.domain.DEFAULT_QUICK_LOCK_DURATION_MINUTES
@@ -1787,6 +1788,16 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   fun setFollowSystemTheme(enabled: Boolean) {
     viewModelScope.launch {
       repo.setFollowSystemTheme(enabled)
+    }
+  }
+
+  fun setCustomThemePalette(palette: CustomThemePalette, activateCustomTheme: Boolean = true) {
+    viewModelScope.launch {
+      repo.setCustomThemePalette(palette.sanitized())
+      if (activateCustomTheme) {
+        repo.setAppTheme(AppThemeOption.CUSTOM)
+        repo.setFollowSystemTheme(false)
+      }
     }
   }
 

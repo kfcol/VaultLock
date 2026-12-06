@@ -164,6 +164,7 @@ fun AppListEditorDialog(
   var showSystemApps by remember { mutableStateOf(false) }
   var showSelectedOnly by remember { mutableStateOf(false) }
   var sortMode by remember { mutableStateOf(AppListSortMode.ALPHABETICAL) }
+  var showListTypesHelp by remember { mutableStateOf(false) }
 
   val accentColor by
     animateColorAsState(
@@ -261,9 +262,19 @@ fun AppListEditorDialog(
               )
             }
           }
-          IconButton(onClick = onDismiss) {
-            Icon(Icons.Filled.Close, contentDescription = "Close")
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            ListTypesHelpIconButton(
+              onClick = { showListTypesHelp = true },
+              testTag = "list_editor_help_button",
+            )
+            IconButton(onClick = onDismiss) {
+              Icon(Icons.Filled.Close, contentDescription = "Close")
+            }
           }
+        }
+
+        if (showListTypesHelp) {
+          ListTypesHelpDialog(onDismiss = { showListTypesHelp = false })
         }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

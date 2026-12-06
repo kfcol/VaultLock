@@ -103,6 +103,7 @@ class WidgetConfigureActivity : ComponentActivity() {
       VaultLockTheme(
         appTheme = prefs.appTheme,
         followSystemTheme = prefs.followSystemTheme,
+        customThemePalette = prefs.customThemePalette,
       ) {
         if (prefsOrNull == null) {
           Scaffold(

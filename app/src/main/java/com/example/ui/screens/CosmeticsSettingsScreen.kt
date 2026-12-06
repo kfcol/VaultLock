@@ -6,10 +6,12 @@ import android.content.ComponentName
 import android.graphics.drawable.Icon
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Timer
@@ -71,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.DrawerSortMode
 import com.example.domain.AppThemeOption
+import com.example.domain.CustomThemePalette
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
 import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import com.example.domain.formatDurationCompact
@@ -78,6 +82,8 @@ import com.example.domain.formatDurationHuman
 import com.example.service.VaultLockTileService
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AdaptiveButtonRow
+import com.example.ui.components.CustomThemeEditorDialog
+import com.example.ui.components.PaletteMiniDots
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.AmoledBg
@@ -86,6 +92,8 @@ import com.example.ui.theme.ClassicLightBg
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueDark
 import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.RedBlackBg
+import com.example.ui.theme.RedBlackCrimson
 import com.example.ui.theme.WarmBedtimeAmber
 import com.example.ui.theme.WarmBedtimeBg
 import com.example.ui.widget.CompactLockWidgetProvider
@@ -102,6 +110,7 @@ fun CosmeticsSettingsScreen(
   onOpenDrawerOrganizer: () -> Unit,
   onSetAppTheme: (AppThemeOption) -> Unit,
   onSetFollowSystemTheme: (Boolean) -> Unit,
+  onSetCustomThemePalette: (CustomThemePalette) -> Unit = {},
   onAddCustomDurationPreset: (Int) -> Unit,
   onRemoveCustomDurationPreset: (Int) -> Unit,
   onResetCustomDurationPresets: () -> Unit,
@@ -113,6 +122,7 @@ fun CosmeticsSettingsScreen(
   val context = LocalContext.current
   val appTheme = uiState.preferences.appTheme
   val followSystemTheme = uiState.preferences.followSystemTheme
+  val customPalette = uiState.preferences.customThemePalette
   val systemInDark = isSystemInDarkTheme()
   val sortMode = uiState.preferences.drawerSortMode
   val folderCount = uiState.drawerFolders.size
@@ -127,6 +137,7 @@ fun CosmeticsSettingsScreen(
     }
 
   var showAddPresetDialog by remember { mutableStateOf(false) }
+  var showCustomThemeEditor by remember { mutableStateOf(false) }
   var modifiedSettings by remember { mutableStateOf(false) }
   val listState = rememberLazyListState()
   var highlightedId by remember { mutableStateOf<String?>(null) }
@@ -385,11 +396,26 @@ fun CosmeticsSettingsScreen(
                     AppThemeOption.DARK -> ClassicDarkBg to Color(0xFF60A5FA)
                     AppThemeOption.WARM_BEDTIME -> WarmBedtimeBg to WarmBedtimeAmber
                     AppThemeOption.AMOLED -> AmoledBg to ElectricBlue
+                    AppThemeOption.RED_BLACK -> RedBlackBg to RedBlackCrimson
+                    AppThemeOption.CUSTOM ->
+                      Color(customPalette.backgroundArgb) to Color(customPalette.primaryArgb)
+                  }
+                val checkTint =
+                  if (option == AppThemeOption.CUSTOM &&
+                      CustomThemePalette.relativeLuminance(customPalette.primaryArgb) >= 0.45
+                  ) {
+                    Color(0xFF0F172A)
+                  } else {
+                    Color.White
                   }
                 Surface(
                   onClick = {
                     modifiedSettings = true
-                    onSetAppTheme(option)
+                    if (option == AppThemeOption.CUSTOM && isSelected) {
+                      showCustomThemeEditor = true
+                    } else {
+                      onSetAppTheme(option)
+                    }
                   },
                   shape = RoundedCornerShape(14.dp),
                   color =
@@ -415,7 +441,17 @@ fun CosmeticsSettingsScreen(
                       modifier =
                         Modifier.size(28.dp)
                           .clip(CircleShape)
-                          .background(bgColor),
+                          .background(bgColor)
+                          .border(
+                            width = if (option == AppThemeOption.RED_BLACK) 1.5.dp else 1.dp,
+                            color =
+                              when (option) {
+                                AppThemeOption.RED_BLACK -> RedBlackCrimson.copy(alpha = 0.75f)
+                                AppThemeOption.CUSTOM -> Color(customPalette.secondaryArgb)
+                                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                              },
+                            shape = CircleShape,
+                          ),
                     ) {
                       Box(
                         modifier =
@@ -427,7 +463,7 @@ fun CosmeticsSettingsScreen(
                         Icon(
                           imageVector = Icons.Filled.Check,
                           contentDescription = null,
-                          tint = Color.White,
+                          tint = checkTint,
                           modifier = Modifier.size(13.dp),
                         )
                       }
@@ -447,6 +483,50 @@ fun CosmeticsSettingsScreen(
                         if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                  }
+                }
+              }
+            }
+
+            AnimatedVisibility(visible = !followSystemTheme && appTheme == AppThemeOption.CUSTOM) {
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Column(
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.weight(1f).padding(end = 10.dp),
+                  ) {
+                    Text(
+                      text =
+                        if (customPalette.isDark) "Your Custom Palette • Dark"
+                        else "Your Custom Palette • Light",
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.SemiBold,
+                      color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    PaletteMiniDots(palette = customPalette, dotSizeDp = 14f)
+                  }
+                  FilledTonalButton(
+                    onClick = { showCustomThemeEditor = true },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("edit_custom_theme_palette_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.Edit,
+                      contentDescription = null,
+                      modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.size(6.dp))
+                    SingleLineFitText(text = "Edit Colors")
                   }
                 }
               }
@@ -693,6 +773,18 @@ fun CosmeticsSettingsScreen(
         modifiedSettings = true
         onAddCustomDurationPreset(mins)
         showAddPresetDialog = false
+      },
+    )
+  }
+
+  if (showCustomThemeEditor) {
+    CustomThemeEditorDialog(
+      initialPalette = customPalette,
+      onDismiss = { showCustomThemeEditor = false },
+      onSave = { updatedPalette ->
+        modifiedSettings = true
+        onSetCustomThemePalette(updatedPalette)
+        showCustomThemeEditor = false
       },
     )
   }

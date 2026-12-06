@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import com.example.domain.ActiveLockState
 import com.example.domain.AppThemeOption
+import com.example.domain.CustomThemePalette
 import com.example.domain.FocusStatsCalculator
 import com.example.domain.LockEvaluator
 import com.example.domain.STANDARD_MAX_DURATION_MINUTES
@@ -968,6 +969,9 @@ class VaultLockRepository(
   suspend fun setAppTheme(theme: AppThemeOption) = prefsRepo.setAppTheme(theme)
 
   suspend fun setFollowSystemTheme(enabled: Boolean) = prefsRepo.setFollowSystemTheme(enabled)
+
+  suspend fun setCustomThemePalette(palette: CustomThemePalette) =
+    prefsRepo.setCustomThemePalette(palette)
 
   suspend fun setGuardAndroidSettings(enabled: Boolean) = prefsRepo.setGuardAndroidSettings(enabled)
 

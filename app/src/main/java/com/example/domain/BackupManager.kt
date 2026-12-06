@@ -51,6 +51,7 @@ object BackupManager {
         put("allowExtendedLockDuration", data.preferences.allowExtendedLockDuration)
         put("appTheme", data.preferences.appTheme.storageKey)
         put("followSystemTheme", data.preferences.followSystemTheme)
+        put("customThemePalette", data.preferences.customThemePalette.toStorageString())
         put("guardAndroidSettings", data.preferences.guardAndroidSettings)
         put("preLockDelaySeconds", data.preferences.preLockDelaySeconds)
         put("warnZeroAllowedApps", data.preferences.warnZeroAllowedApps)
@@ -233,6 +234,11 @@ object BackupManager {
             if (prefsObj.has("appTheme")) prefsObj.optString("appTheme") else null
           ),
         followSystemTheme = prefsObj.optBoolean("followSystemTheme", true),
+        customThemePalette =
+          CustomThemePalette.fromStorageString(
+            if (prefsObj.has("customThemePalette")) prefsObj.optString("customThemePalette")
+            else null
+          ),
         guardAndroidSettings = prefsObj.optBoolean("guardAndroidSettings", false),
         preLockDelaySeconds = prefsObj.optInt("preLockDelaySeconds", 10).coerceIn(0, 60),
         customDurationPresets = parsedPresets,

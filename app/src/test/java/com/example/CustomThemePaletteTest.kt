@@ -1,0 +1,167 @@
+package com.example
+
+import androidx.compose.ui.graphics.toArgb
+import com.example.data.VaultLockPreferences
+import com.example.domain.AppThemeOption
+import com.example.domain.BackupManager
+import com.example.domain.CustomThemePalette
+import com.example.domain.VaultLockBackupData
+import com.example.ui.theme.buildCustomColorScheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class CustomThemePaletteTest {
+
+  @Test
+  fun appThemeOptionResolvesRedBlackAndCustomKeys() {
+    assertEquals(AppThemeOption.RED_BLACK, AppThemeOption.fromStorageKey("red_black"))
+    assertEquals(AppThemeOption.CUSTOM, AppThemeOption.fromStorageKey("custom"))
+    assertEquals(AppThemeOption.DEFAULT, AppThemeOption.fromStorageKey("nonexistent"))
+  }
+
+  @Test
+  fun paletteSerializationSanitizesAlphaAndRoundTrips() {
+    val raw =
+      CustomThemePalette(
+        primaryArgb = 0x12E61938,
+        secondaryArgb = 0x002CE59B,
+        tertiaryArgb = 0x80FFB020.toInt(),
+        backgroundArgb = 0x00060506,
+        surfaceArgb = 0x55170F12,
+      )
+    val encoded = raw.toStorageString()
+    assertEquals("#E61938,#2CE59B,#FFB020,#060506,#170F12", encoded)
+
+    val decoded = CustomThemePalette.fromStorageString(encoded)
+    assertEquals(0xFFE61938.toInt(), decoded.primaryArgb)
+    assertEquals(0xFF2CE59B.toInt(), decoded.secondaryArgb)
+    assertEquals(0xFFFFB020.toInt(), decoded.tertiaryArgb)
+    assertEquals(0xFF060506.toInt(), decoded.backgroundArgb)
+    assertEquals(0xFF170F12.toInt(), decoded.surfaceArgb)
+  }
+
+  @Test
+  fun parseHexRgbSupportsShortFullAndArgbFormats() {
+    assertEquals(0xFFFF00AA.toInt(), CustomThemePalette.parseHexRgb("#f0a"))
+    assertEquals(0xFF112233.toInt(), CustomThemePalette.parseHexRgb("112233"))
+    assertEquals(0xFF112233.toInt(), CustomThemePalette.parseHexRgb("#112233"))
+    assertEquals(0xFF445566.toInt(), CustomThemePalette.parseHexRgb("#80445566"))
+    assertNull(CustomThemePalette.parseHexRgb("#12"))
+    assertNull(CustomThemePalette.parseHexRgb("#ZZZZZZ"))
+    assertNull(CustomThemePalette.parseHexRgb(""))
+  }
+
+  @Test
+  fun hsvRoundTripMatchesOriginalRgb() {
+    val samples =
+      listOf(
+        0xFFE61938.toInt(),
+        0xFF8B5CF6.toInt(),
+        0xFF2CE59B.toInt(),
+        0xFFF59E0B.toInt(),
+        0xFF000000.toInt(),
+        0xFFFFFFFF.toInt(),
+      )
+    samples.forEach { argb ->
+      val (h, s, v) = CustomThemePalette.argbToHsv(argb)
+      val roundTripped = CustomThemePalette.hsvToArgb(h, s, v)
+      assertEquals("Mismatch for ${CustomThemePalette.formatHexRgb(argb)}", argb, roundTripped)
+    }
+  }
+
+  @Test
+  fun customColorSchemeMaintainsReadableTextContrastForDarkAndLightPalettes() {
+    val darkPalette =
+      CustomThemePalette(
+        primaryArgb = 0xFFE61938.toInt(),
+        secondaryArgb = 0xFF2CE59B.toInt(),
+        tertiaryArgb = 0xFFF59E0B.toInt(),
+        backgroundArgb = 0xFF060506.toInt(),
+        surfaceArgb = 0xFF150E11.toInt(),
+      )
+    assertTrue(darkPalette.isDark)
+    val darkScheme = buildCustomColorScheme(darkPalette)
+    assertTrue(
+      CustomThemePalette.contrastRatio(darkScheme.background.toArgb(), darkScheme.onBackground.toArgb()) >= 4.5
+    )
+    assertTrue(
+      CustomThemePalette.contrastRatio(darkScheme.surface.toArgb(), darkScheme.onSurface.toArgb()) >= 4.5
+    )
+    assertTrue(
+      CustomThemePalette.contrastRatio(darkScheme.primary.toArgb(), darkScheme.onPrimary.toArgb()) >= 4.5
+    )
+    assertTrue(
+      CustomThemePalette.contrastRatio(
+        darkScheme.primaryContainer.toArgb(),
+        darkScheme.onPrimaryContainer.toArgb(),
+      ) >= 4.5
+    )
+
+    val lightPalette =
+      CustomThemePalette(
+        primaryArgb = 0xFF0284C7.toInt(),
+        secondaryArgb = 0xFF10B981.toInt(),
+        tertiaryArgb = 0xFFD97706.toInt(),
+        backgroundArgb = 0xFFFFF5F8.toInt(),
+        surfaceArgb = 0xFFFFFFFF.toInt(),
+      )
+    assertFalse(lightPalette.isDark)
+    val lightScheme = buildCustomColorScheme(lightPalette)
+    assertTrue(
+      CustomThemePalette.contrastRatio(lightScheme.background.toArgb(), lightScheme.onBackground.toArgb()) >= 4.5
+    )
+    assertTrue(
+      CustomThemePalette.contrastRatio(lightScheme.surface.toArgb(), lightScheme.onSurface.toArgb()) >= 4.5
+    )
+    assertTrue(
+      CustomThemePalette.contrastRatio(
+        lightScheme.primaryContainer.toArgb(),
+        lightScheme.onPrimaryContainer.toArgb(),
+      ) >= 4.5
+    )
+  }
+
+  @Test
+  fun backupManagerRoundTripsCustomThemePalette() {
+    val customPalette =
+      CustomThemePalette(
+        primaryArgb = 0xFF06B6D4.toInt(),
+        secondaryArgb = 0xFFF472B6.toInt(),
+        tertiaryArgb = 0xFFFACC15.toInt(),
+        backgroundArgb = 0xFF051018.toInt(),
+        surfaceArgb = 0xFF0D1D2B.toInt(),
+      )
+    val backup =
+      VaultLockBackupData(
+        exportedAtMillis = 1_700_000_000_000L,
+        preferences =
+          VaultLockPreferences(
+            appTheme = AppThemeOption.CUSTOM,
+            followSystemTheme = false,
+            customThemePalette = customPalette,
+          ),
+        appLists = emptyList(),
+        schedules = emptyList(),
+        allowedApps = emptyList(),
+        drawerFolders = emptyList(),
+        drawerAppConfigs = emptyList(),
+        lockDayStats = emptyList(),
+      )
+
+    val json = BackupManager.serializeToJson(backup)
+    val parsed = BackupManager.parseFromJson(json).getOrNull()
+    assertNotNull(parsed)
+    assertEquals(AppThemeOption.CUSTOM, parsed!!.preferences.appTheme)
+    assertFalse(parsed.preferences.followSystemTheme)
+    assertEquals(customPalette, parsed.preferences.customThemePalette)
+  }
+}

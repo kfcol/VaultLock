@@ -179,7 +179,8 @@ class MainActivity : ComponentActivity() {
         app.repository.preferencesFlow.collectAsStateWithLifecycle(
           initialValue = VaultLockPreferences()
         )
-      val isDark = resolveIsDarkTheme(prefs.appTheme, prefs.followSystemTheme)
+      val isDark =
+        resolveIsDarkTheme(prefs.appTheme, prefs.followSystemTheme, prefs.customThemePalette)
       DisposableEffect(isDark) {
         enableEdgeToEdge(
           statusBarStyle =
@@ -198,6 +199,7 @@ class MainActivity : ComponentActivity() {
       VaultLockTheme(
         appTheme = prefs.appTheme,
         followSystemTheme = prefs.followSystemTheme,
+        customThemePalette = prefs.customThemePalette,
       ) {
         VaultLockRoot()
       }
@@ -670,6 +672,7 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onOpenDrawerOrganizer = { openDrawerOrganizerScreen(null, null) },
               onSetAppTheme = viewModel::setAppTheme,
               onSetFollowSystemTheme = viewModel::setFollowSystemTheme,
+              onSetCustomThemePalette = { palette -> viewModel.setCustomThemePalette(palette) },
               onAddCustomDurationPreset = viewModel::addCustomDurationPreset,
               onRemoveCustomDurationPreset = viewModel::removeCustomDurationPreset,
               onResetCustomDurationPresets = viewModel::resetCustomDurationPresets,

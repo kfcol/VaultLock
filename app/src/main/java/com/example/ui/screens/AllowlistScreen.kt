@@ -62,6 +62,8 @@ import com.example.data.AppListEntity
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AppListEditorDialog
 import com.example.ui.components.BackToTopButton
+import com.example.ui.components.ListTypesHelpDialog
+import com.example.ui.components.ListTypesHelpIconButton
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
@@ -105,6 +107,7 @@ fun AllowlistScreen(
   modifier: Modifier = Modifier,
 ) {
   var showCreateDialog by remember { mutableStateOf(false) }
+  var showListTypesHelp by remember { mutableStateOf(false) }
   var editingList by remember { mutableStateOf<AppListEntity?>(null) }
   var pendingDeleteConfirm by remember { mutableStateOf<AppListEntity?>(null) }
   var passwordGate by remember { mutableStateOf<ListsPasswordGate?>(null) }
@@ -153,28 +156,42 @@ fun AllowlistScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         item(contentType = "header") {
-          Row(
+          Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
               Text(
                 text = "Lists",
                 style = MaterialTheme.typography.displaySmall,
                 color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
               )
-              Text(
-                text =
-                  "Create reusable Allowlists and Blocklists for Lock Now and Schedules. Star a list to make it your default.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                StatusPill(
+                  text =
+                    "${uiState.appLists.size} ${if (uiState.appLists.size == 1) "list" else "lists"}",
+                  containerColor = MaterialTheme.colorScheme.primaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                ListTypesHelpIconButton(
+                  onClick = { showListTypesHelp = true },
+                  testTag = "lists_help_button",
+                )
+              }
             }
-            StatusPill(
-              text = "${uiState.appLists.size} ${if (uiState.appLists.size == 1) "list" else "lists"}",
-              containerColor = MaterialTheme.colorScheme.primaryContainer,
-              contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            Text(
+              text =
+                "Create reusable Allowlists and Blocklists for Lock Now and Schedules. Star a list to make it your default.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
         }
@@ -406,6 +423,10 @@ fun AllowlistScreen(
         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
       )
     }
+  }
+
+  if (showListTypesHelp) {
+    ListTypesHelpDialog(onDismiss = { showListTypesHelp = false })
   }
 
   if (showCreateDialog) {
