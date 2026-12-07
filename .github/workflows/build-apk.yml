@@ -1,4 +1,5 @@
 name: Build Allagi APK
+run-name: "Allagi v2.1.0 — ${{ github.event.head_commit.message || github.ref_name }}"
 
 on:
   push:
@@ -11,6 +12,20 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
+
+      - name: Read app version from Gradle
+        run: |
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          VERSION_CODE="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | head -n 1)"
+          if [ -z "$VERSION_NAME" ] || [ -z "$VERSION_CODE" ]; then
+            echo "::error::Failed to parse versionName or versionCode from app/build.gradle.kts"
+            exit 1
+          fi
+          APK_FILENAME="Allagi-v${VERSION_NAME}-debug.apk"
+          echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "APK_FILENAME=${APK_FILENAME}" >> "$GITHUB_ENV"
+          echo "Detected Allagi v${VERSION_NAME} (versionCode ${VERSION_CODE})"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -61,10 +76,35 @@ jobs:
       - name: Run unit tests and build debug APK
         run: gradle :app:testDebugUnitTest :app:assembleDebug
 
-      - name: Upload APK artifact
+      - name: Stage versioned APK
+        run: |
+          mkdir -p dist
+          SOURCE_APK="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$SOURCE_APK" ]; then
+            echo "::error::Expected APK not found at $SOURCE_APK"
+            exit 1
+          fi
+          cp "$SOURCE_APK" "dist/${APK_FILENAME}"
+          ls -lh "dist/${APK_FILENAME}"
+
+      - name: Upload versioned APK artifact
         uses: actions/upload-artifact@v6
         with:
-          name: Allagi-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: Allagi-v${{ env.VERSION_NAME }}-debug-apk
+          path: dist/${{ env.APK_FILENAME }}
           if-no-files-found: error
           retention-days: 30
+
+      - name: Write workflow build summary
+        run: |
+          {
+            echo "## Allagí v${VERSION_NAME} (Build ${VERSION_CODE})"
+            echo ""
+            echo "| Field | Value |"
+            echo "| :--- | :--- |"
+            echo "| **Version** | \`v${VERSION_NAME}\` (versionCode \`${VERSION_CODE}\`) |"
+            echo "| **APK File** | \`${APK_FILENAME}\` |"
+            echo "| **Artifact** | \`Allagi-v${VERSION_NAME}-debug-apk\` |"
+            echo "| **Branch / Ref** | \`${GITHUB_REF_NAME}\` |"
+            echo "| **Commit** | \`${GITHUB_SHA::7}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"

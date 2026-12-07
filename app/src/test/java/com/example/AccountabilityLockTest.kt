@@ -8,6 +8,7 @@ import com.example.domain.AccountabilityCooldownState
 import com.example.domain.AccountabilityLockPolicy
 import com.example.domain.AccountabilityPasswordHelper
 import com.example.domain.ActiveLockState
+import com.example.domain.CooldownTimeUnit
 import com.example.domain.RequiredPasswordKind
 import com.example.domain.Weekday
 import org.junit.Assert.assertEquals
@@ -323,19 +324,33 @@ class AccountabilityLockTest {
 
   @Test
   fun `custom cooldown config enforces monotonic bounds repeating cap and clock-jump safety`() {
-    // Hard ceiling clamps absurd values to 300s (5m) and keeps tier1 <= tier2 <= max
+    // Hard ceiling clamps absurd values to 86,400s (24h) and keeps tier1 <= tier2 <= max
     val clamped =
       AccountabilityCooldownConfig(
         enabled = true,
         freeAttempts = 99,
         tier1Seconds = 200,
         tier2Seconds = 120,
-        maxSeconds = 9999,
+        maxSeconds = 200_000,
       ).sanitized()
     assertEquals(10, clamped.freeAttempts)
-    assertEquals(300, clamped.maxSeconds)
+    assertEquals(86_400, clamped.maxSeconds)
     assertEquals(120, clamped.tier2Seconds)
     assertEquals(120, clamped.tier1Seconds)
+
+    // Minimum floor is 1 second
+    val minClamped =
+      AccountabilityCooldownConfig(
+        enabled = true,
+        freeAttempts = -3,
+        tier1Seconds = 0,
+        tier2Seconds = 0,
+        maxSeconds = 0,
+      ).sanitized()
+    assertEquals(0, minClamped.freeAttempts)
+    assertEquals(1, minClamped.tier1Seconds)
+    assertEquals(1, minClamped.tier2Seconds)
+    assertEquals(1, minClamped.maxSeconds)
 
     // Custom repeating progression: 2 free tries, then 3x 10s, 2x 30s, and 45s repeating forever
     val custom =
@@ -371,5 +386,24 @@ class AccountabilityLockTest {
     assertEquals(0, delay)
     assertEquals(0, stateAfterDisabled.consecutiveFailures)
     assertEquals(0L, stateAfterDisabled.lockedUntilMillis)
+  }
+
+  @Test
+  fun `cooldown duration formatting and unit conversion handle seconds minutes and 24h cap`() {
+    assertEquals("45s", AccountabilityCooldownConfig.formatCooldownDuration(45))
+    assertEquals("2m", AccountabilityCooldownConfig.formatCooldownDuration(120))
+    assertEquals("1h", AccountabilityCooldownConfig.formatCooldownDuration(3_600))
+    assertEquals("1h 30m 5s", AccountabilityCooldownConfig.formatCooldownDuration(5_405))
+    assertEquals("24h", AccountabilityCooldownConfig.formatCooldownDuration(86_400))
+
+    assertEquals(2 to CooldownTimeUnit.HOURS, AccountabilityCooldownConfig.decomposeToUnit(7_200))
+    assertEquals(5 to CooldownTimeUnit.MINUTES, AccountabilityCooldownConfig.decomposeToUnit(300))
+    assertEquals(75 to CooldownTimeUnit.SECONDS, AccountabilityCooldownConfig.decomposeToUnit(75))
+
+    assertEquals(1, AccountabilityCooldownConfig.toClampedSeconds(0, CooldownTimeUnit.SECONDS))
+    assertEquals(3_600, AccountabilityCooldownConfig.toClampedSeconds(60, CooldownTimeUnit.MINUTES))
+    assertEquals(86_400, AccountabilityCooldownConfig.toClampedSeconds(48, CooldownTimeUnit.HOURS))
+    assertEquals(86_400, AccountabilityCooldownConfig.toClampedSeconds(9_999, CooldownTimeUnit.MINUTES))
+    assertEquals(86_400, AccountabilityCooldownConfig.toClampedSeconds(999_999, CooldownTimeUnit.SECONDS))
   }
 }

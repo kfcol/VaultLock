@@ -117,6 +117,10 @@ data class VaultLockPreferences(
   val usageBaselineWindowDays: Int = 14,
   val usageTrackingResetAtMillis: Long = 0L,
   val statsExcludedPackages: Set<String> = emptySet(),
+  val statsUsageRangeDays: Int = 7,
+  val statsChartDays: Int = 7,
+  val themedAppIconEnabled: Boolean = false,
+  val customAppIconKey: String? = null,
   val accountabilityLockEnabled: Boolean = false,
   val hasAccountabilityPassword: Boolean = false,
   val appAccountabilityLockEnabled: Boolean = false,
@@ -188,6 +192,10 @@ class UserPreferencesRepository(private val context: Context) {
     val USAGE_BASELINE_WINDOW_DAYS = intPreferencesKey("usage_baseline_window_days")
     val USAGE_TRACKING_RESET_AT_MILLIS = longPreferencesKey("usage_tracking_reset_at_millis")
     val STATS_EXCLUDED_PACKAGES = stringSetPreferencesKey("stats_excluded_packages")
+    val STATS_USAGE_RANGE_DAYS = intPreferencesKey("stats_usage_range_days")
+    val STATS_CHART_DAYS = intPreferencesKey("stats_chart_days")
+    val THEMED_APP_ICON_ENABLED = booleanPreferencesKey("themed_app_icon_enabled")
+    val CUSTOM_APP_ICON_KEY = stringPreferencesKey("custom_app_icon_key")
     val ACCOUNTABILITY_LOCK_ENABLED = booleanPreferencesKey("accountability_lock_enabled")
     val ACCOUNTABILITY_PASSWORD_SALT = stringPreferencesKey("accountability_password_salt")
     val ACCOUNTABILITY_PASSWORD_HASH = stringPreferencesKey("accountability_password_hash")
@@ -277,6 +285,10 @@ class UserPreferencesRepository(private val context: Context) {
         usageTrackingResetAtMillis =
           (prefs[Keys.USAGE_TRACKING_RESET_AT_MILLIS] ?: 0L).coerceAtLeast(0L),
         statsExcludedPackages = sanitizePackageSet(prefs[Keys.STATS_EXCLUDED_PACKAGES].orEmpty()),
+        statsUsageRangeDays = sanitizeStatsUsageRangeDays(prefs[Keys.STATS_USAGE_RANGE_DAYS] ?: 7),
+        statsChartDays = sanitizeStatsChartDays(prefs[Keys.STATS_CHART_DAYS] ?: 7),
+        themedAppIconEnabled = prefs[Keys.THEMED_APP_ICON_ENABLED] ?: false,
+        customAppIconKey = sanitizeCustomAppIconKey(prefs[Keys.CUSTOM_APP_ICON_KEY]),
         accountabilityLockEnabled = accMasterEnabled,
         hasAccountabilityPassword = hasAccPassword,
         appAccountabilityLockEnabled = rawAppAcc,
@@ -368,6 +380,33 @@ class UserPreferencesRepository(private val context: Context) {
   suspend fun setCustomThemePalette(palette: CustomThemePalette) {
     context.vaultLockDataStore.edit {
       it[Keys.CUSTOM_THEME_PALETTE] = palette.sanitized().toStorageString()
+    }
+  }
+
+  suspend fun setThemedAppIconEnabled(enabled: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.THEMED_APP_ICON_ENABLED] = enabled }
+  }
+
+  suspend fun setCustomAppIconKey(key: String?) {
+    val clean = sanitizeCustomAppIconKey(key)
+    context.vaultLockDataStore.edit {
+      if (clean == null) {
+        it.remove(Keys.CUSTOM_APP_ICON_KEY)
+      } else {
+        it[Keys.CUSTOM_APP_ICON_KEY] = clean
+      }
+    }
+  }
+
+  suspend fun setStatsUsageRangeDays(days: Int) {
+    context.vaultLockDataStore.edit {
+      it[Keys.STATS_USAGE_RANGE_DAYS] = sanitizeStatsUsageRangeDays(days)
+    }
+  }
+
+  suspend fun setStatsChartDays(days: Int) {
+    context.vaultLockDataStore.edit {
+      it[Keys.STATS_CHART_DAYS] = sanitizeStatsChartDays(days)
     }
   }
 
@@ -583,6 +622,15 @@ class UserPreferencesRepository(private val context: Context) {
         prefs.remove(Keys.STATS_EXCLUDED_PACKAGES)
       } else {
         prefs[Keys.STATS_EXCLUDED_PACKAGES] = sanitizedExcludedStats
+      }
+      prefs[Keys.STATS_USAGE_RANGE_DAYS] = sanitizeStatsUsageRangeDays(restored.statsUsageRangeDays)
+      prefs[Keys.STATS_CHART_DAYS] = sanitizeStatsChartDays(restored.statsChartDays)
+      prefs[Keys.THEMED_APP_ICON_ENABLED] = restored.themedAppIconEnabled
+      val cleanIconKey = sanitizeCustomAppIconKey(restored.customAppIconKey)
+      if (cleanIconKey == null) {
+        prefs.remove(Keys.CUSTOM_APP_ICON_KEY)
+      } else {
+        prefs[Keys.CUSTOM_APP_ICON_KEY] = cleanIconKey
       }
       prefs[Keys.HAS_SEEN_TUTORIAL_PROMPT] = true
       prefs[Keys.HAS_CONFIGURED_INITIAL_ENFORCEMENT] = true
@@ -833,5 +881,20 @@ class UserPreferencesRepository(private val context: Context) {
 
     fun sanitizePackageSet(packages: Iterable<String>): Set<String> =
       packages.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+
+    fun sanitizeStatsUsageRangeDays(days: Int): Int =
+      when (days) {
+        1, 7, 30 -> days
+        else -> 7
+      }
+
+    fun sanitizeStatsChartDays(days: Int): Int =
+      when (days) {
+        7, 14 -> days
+        else -> 7
+      }
+
+    fun sanitizeCustomAppIconKey(key: String?): String? =
+      com.example.domain.AppIconPreset.fromStorageKey(key?.trim())?.storageKey
   }
 }

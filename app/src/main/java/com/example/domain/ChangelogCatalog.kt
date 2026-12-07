@@ -12,21 +12,51 @@ object ChangelogCatalog {
   val entries: List<ChangelogEntry> =
     listOf(
       ChangelogEntry(
-        versionLabel = "v2.0.0",
+        versionLabel = "v2.1.0",
         dateLabel = "Dec 6, 2026",
-        title = "Accountability Lock, Custom Themes, Swipe Navigation & Stats Filtering",
+        title = "Themed App Icons, Custom 24h Cooldowns, Change Log Search & UX Polish",
         isLatest = true,
         highlights =
           listOf(
-            "Added Accountability Lock (off by default as a compact toggle card in Advanced Settings that opens a dedicated password-gated screen — no dropdown) with full-disclosure checkbox warnings, a separate one-way salted PBKDF2-hashed password, and customizable wrong-attempt cooldowns (default 15s / 30s / 60s, persisted across restarts) capped at a repeating maximum delay (hard 5-minute ceiling).",
-            "Choose between mutually exclusive App Accountability Lock (locks the entire app and all of Advanced Settings whenever opened) or Schedule Accountability Lock (protects tagged schedules and their linked app lists anytime to turn off, edit, or delete), with default-on toggles to pause/override the regular Deactivation Password.",
-            "Under Schedule Accountability Lock, Advanced Settings stays accessible for safe preferences while the dedicated Accountability Lock page and any bypassable toggle (Multi-Day off, Guard Settings off, Face Unlock off, Auto-Lock off, Wait-until-close on, Emergency/Keyboards on) require the Accountability Password anytime. Device Setup and JSON backup imports require the password in both modes, and exported backups stay clean.",
-            "Added swipeable sideways navigation across all 5 main tabs (with bottom bar tap fallback) that automatically resets off-screen pages to the top when switching, plus Back-to-Top arrows in Cosmetics and Advanced Settings and collapsible Notification Drawer & App Theme sections.",
-            "Included Allagí itself in Screen Time & Apps stats with a new Tracked Apps filter screen to exclude specific apps (all included by default), event-accurate usage tracking, Red & Black theme, 5-slot Custom Theme palette editor with starter presets, in-app Privacy Policy & Legal screen, List Types help guide, schedule delete confirmation, and a fix for curved-corner text clipping in settings rows.",
+            "Added \"Match App Icon to Theme\" inside Cosmetics → App Theme (off by default) with 22 bundled adaptive launcher icons covering all built-in themes, all 8 Custom starter presets, high-contrast Black & White / White & Black classics, and 6 extra color combos — plus automatic nearest-color matching when using a Custom palette.",
+            "Renamed the \"Warm Bedtime\" theme to \"Warm\" and \"Red & Black\" to \"Sith\" (existing theme choices are preserved automatically).",
+            "Upgraded Accountability Lock: Save/Update Password now stays disabled until both password entries match and meet the 4-character minimum (plus the current password when editing an existing one). The settings card is now clickable even while Accountability Lock is off so you can set, change, or remove your password anytime while other controls remain grayed out.",
+            "Replaced preset-only chips under Custom cooldown delays with typed numeric inputs plus a Sec / Min / Hr selector per tier, capped at a 24-hour repeating maximum delay.",
+            "Streamlined the Accountability Lock enable warning dialog to focus strictly on lockout risks, and added a concise ? help button explaining how App Lock and Schedule Lock work.",
+            "Fixed protruding sharp right-side corners on the home screen \"Ready to Enforce\" hero card so the radial glow clips cleanly inside its rounded outline.",
+            "Made Stats timeframe selections (Today / 7 Days / 30 Days screen time window and 7d / 14d daily lock activity chart) persist across app restarts and backups.",
+            "Defaulted collapsible drawers in Cosmetics and Drawer Layout to start collapsed on every visit with smoother height & rotating-chevron animations and zero header height jitter.",
+            "Upgraded the Change Log with a search bar, floating Scroll-to-Top button, retroactive semantic version numbers from v0.1.0 through v2.1.0, full pre-rebrand history, and release dates.",
           ),
       ),
       ChangelogEntry(
-        versionLabel = "Update 17",
+        versionLabel = "v2.0.0",
+        dateLabel = "Dec 6, 2026",
+        title = "Accountability Lock, Custom Themes, Swipe Navigation & Stats Filtering",
+        isLatest = false,
+        highlights =
+          listOf(
+            "Added Accountability Lock (off by default as a compact toggle card in Advanced Settings that opens a dedicated password-gated screen — no dropdown) with full-disclosure checkbox warnings, a separate one-way salted PBKDF2-hashed password, and customizable wrong-attempt cooldowns (default 15s / 30s / 60s, persisted across restarts) capped at a repeating maximum delay.",
+            "Choose between mutually exclusive App Accountability Lock (locks the entire app and all of Advanced Settings whenever opened) or Schedule Accountability Lock (protects tagged schedules and their linked app lists anytime to turn off, edit, or delete), with default-on toggles to pause/override the regular Deactivation Password.",
+            "Under Schedule Accountability Lock, Advanced Settings stays accessible for safe preferences while the dedicated Accountability Lock page and any bypassable toggle (Multi-Day off, Guard Settings off, Face Unlock off, Auto-Lock off, Wait-until-close on, Emergency/Keyboards on) require the Accountability Password anytime. Device Setup and JSON backup imports require the password in both modes, and exported backups stay clean.",
+            "Added swipeable sideways navigation across all 5 main tabs (with bottom bar tap fallback) that automatically resets off-screen pages to the top when switching, plus Back-to-Top arrows in Cosmetics and Advanced Settings and collapsible Notification Drawer & App Theme sections.",
+            "Included Allagí itself in Screen Time & Apps stats with a new Tracked Apps filter screen to exclude specific apps (all included by default), event-accurate usage tracking, Sith (originally Red & Black) theme, 5-slot Custom Theme palette editor with starter presets, in-app Privacy Policy & Legal screen, List Types help guide, schedule delete confirmation, and a fix for curved-corner text clipping in settings rows.",
+          ),
+      ),
+      ChangelogEntry(
+        versionLabel = "v1.13.0",
+        dateLabel = "Dec 2026",
+        title = "Lock Event Log & Trigger Timeline",
+        isLatest = false,
+        highlights =
+          listOf(
+            "Added the Lock Event Log inside Advanced Settings recording the last 10 lock sessions with exact timestamps and a per-trigger forensic timeline.",
+            "Logs which app or system action triggered each screen lock or app block, along with enforcement action, schedule/Lock Now source, and session end reason.",
+            "Added expandable session details and one-tap log clearing (protected when Accountability Lock is enabled in later releases).",
+          ),
+      ),
+      ChangelogEntry(
+        versionLabel = "v1.12.0",
         dateLabel = "Dec 1, 2026",
         title = "UI Polish, Floating Button Controls & Update Preservation",
         isLatest = false,
@@ -40,7 +70,7 @@ object ChangelogCatalog {
           ),
       ),
       ChangelogEntry(
-        versionLabel = "Update 16",
+        versionLabel = "v1.11.1",
         dateLabel = "Dec 1, 2026",
         title = "Blocklist Floating Button Fix, Active Schedule Guard & Popup Background Stop",
         isLatest = false,
@@ -52,7 +82,7 @@ object ChangelogCatalog {
           ),
       ),
       ChangelogEntry(
-        versionLabel = "Update 15",
+        versionLabel = "v1.11.0",
         dateLabel = "Dec 1, 2026",
         title = "Silent Blocklist Kill, Floating Drawer Button & Schedule Handover",
         isLatest = false,
@@ -66,7 +96,7 @@ object ChangelogCatalog {
           ),
       ),
       ChangelogEntry(
-        versionLabel = "Update 14",
+        versionLabel = "v1.10.1",
         dateLabel = "Nov 30, 2026",
         title = "Blocklist Popup Default & Simple Home Return",
         isLatest = false,
@@ -77,7 +107,7 @@ object ChangelogCatalog {
           ),
       ),
       ChangelogEntry(
-        versionLabel = "Update 13",
+        versionLabel = "v1.10.0",
         dateLabel = "Nov 30, 2026",
         title = "Silent Blocklist Mode, Multi-Day Schedules & Biometric Fix",
         isLatest = false,
@@ -89,7 +119,7 @@ object ChangelogCatalog {
           ),
       ),
       ChangelogEntry(
-        versionLabel = "Update 12",
+        versionLabel = "v1.9.0",
         dateLabel = "Nov 29, 2026",
         title = "Drawer Stability, Active Schedule Password & Per-List Layouts",
         isLatest = false,
@@ -101,7 +131,7 @@ object ChangelogCatalog {
           ),
       ),
       ChangelogEntry(
-        versionLabel = "Update 11",
+        versionLabel = "v1.8.0",
         dateLabel = "Nov 29, 2026",
         title = "Named Allowlists & Blocklists, Default List & Setup Rules",
         isLatest = false,
@@ -113,7 +143,7 @@ object ChangelogCatalog {
           ),
       ),
       ChangelogEntry(
-        versionLabel = "Update 10",
+        versionLabel = "v1.7.1",
         dateLabel = "Nov 28, 2026",
         title = "Seamless Updates & Deferred Schedule Lock",
         isLatest = false,
@@ -125,7 +155,7 @@ object ChangelogCatalog {
           ),
       ),
       ChangelogEntry(
-        versionLabel = "Update 9",
+        versionLabel = "v1.7.0",
         dateLabel = "Nov 28, 2026",
         title = "Stats Tracker, Specific App Blocking & Face Unlock Guard",
         isLatest = false,
@@ -139,7 +169,7 @@ object ChangelogCatalog {
           ),
       ),
       ChangelogEntry(
-        versionLabel = "Update 8",
+        versionLabel = "v1.6.0",
         dateLabel = "Nov 27, 2026",
         title = "Widgets, Quick Tile, Safety Warnings & Backups",
         isLatest = false,
@@ -148,11 +178,11 @@ object ChangelogCatalog {
             "Added Android Quick Settings tile and 1×1 Compact & 3×1 Bar Home Screen Widgets that support either one-tap preset durations or a quick popup menu.",
             "Added Zero Allowed Apps confirmation warning (with 'Do not show again' checkbox & Settings toggle) that ignores pre-allowed exemptions and warns when Emergency Calls & Keyboards is off.",
             "Pre-Allowed Emergency Calls & Keyboards is now ON by default and cleanly integrated into Advanced Settings; removed the persistent allowlist warning popup.",
-            "Added Pre-Lock Countdown Delay (10s default), Extend Active Lock (+15m / +1h / +1d), Guard Android Settings toggle, Per-Schedule App Profiles, customizable Quick Lock Presets, clickable Advanced Settings shortcut in Custom duration, Warm Bedtime & AMOLED themes, smooth transitions, and full JSON Backup & Restore.",
+            "Added Pre-Lock Countdown Delay (10s default), Extend Active Lock (+15m / +1h / +1d), Guard Android Settings toggle, Per-Schedule App Profiles, customizable Quick Lock Presets, clickable Advanced Settings shortcut in Custom duration, Warm (originally Warm Bedtime) & AMOLED themes, smooth transitions, and full JSON Backup & Restore.",
           ),
       ),
       ChangelogEntry(
-        versionLabel = "Update 7",
+        versionLabel = "v1.5.0",
         dateLabel = "Nov 27, 2026",
         title = "Custom Duration Picker & App Themes",
         isLatest = false,
@@ -165,7 +195,7 @@ object ChangelogCatalog {
           ),
       ),
       ChangelogEntry(
-        versionLabel = "Update 6",
+        versionLabel = "v1.4.0",
         dateLabel = "Nov 27, 2026",
         title = "Advanced Settings, Multi-Day Locks & Package Inspector",
         isLatest = false,
@@ -178,9 +208,10 @@ object ChangelogCatalog {
           ),
       ),
       ChangelogEntry(
-        versionLabel = "Update 5",
+        versionLabel = "v1.3.0",
         dateLabel = "Nov 27, 2026",
         title = "Custom Duration Input, Smarter Setup & Tutorial",
+        isLatest = false,
         highlights =
           listOf(
             "Tap either the large lock duration number or the fine-adjustment number between + and - on the Lock screen to type any exact duration directly.",
@@ -190,9 +221,10 @@ object ChangelogCatalog {
           ),
       ),
       ChangelogEntry(
-        versionLabel = "Update 4",
+        versionLabel = "v1.2.0",
         dateLabel = "Nov 26, 2026",
         title = "Notification Drawer Customization",
+        isLatest = false,
         highlights =
           listOf(
             "Rearrange the display order of allowed apps in Settings -> Notification Drawer Layout.",
@@ -202,9 +234,10 @@ object ChangelogCatalog {
           ),
       ),
       ChangelogEntry(
-        versionLabel = "Update 3",
+        versionLabel = "v1.1.1",
         dateLabel = "Nov 2026",
         title = "First-Lock Safety Review",
+        isLatest = false,
         highlights =
           listOf(
             "Added a mandatory safety confirmation dialog the very first time you activate Lock Now or enable a schedule.",
@@ -213,9 +246,10 @@ object ChangelogCatalog {
           ),
       ),
       ChangelogEntry(
-        versionLabel = "Update 2",
+        versionLabel = "v1.1.0",
         dateLabel = "Nov 2026",
         title = "Zero Pre-Allowed Defaults & Separate Setup Tab",
+        isLatest = false,
         highlights =
           listOf(
             "Removed all pre-allowed system exceptions on fresh install so zero apps are bypassed automatically.",
@@ -224,16 +258,67 @@ object ChangelogCatalog {
           ),
       ),
       ChangelogEntry(
-        versionLabel = "Update 1",
+        versionLabel = "v1.0.0",
         dateLabel = "Nov 2026",
         title = "Allagí Rebrand & Deactivation Password",
+        isLatest = false,
         highlights =
           listOf(
-            "Renamed the app to Allagí with a cleaner minimalist electric-blue padlock launcher icon.",
+            "Renamed the app from VaultLock to Allagí with a cleaner minimalist electric-blue padlock launcher icon.",
             "Added a Deactivation Password option to disable all active locks and schedules from the notification drawer or app.",
             "Protected active locks and schedules from being turned off or having password settings altered without entering the password.",
             "Improved menu smoothness and screen-unlock lock enforcement reliability.",
           ),
       ),
+      ChangelogEntry(
+        versionLabel = "v0.2.0",
+        dateLabel = "Nov 2026",
+        title = "Pre-Schedule Reminder Notifications",
+        isLatest = false,
+        highlights =
+          listOf(
+            "Added optional pre-schedule reminder notifications (Room DB v2) to warn you minutes before a recurring lock window begins.",
+            "Scheduled reminder alarms automatically alongside schedule start and end boundaries.",
+          ),
+      ),
+      ChangelogEntry(
+        versionLabel = "v0.1.0",
+        dateLabel = "Nov 2026",
+        title = "Initial VaultLock Build",
+        isLatest = false,
+        highlights =
+          listOf(
+            "Built the core offline screen-locking engine using Android Accessibility Service and Device Admin fallback (with Home-first screen locking).",
+            "Added one-time Lock Now countdown sessions, hold-to-cancel emergency stop, and recurring weekday & overnight schedules.",
+            "Added the Allowed Apps picker so only chosen apps stay accessible during a lock, backed by a persistent Room database (DB v1) and DataStore preferences.",
+            "Added the foreground countdown notification, Allowed Apps quick-launch drawer, and automatic lock recovery after device reboot.",
+          ),
+      ),
     )
+
+  /**
+   * Filters [entries] case-insensitively across version label, date, title, and highlight bullets.
+   * Multiple whitespace-separated terms must all appear somewhere in an entry to match.
+   */
+  fun filterEntries(query: String): List<ChangelogEntry> {
+    val trimmed = query.trim().lowercase()
+    if (trimmed.isEmpty()) return entries
+    val tokens = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (tokens.isEmpty()) return entries
+    return entries.filter { entry ->
+      val searchable =
+        buildString {
+          append(entry.versionLabel.lowercase())
+          append(' ')
+          append(entry.dateLabel.lowercase())
+          append(' ')
+          append(entry.title.lowercase())
+          entry.highlights.forEach { bullet ->
+            append(' ')
+            append(bullet.lowercase())
+          }
+        }
+      tokens.all { token -> searchable.contains(token) }
+    }
+  }
 }

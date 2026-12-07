@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Built-In Theme Icon Backgrounds -->
+    <color name="icon_bg_light">#FFFFFF</color>
+    <color name="icon_bg_dark">#050608</color>
+    <color name="icon_bg_warm">#110C08</color>
+    <color name="icon_bg_amoled">#000000</color>
+    <color name="icon_bg_sith">#060506</color>
+
+    <!-- Custom Starter Preset Icon Backgrounds -->
+    <color name="icon_bg_cyber_violet">#0D0A16</color>
+    <color name="icon_bg_emerald_night">#06110D</color>
+    <color name="icon_bg_ocean_deep">#051018</color>
+    <color name="icon_bg_crimson_gold">#240910</color>
+    <color name="icon_bg_solar_flare">#120B06</color>
+    <color name="icon_bg_sakura_light">#FFF5F8</color>
+    <color name="icon_bg_matcha_cream">#F4F6EE</color>
+    <color name="icon_bg_arctic_frost">#F0F7FC</color>
+
+    <!-- Monochrome Classic Icon Backgrounds -->
+    <color name="icon_bg_black_white">#000000</color>
+    <color name="icon_bg_white_black">#FFFFFF</color>
+
+    <!-- Extra Common Color Combo Backgrounds -->
+    <color name="icon_bg_royal_indigo">#0C0E1D</color>
+    <color name="icon_bg_hot_pink">#160912</color>
+    <color name="icon_bg_mint_glow">#071612</color>
+    <color name="icon_bg_sunburst_lime">#0E1407</color>
+    <color name="icon_bg_coral_flame">#180B08</color>
+    <color name="icon_bg_warm_parchment">#FEF9EE</color>
+</resources>

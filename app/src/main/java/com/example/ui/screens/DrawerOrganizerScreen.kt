@@ -2,8 +2,15 @@ package com.example.ui.screens
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -38,7 +45,6 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOff
@@ -71,6 +77,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -137,11 +144,14 @@ fun DrawerOrganizerScreen(
       selectedListId?.let { id -> allowlists.firstOrNull { it.id == id } }
     }
   var modifiedSettings by remember { mutableStateOf(false) }
-  var profilesExpanded by rememberSaveable { mutableStateOf(true) }
+  var profilesExpanded by remember { mutableStateOf(scrollTo == "drawer_profiles") }
   var highlightedKey by remember(scrollTo) { mutableStateOf(scrollTo) }
 
   LaunchedEffect(scrollTo) {
     if (scrollTo != null) {
+      if (scrollTo == "drawer_profiles") {
+        profilesExpanded = true
+      }
       delay(1600)
       highlightedKey = null
     }
@@ -321,17 +331,25 @@ fun DrawerOrganizerScreen(
                   }
                   Text(
                     text =
-                      if (profilesExpanded) "Tap any allowlist below to edit its layout, or tap here to minimize."
-                      else "Minimized (${allowlists.size} allowlists) — tap to expand.",
+                      if (profilesExpanded) "Tap an allowlist below to edit its drawer layout."
+                      else "${allowlists.size} allowlist ${if (allowlists.size == 1) "profile" else "profiles"} • Tap to expand",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
+                val profilesIconRotation by
+                  animateFloatAsState(
+                    targetValue = if (profilesExpanded) 180f else 0f,
+                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                    label = "drawer_profiles_icon_rotation",
+                  )
                 Icon(
-                  imageVector =
-                    if (profilesExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                  imageVector = Icons.Filled.ExpandMore,
                   contentDescription =
                     if (profilesExpanded) "Minimize allowlist profiles" else "Expand allowlist profiles",
+                  modifier = Modifier.rotate(profilesIconRotation),
                 )
               }
             }
@@ -432,11 +450,11 @@ fun DrawerOrganizerScreen(
   var passwordError by remember { mutableStateOf<String?>(null) }
   var isVerifying by remember { mutableStateOf(false) }
 
-  var sortSectionExpanded by rememberSaveable(activeListId) { mutableStateOf(true) }
-  var foldersSectionExpanded by rememberSaveable(activeListId) { mutableStateOf(true) }
-  var topLevelSectionExpanded by rememberSaveable(activeListId) { mutableStateOf(true) }
-  var hiddenSectionExpanded by rememberSaveable(activeListId) { mutableStateOf(true) }
-  var collapsedFolderIds by remember(activeListId) { mutableStateOf(emptySet<Long>()) }
+  var sortSectionExpanded by remember(activeListId) { mutableStateOf(false) }
+  var foldersSectionExpanded by remember(activeListId) { mutableStateOf(false) }
+  var topLevelSectionExpanded by remember(activeListId) { mutableStateOf(false) }
+  var hiddenSectionExpanded by remember(activeListId) { mutableStateOf(false) }
+  var expandedFolderIds by remember(activeListId) { mutableStateOf(emptySet<Long>()) }
 
   val organizerListState = rememberLazyListState()
   val organizerScope = rememberCoroutineScope()
@@ -539,15 +557,21 @@ fun DrawerOrganizerScreen(
           border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
           modifier = Modifier.fillMaxWidth(),
         ) {
+          val sortIconRotation by
+            animateFloatAsState(
+              targetValue = if (sortSectionExpanded) 180f else 0f,
+              animationSpec = tween(240, easing = FastOutSlowInEasing),
+              label = "organizer_sort_chevron",
+            )
           Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
             Row(
               modifier =
                 Modifier.fillMaxWidth()
                   .clip(RoundedCornerShape(8.dp))
                   .clickable { sortSectionExpanded = !sortSectionExpanded }
+                  .padding(vertical = 4.dp)
                   .testTag("organizer_sort_section_toggle"),
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
@@ -556,24 +580,44 @@ fun DrawerOrganizerScreen(
                 Text(
                   text = "App Ordering Mode",
                   style = MaterialTheme.typography.titleMedium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                  text =
-                    if (sortSectionExpanded) "Choose custom ordering, most used, or A–Z"
-                    else "${sortMode.displayLabel} • Tap to expand",
+                  text = "${sortMode.displayLabel} • Custom, most used, or A–Z",
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
                 )
               }
               Icon(
-                imageVector =
-                  if (sortSectionExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                imageVector = Icons.Filled.ExpandMore,
                 contentDescription =
                   if (sortSectionExpanded) "Minimize ordering options" else "Expand ordering options",
+                modifier = Modifier.rotate(sortIconRotation),
               )
             }
 
-            if (sortSectionExpanded) {
+            AnimatedVisibility(
+              visible = sortSectionExpanded,
+              enter =
+                expandVertically(
+                  animationSpec = tween(260, easing = FastOutSlowInEasing),
+                  expandFrom = Alignment.Top,
+                  clip = true,
+                ) + fadeIn(tween(200, easing = FastOutSlowInEasing)),
+              exit =
+                shrinkVertically(
+                  animationSpec = tween(220, easing = FastOutSlowInEasing),
+                  shrinkTowards = Alignment.Top,
+                  clip = true,
+                ) + fadeOut(tween(150, easing = FastOutSlowInEasing)),
+            ) {
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -635,6 +679,7 @@ fun DrawerOrganizerScreen(
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
+              }
             }
           }
         }
@@ -648,9 +693,14 @@ fun DrawerOrganizerScreen(
           border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
           modifier = Modifier.fillMaxWidth(),
         ) {
+          val foldersIconRotation by
+            animateFloatAsState(
+              targetValue = if (foldersSectionExpanded) 180f else 0f,
+              animationSpec = tween(240, easing = FastOutSlowInEasing),
+              label = "organizer_folders_chevron",
+            )
           Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
             Row(
               modifier = Modifier.fillMaxWidth(),
@@ -664,6 +714,7 @@ fun DrawerOrganizerScreen(
                   Modifier.weight(1f)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable { foldersSectionExpanded = !foldersSectionExpanded }
+                    .padding(vertical = 6.dp)
                     .testTag("organizer_folders_section_toggle"),
               ) {
                 Icon(
@@ -674,14 +725,15 @@ fun DrawerOrganizerScreen(
                 Text(
                   text = "Folders (${profileFolders.size})",
                   style = MaterialTheme.typography.titleMedium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
                   modifier = Modifier.weight(1f, fill = false),
                 )
                 Icon(
-                  imageVector =
-                    if (foldersSectionExpanded) Icons.Filled.ExpandLess
-                    else Icons.Filled.ExpandMore,
+                  imageVector = Icons.Filled.ExpandMore,
                   contentDescription =
                     if (foldersSectionExpanded) "Minimize folders" else "Expand folders",
+                  modifier = Modifier.rotate(foldersIconRotation),
                 )
               }
               FilledTonalButton(
@@ -695,7 +747,22 @@ fun DrawerOrganizerScreen(
               }
             }
 
-            if (foldersSectionExpanded) {
+            AnimatedVisibility(
+              visible = foldersSectionExpanded,
+              enter =
+                expandVertically(
+                  animationSpec = tween(260, easing = FastOutSlowInEasing),
+                  expandFrom = Alignment.Top,
+                  clip = true,
+                ) + fadeIn(tween(200, easing = FastOutSlowInEasing)),
+              exit =
+                shrinkVertically(
+                  animationSpec = tween(220, easing = FastOutSlowInEasing),
+                  shrinkTowards = Alignment.Top,
+                  clip = true,
+                ) + fadeOut(tween(150, easing = FastOutSlowInEasing)),
+            ) {
+              Box(modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
               if (profileFolders.isEmpty()) {
                 Text(
                   text = "Create folders to group related apps inside \"${selectedList.name}\".",
@@ -780,6 +847,7 @@ fun DrawerOrganizerScreen(
                   }
                 }
               }
+              }
             }
           }
         }
@@ -848,21 +916,24 @@ fun DrawerOrganizerScreen(
                   )
                 }
                 Text(
-                  text =
-                    if (topLevelSectionExpanded) {
-                      "Move folders above, between, or under individual apps."
-                    } else {
-                      "Minimized • Tap to expand top-level items"
-                    },
+                  text = "Move folders above, between, or under individual apps.",
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
                 )
               }
+              val topLevelIconRotation by
+                animateFloatAsState(
+                  targetValue = if (topLevelSectionExpanded) 180f else 0f,
+                  animationSpec = tween(240, easing = FastOutSlowInEasing),
+                  label = "organizer_top_level_icon_rotation",
+                )
               Icon(
-                imageVector =
-                  if (topLevelSectionExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                imageVector = Icons.Filled.ExpandMore,
                 contentDescription =
                   if (topLevelSectionExpanded) "Minimize top-level order" else "Expand top-level order",
+                modifier = Modifier.rotate(topLevelIconRotation),
               )
             }
           }
@@ -940,8 +1011,14 @@ fun DrawerOrganizerScreen(
         // 4. Apps Inside Each Folder (Collapsible per folder)
         val allFolderSections = organized.folders + organized.hiddenFolders
         allFolderSections.forEach { section ->
-          val isFolderExpanded = !collapsedFolderIds.contains(section.folder.id)
+          val isFolderExpanded = expandedFolderIds.contains(section.folder.id)
           item(key = "folder_section_${section.folder.id}", contentType = "folder_section_header") {
+            val folderChevronRotation by
+              animateFloatAsState(
+                targetValue = if (isFolderExpanded) 180f else 0f,
+                animationSpec = tween(240, easing = FastOutSlowInEasing),
+                label = "organizer_folder_chevron_${section.folder.id}",
+              )
             Surface(
               shape = RoundedCornerShape(12.dp),
               color = MaterialTheme.colorScheme.surfaceContainer,
@@ -951,9 +1028,9 @@ fun DrawerOrganizerScreen(
                   .padding(top = 4.dp)
                   .clip(RoundedCornerShape(12.dp))
                   .clickable {
-                    collapsedFolderIds =
-                      if (isFolderExpanded) collapsedFolderIds + section.folder.id
-                      else collapsedFolderIds - section.folder.id
+                    expandedFolderIds =
+                      if (isFolderExpanded) expandedFolderIds - section.folder.id
+                      else expandedFolderIds + section.folder.id
                   }
                   .testTag("organizer_folder_section_toggle_${section.folder.id}"),
             ) {
@@ -993,11 +1070,11 @@ fun DrawerOrganizerScreen(
                   )
                 }
                 Icon(
-                  imageVector =
-                    if (isFolderExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                  imageVector = Icons.Filled.ExpandMore,
                   contentDescription =
                     if (isFolderExpanded) "Minimize ${section.folder.name}"
                     else "Expand ${section.folder.name}",
+                  modifier = Modifier.rotate(folderChevronRotation),
                 )
               }
             }
@@ -1089,21 +1166,24 @@ fun DrawerOrganizerScreen(
                   )
                 }
                 Text(
-                  text =
-                    if (hiddenSectionExpanded) {
-                      "Hidden items remain tucked away inside the notification drawer."
-                    } else {
-                      "Minimized • Tap to expand"
-                    },
+                  text = "Hidden items remain tucked away inside the drawer.",
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
                 )
               }
+              val hiddenIconRotation by
+                animateFloatAsState(
+                  targetValue = if (hiddenSectionExpanded) 180f else 0f,
+                  animationSpec = tween(240, easing = FastOutSlowInEasing),
+                  label = "organizer_hidden_chevron",
+                )
               Icon(
-                imageVector =
-                  if (hiddenSectionExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                imageVector = Icons.Filled.ExpandMore,
                 contentDescription =
                   if (hiddenSectionExpanded) "Minimize hidden items" else "Expand hidden items",
+                modifier = Modifier.rotate(hiddenIconRotation),
               )
             }
           }

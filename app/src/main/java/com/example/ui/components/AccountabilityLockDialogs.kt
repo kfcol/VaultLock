@@ -386,6 +386,17 @@ fun ConfigureAccountabilityPasswordDialog(
   var matchesDeactivation by remember { mutableStateOf(false) }
 
   val displayedError = externalError ?: localError
+  val meetsMinLength = newPassword.length >= 4
+  val passwordsMatch = newPassword == confirmPassword
+  val hasCurrentIfNeeded = !hasExistingPassword || currentPassword.isNotEmpty()
+  val canSave = !isSaving && hasCurrentIfNeeded && meetsMinLength && passwordsMatch
+  val inlineHint =
+    when {
+      displayedError != null -> null
+      newPassword.isNotEmpty() && !meetsMinLength -> "At least 4 characters required."
+      confirmPassword.isNotEmpty() && !passwordsMatch -> "Passwords do not match yet."
+      else -> null
+    }
 
   val attemptSave = {
     when {
@@ -500,7 +511,8 @@ fun ConfigureAccountabilityPasswordDialog(
             if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
           keyboardOptions =
             KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-          keyboardActions = KeyboardActions(onDone = { attemptSave() }),
+          keyboardActions = KeyboardActions(onDone = { if (canSave) attemptSave() }),
+          isError = confirmPassword.isNotEmpty() && !passwordsMatch,
           modifier = Modifier.fillMaxWidth().testTag("acc_confirm_password_input"),
         )
 
@@ -520,6 +532,17 @@ fun ConfigureAccountabilityPasswordDialog(
           }
         }
 
+        if (inlineHint != null) {
+          Text(
+            text = inlineHint,
+            style = MaterialTheme.typography.bodySmall,
+            color =
+              if (confirmPassword.isNotEmpty() && !passwordsMatch) MaterialTheme.colorScheme.error
+              else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("acc_configure_password_hint"),
+          )
+        }
+
         if (displayedError != null) {
           Text(
             text = displayedError,
@@ -533,7 +556,7 @@ fun ConfigureAccountabilityPasswordDialog(
     confirmButton = {
       Button(
         onClick = attemptSave,
-        enabled = !isSaving && newPassword.isNotEmpty() && confirmPassword.isNotEmpty(),
+        enabled = canSave,
         modifier = Modifier.testTag("acc_save_password_button"),
       ) {
         Text(
@@ -551,3 +574,77 @@ fun ConfigureAccountabilityPasswordDialog(
     },
   )
 }
+
+/**
+ * Concise, scannable help dialog explaining what Accountability Lock's features do.
+ * Opened from the `?` button on the Accountability Lock tile and page header.
+ */
+@Composable
+fun AccountabilityFeaturesHelpDialog(
+  onDismiss: () -> Unit,
+) {
+  val items =
+    remember {
+      listOf(
+        "App Lock" to
+          "Locks the entire Allagí app and all Advanced Settings behind your Accountability Password.",
+        "Schedule Lock" to
+          "Protects only the schedules you tag (plus their linked lists and bypassable toggles), leaving safe settings open.",
+        "Separate Password" to
+          "Independent from your regular Deactivation Password, which you can optionally pause or override.",
+        "Repeating Cooldowns" to
+          "Slows wrong guesses using presets or custom typed delays (up to 24h) that repeat at your cap instead of growing forever.",
+        "Clean Backups" to
+          "Your Accountability Password and settings are never exported into JSON backup files.",
+      )
+    }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    icon = {
+      Icon(
+        imageVector = Icons.Filled.AdminPanelSettings,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+      )
+    },
+    title = { Text("How Accountability Lock Works") },
+    text = {
+      Column(
+        modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Text(
+          text =
+            "Designed for a separate password (such as one kept by a friend or partner) when you want stricter locks. Choose one mode at a time:",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        items.forEach { (heading, summary) ->
+          Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+              text = heading,
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+              text = summary,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.testTag("accountability_help_close_button"),
+      ) {
+        Text("Got It")
+      }
+    },
+  )
+}
+

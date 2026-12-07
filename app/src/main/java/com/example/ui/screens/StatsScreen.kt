@@ -96,6 +96,7 @@ private val CHART_SLICE_COLORS =
 fun StatsScreen(
   uiState: VaultLockUiState,
   onSelectUsageRange: (Int) -> Unit,
+  onSelectChartDays: (Int) -> Unit = {},
   onSetUsageBaselineWindowDays: (Int) -> Unit = {},
   onResetUsageTracking: () -> Unit = {},
   onOpenStatsAppFilter: () -> Unit = {},
@@ -103,7 +104,8 @@ fun StatsScreen(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
-  var chartDays by remember { mutableIntStateOf(7) }
+  val chartDays = uiState.preferences.statsChartDays
+  val activeUsageRangeDays = uiState.preferences.statsUsageRangeDays
   var showAllApps by remember { mutableStateOf(false) }
   val listState = rememberLazyListState()
   var lastAppliedResetToken by rememberSaveable { mutableIntStateOf(scrollResetToken) }
@@ -285,7 +287,7 @@ fun StatsScreen(
                 listOf(7, 14).forEach { days ->
                   FilterChip(
                     selected = chartDays == days,
-                    onClick = { chartDays = days },
+                    onClick = { onSelectChartDays(days) },
                     label = { SingleLineFitText(text = "${days}d") },
                     colors =
                       FilterChipDefaults.filterChipColors(
@@ -458,7 +460,7 @@ fun StatsScreen(
               ) {
                 if (uiState.systemStatus.isUsageAccessGranted) {
                   IconButton(
-                    onClick = { onSelectUsageRange(report.selectedRangeDays) },
+                    onClick = { onSelectUsageRange(activeUsageRangeDays) },
                     modifier = Modifier.testTag("refresh_usage_stats_button"),
                   ) {
                     Icon(
@@ -516,7 +518,7 @@ fun StatsScreen(
                 ) {
                   listOf(1 to "Today", 7 to "7 Days", 30 to "30 Days").forEach { (days, label) ->
                     FilterChip(
-                      selected = report.selectedRangeDays == days,
+                      selected = activeUsageRangeDays == days,
                       onClick = { onSelectUsageRange(days) },
                       label = { SingleLineFitText(text = label) },
                       colors =

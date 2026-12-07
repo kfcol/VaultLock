@@ -95,6 +95,21 @@ object BackupManager {
           .sorted()
           .forEach { excludedStatsArr.put(it) }
         put("statsExcludedPackages", excludedStatsArr)
+        put(
+          "statsUsageRangeDays",
+          UserPreferencesRepository.sanitizeStatsUsageRangeDays(data.preferences.statsUsageRangeDays),
+        )
+        put(
+          "statsChartDays",
+          UserPreferencesRepository.sanitizeStatsChartDays(data.preferences.statsChartDays),
+        )
+        put("themedAppIconEnabled", data.preferences.themedAppIconEnabled)
+        val iconKey = UserPreferencesRepository.sanitizeCustomAppIconKey(data.preferences.customAppIconKey)
+        if (iconKey != null) {
+          put("customAppIconKey", iconKey)
+        } else {
+          put("customAppIconKey", JSONObject.NULL)
+        }
       }
     root.put("preferences", prefsObj)
 
@@ -308,6 +323,18 @@ object BackupManager {
         usageTrackingResetAtMillis =
           prefsObj.optLong("usageTrackingResetAtMillis", 0L).coerceAtLeast(0L),
         statsExcludedPackages = parsedExcludedStats,
+        statsUsageRangeDays =
+          UserPreferencesRepository.sanitizeStatsUsageRangeDays(
+            prefsObj.optInt("statsUsageRangeDays", 7)
+          ),
+        statsChartDays =
+          UserPreferencesRepository.sanitizeStatsChartDays(
+            prefsObj.optInt("statsChartDays", 7)
+          ),
+        themedAppIconEnabled = prefsObj.optBoolean("themedAppIconEnabled", false),
+        customAppIconKey =
+          if (prefsObj.isNull("customAppIconKey") || !prefsObj.has("customAppIconKey")) null
+          else UserPreferencesRepository.sanitizeCustomAppIconKey(prefsObj.optString("customAppIconKey")),
       )
 
     val appListsArr = root.optJSONArray("appLists") ?: JSONArray()

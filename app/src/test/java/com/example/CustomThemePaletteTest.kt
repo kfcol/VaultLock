@@ -2,6 +2,7 @@ package com.example
 
 import androidx.compose.ui.graphics.toArgb
 import com.example.data.VaultLockPreferences
+import com.example.domain.AppIconPreset
 import com.example.domain.AppThemeOption
 import com.example.domain.BackupManager
 import com.example.domain.CustomThemePalette
@@ -163,5 +164,122 @@ class CustomThemePaletteTest {
     assertEquals(AppThemeOption.CUSTOM, parsed!!.preferences.appTheme)
     assertFalse(parsed.preferences.followSystemTheme)
     assertEquals(customPalette, parsed.preferences.customThemePalette)
+  }
+
+  @Test
+  fun renamedThemesExposeWarmAndSithLabelsWhileKeepingStorageKeys() {
+    assertEquals("Warm", AppThemeOption.WARM_BEDTIME.displayLabel)
+    assertEquals("warm_bedtime", AppThemeOption.WARM_BEDTIME.storageKey)
+    assertEquals(AppThemeOption.WARM_BEDTIME, AppThemeOption.fromStorageKey("warm_bedtime"))
+
+    assertEquals("Sith", AppThemeOption.RED_BLACK.displayLabel)
+    assertEquals("red_black", AppThemeOption.RED_BLACK.storageKey)
+    assertEquals(AppThemeOption.RED_BLACK, AppThemeOption.fromStorageKey("red_black"))
+  }
+
+  @Test
+  fun appIconPresetHas22UniqueEntriesAndResolvesCorrectly() {
+    assertEquals(22, AppIconPreset.entries.size)
+    assertEquals(22, AppIconPreset.entries.map { it.storageKey }.toSet().size)
+    assertEquals(22, AppIconPreset.entries.map { it.aliasSimpleName }.toSet().size)
+
+    // When toggle is OFF, always returns DEFAULT regardless of theme
+    assertEquals(
+      AppIconPreset.DEFAULT,
+      AppIconPreset.resolveActivePreset(
+        themedIconEnabled = false,
+        appTheme = AppThemeOption.RED_BLACK,
+        followSystemTheme = false,
+        systemInDarkTheme = true,
+        customPalette = CustomThemePalette.DEFAULT,
+        customAppIconKey = "sith",
+      ),
+    )
+
+    // Follow-system maps to DARK / LIGHT
+    assertEquals(
+      AppIconPreset.DARK,
+      AppIconPreset.resolveActivePreset(
+        themedIconEnabled = true,
+        appTheme = AppThemeOption.WARM_BEDTIME,
+        followSystemTheme = true,
+        systemInDarkTheme = true,
+        customPalette = CustomThemePalette.DEFAULT,
+        customAppIconKey = null,
+      ),
+    )
+    assertEquals(
+      AppIconPreset.LIGHT,
+      AppIconPreset.resolveActivePreset(
+        themedIconEnabled = true,
+        appTheme = AppThemeOption.RED_BLACK,
+        followSystemTheme = true,
+        systemInDarkTheme = false,
+        customPalette = CustomThemePalette.DEFAULT,
+        customAppIconKey = null,
+      ),
+    )
+
+    // Built-in themes map to matching icons
+    assertEquals(
+      AppIconPreset.WARM,
+      AppIconPreset.resolveActivePreset(
+        themedIconEnabled = true,
+        appTheme = AppThemeOption.WARM_BEDTIME,
+        followSystemTheme = false,
+        systemInDarkTheme = false,
+        customPalette = CustomThemePalette.DEFAULT,
+        customAppIconKey = null,
+      ),
+    )
+    assertEquals(
+      AppIconPreset.SITH,
+      AppIconPreset.resolveActivePreset(
+        themedIconEnabled = true,
+        appTheme = AppThemeOption.RED_BLACK,
+        followSystemTheme = false,
+        systemInDarkTheme = true,
+        customPalette = CustomThemePalette.DEFAULT,
+        customAppIconKey = null,
+      ),
+    )
+
+    // Explicit custom icon overrides auto-match
+    assertEquals(
+      AppIconPreset.WHITE_BLACK,
+      AppIconPreset.resolveActivePreset(
+        themedIconEnabled = true,
+        appTheme = AppThemeOption.CUSTOM,
+        followSystemTheme = false,
+        systemInDarkTheme = true,
+        customPalette = CustomThemePalette.DEFAULT,
+        customAppIconKey = "white_black",
+      ),
+    )
+
+    // Low-saturation monochrome custom palettes match BLACK_WHITE / WHITE_BLACK
+    val darkMono =
+      CustomThemePalette(
+        primaryArgb = 0xFFE5E7EB.toInt(),
+        secondaryArgb = 0xFF9CA3AF.toInt(),
+        tertiaryArgb = 0xFFD1D5DB.toInt(),
+        backgroundArgb = 0xFF000000.toInt(),
+        surfaceArgb = 0xFF111111.toInt(),
+      )
+    assertEquals(AppIconPreset.BLACK_WHITE, AppIconPreset.findNearestForPalette(darkMono))
+
+    val lightMono =
+      CustomThemePalette(
+        primaryArgb = 0xFF1F2937.toInt(),
+        secondaryArgb = 0xFF4B5563.toInt(),
+        tertiaryArgb = 0xFF6B7280.toInt(),
+        backgroundArgb = 0xFFFFFFFF.toInt(),
+        surfaceArgb = 0xFFF3F4F6.toInt(),
+      )
+    assertEquals(AppIconPreset.WHITE_BLACK, AppIconPreset.findNearestForPalette(lightMono))
+
+    // Exact starter preset match (Crimson Gold)
+    val crimsonGold = CustomThemePalette.STARTER_PRESETS.first { it.name == "Crimson Gold" }.palette
+    assertEquals(AppIconPreset.CRIMSON_GOLD, AppIconPreset.findNearestForPalette(crimsonGold))
   }
 }

@@ -546,11 +546,33 @@ class LockEvaluatorTest {
   @Test
   fun changelogCatalogIncludesLatestVersionAndDefaultsMatchRequirements() {
     val entries = com.example.domain.ChangelogCatalog.entries
+    assertEquals(22, entries.size)
+    assertEquals(entries.size, entries.map { it.versionLabel }.toSet().size)
+    assertTrue(entries.all { it.versionLabel.matches(Regex("v\\d+\\.\\d+\\.\\d+")) })
+    assertTrue(entries.all { it.dateLabel.isNotBlank() && it.highlights.isNotEmpty() })
+
     val latest = entries.first()
-    assertEquals("v2.0.0", latest.versionLabel)
+    assertEquals("v2.1.0", latest.versionLabel)
     assertTrue(latest.isLatest)
-    assertTrue(latest.highlights.isNotEmpty())
-    assertTrue(entries.any { it.versionLabel == "Update 17" && !it.isLatest })
+    assertEquals(1, entries.count { it.isLatest })
+    assertTrue(entries.any { it.versionLabel == "v2.0.0" && !it.isLatest })
+    assertTrue(entries.any { it.versionLabel == "v1.13.0" && !it.isLatest })
+    assertTrue(entries.any { it.versionLabel == "v1.12.0" && !it.isLatest })
+    assertEquals("v0.1.0", entries.last().versionLabel)
+
+    assertEquals(entries.size, com.example.domain.ChangelogCatalog.filterEntries("   ").size)
+    assertTrue(
+      com.example.domain.ChangelogCatalog.filterEntries("v1.13.0").any {
+        it.versionLabel == "v1.13.0"
+      }
+    )
+    assertTrue(
+      com.example.domain.ChangelogCatalog.filterEntries("sith icon").any {
+        it.versionLabel == "v2.1.0"
+      }
+    )
+    assertTrue(com.example.domain.ChangelogCatalog.filterEntries("nonexistent_xyz_token").isEmpty())
+
     assertEquals(
       0,
       ScheduleEntity(
@@ -566,6 +588,10 @@ class LockEvaluatorTest {
     assertEquals(TimeFormatPreference.SYSTEM, defaultPrefs.timeFormatPreference)
     assertEquals(14, defaultPrefs.usageBaselineWindowDays)
     assertEquals(0L, defaultPrefs.usageTrackingResetAtMillis)
+    assertEquals(7, defaultPrefs.statsUsageRangeDays)
+    assertEquals(7, defaultPrefs.statsChartDays)
+    assertFalse(defaultPrefs.themedAppIconEnabled)
+    assertEquals(null, defaultPrefs.customAppIconKey)
     assertEquals(
       com.example.data.BlocklistBlockAction.FULLSCREEN_POPUP,
       com.example.data.BlocklistBlockAction.fromStorageKey(null),

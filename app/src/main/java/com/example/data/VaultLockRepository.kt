@@ -232,6 +232,10 @@ class VaultLockRepository(
   suspend fun setStatsAppExcluded(packageName: String, excluded: Boolean) =
     prefsRepo.setStatsAppExcluded(packageName, excluded)
 
+  suspend fun setStatsUsageRangeDays(days: Int) = prefsRepo.setStatsUsageRangeDays(days)
+
+  suspend fun setStatsChartDays(days: Int) = prefsRepo.setStatsChartDays(days)
+
   fun resolveLockNowList(prefs: VaultLockPreferences, lists: List<AppListEntity>): AppListEntity? {
     val byId = lists.associateBy { it.id }
     return prefs.lockNowAppListId?.let { byId[it] }
@@ -978,6 +982,11 @@ class VaultLockRepository(
 
   suspend fun setCustomThemePalette(palette: CustomThemePalette) =
     prefsRepo.setCustomThemePalette(palette)
+
+  suspend fun setThemedAppIconEnabled(enabled: Boolean) =
+    prefsRepo.setThemedAppIconEnabled(enabled)
+
+  suspend fun setCustomAppIconKey(key: String?) = prefsRepo.setCustomAppIconKey(key)
 
   suspend fun setGuardAndroidSettings(enabled: Boolean) = prefsRepo.setGuardAndroidSettings(enabled)
 

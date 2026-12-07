@@ -171,8 +171,8 @@ data class AccountabilityCooldownConfig(
   companion object {
     const val MIN_FREE_ATTEMPTS = 0
     const val MAX_FREE_ATTEMPTS = 10
-    const val MIN_DELAY_SECONDS = 5
-    const val MAX_ALLOWED_SECONDS = 300 // 5-minute hard safety ceiling
+    const val MIN_DELAY_SECONDS = 1
+    const val MAX_ALLOWED_SECONDS = 86_400 // 24-hour hard safety ceiling
 
     const val DEFAULT_FREE_ATTEMPTS = 4
     const val DEFAULT_TIER1_SECONDS = 15
@@ -189,15 +189,44 @@ data class AccountabilityCooldownConfig(
 
     fun formatCooldownDuration(seconds: Int): String {
       val s = seconds.coerceAtLeast(0)
-      val mins = s / 60
+      val hours = s / 3_600
+      val mins = (s % 3_600) / 60
       val rem = s % 60
+      return buildList {
+        if (hours > 0) add("${hours}h")
+        if (mins > 0) add("${mins}m")
+        if (rem > 0 || isEmpty()) add("${rem}s")
+      }.joinToString(" ")
+    }
+
+    /** Picks the largest exact unit (Hr, Min, or Sec) representing [seconds] without remainder. */
+    fun decomposeToUnit(seconds: Int): Pair<Int, CooldownTimeUnit> {
+      val clamped = seconds.coerceIn(MIN_DELAY_SECONDS, MAX_ALLOWED_SECONDS)
       return when {
-        mins == 0 -> "${s}s"
-        rem == 0 -> "${mins}m"
-        else -> "${mins}m ${rem}s"
+        clamped % 3_600 == 0 -> (clamped / 3_600) to CooldownTimeUnit.HOURS
+        clamped % 60 == 0 -> (clamped / 60) to CooldownTimeUnit.MINUTES
+        else -> clamped to CooldownTimeUnit.SECONDS
       }
     }
+
+    /** Converts a typed value + unit into seconds clamped to `[MIN_DELAY_SECONDS, MAX_ALLOWED_SECONDS]`. */
+    fun toClampedSeconds(rawValue: Long, unit: CooldownTimeUnit): Int {
+      if (rawValue <= 0L) return MIN_DELAY_SECONDS
+      val maxForUnit = (MAX_ALLOWED_SECONDS / unit.secondsPerUnit).toLong()
+      val safeVal = rawValue.coerceAtMost(maxForUnit)
+      return (safeVal * unit.secondsPerUnit).toInt().coerceIn(MIN_DELAY_SECONDS, MAX_ALLOWED_SECONDS)
+    }
   }
+}
+
+enum class CooldownTimeUnit(
+  val shortLabel: String,
+  val secondsPerUnit: Int,
+  val maxInputValue: Int,
+) {
+  SECONDS("Sec", 1, 86_400),
+  MINUTES("Min", 60, 1_440),
+  HOURS("Hr", 3_600, 24),
 }
 
 enum class AccountabilityCooldownPreset(

@@ -8,6 +8,8 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -43,7 +45,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
@@ -72,15 +73,16 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.DrawerSortMode
@@ -98,6 +100,7 @@ import com.example.ui.components.CustomThemeEditorDialog
 import com.example.ui.components.PaletteMiniDots
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
+import com.example.ui.components.ThemedAppIconSection
 import com.example.ui.theme.AmoledBg
 import com.example.ui.theme.ClassicDarkBg
 import com.example.ui.theme.ClassicLightBg
@@ -124,6 +127,8 @@ fun CosmeticsSettingsScreen(
   onSetAppTheme: (AppThemeOption) -> Unit,
   onSetFollowSystemTheme: (Boolean) -> Unit,
   onSetCustomThemePalette: (CustomThemePalette) -> Unit = {},
+  onSetThemedAppIconEnabled: (Boolean, Boolean) -> Unit = { _, _ -> },
+  onSetCustomAppIconKey: (String?, Boolean) -> Unit = { _, _ -> },
   onAddCustomDurationPreset: (Int) -> Unit,
   onRemoveCustomDurationPreset: (Int) -> Unit,
   onResetCustomDurationPresets: () -> Unit,
@@ -152,8 +157,8 @@ fun CosmeticsSettingsScreen(
   var showAddPresetDialog by remember { mutableStateOf(false) }
   var showCustomThemeEditor by remember { mutableStateOf(false) }
   var modifiedSettings by remember { mutableStateOf(false) }
-  var drawerSectionExpanded by rememberSaveable { mutableStateOf(true) }
-  var themeSectionExpanded by rememberSaveable { mutableStateOf(true) }
+  var drawerSectionExpanded by remember { mutableStateOf(false) }
+  var themeSectionExpanded by remember { mutableStateOf(false) }
   val listState = rememberLazyListState()
   val coroutineScope = rememberCoroutineScope()
   val showBackToTop by remember {
@@ -179,18 +184,23 @@ fun CosmeticsSettingsScreen(
       val cardIndex =
         when (scrollTo) {
           "drawer_layout", "floating_drawer_button" -> 1
-          "app_theme" -> 2
+          "app_theme", "themed_app_icon" -> 2
           "quick_tile_widgets" -> 3
           "quick_lock_presets" -> 4
           else -> -1
         }
       if (scrollTo == "drawer_layout" || scrollTo == "floating_drawer_button") {
         drawerSectionExpanded = true
-      } else if (scrollTo == "app_theme") {
+      } else if (scrollTo == "app_theme" || scrollTo == "themed_app_icon") {
         themeSectionExpanded = true
       }
       if (cardIndex >= 0) {
-        val scrollOffset = if (scrollTo == "floating_drawer_button") 160 else 0
+        val scrollOffset =
+          when (scrollTo) {
+            "floating_drawer_button" -> 160
+            "themed_app_icon" -> 260
+            else -> 0
+          }
         listState.animateScrollToItem(cardIndex, scrollOffset)
         highlightedId = scrollTo
       }
@@ -287,18 +297,26 @@ fun CosmeticsSettingsScreen(
                   Text(
                     text = "Notification Drawer Layout",
                     style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
-                  if (!drawerSectionExpanded) {
-                    Text(
-                      text =
-                        "Sort: ${sortMode.displayLabel} • Floating button ${if (uiState.preferences.floatingDrawerButtonEnabled) "on" else "off"}",
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                  }
+                  Text(
+                    text =
+                      "Sort: ${sortMode.displayLabel} • Floating button ${if (uiState.preferences.floatingDrawerButtonEnabled) "on" else "off"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
                 }
               }
 
+              val drawerIconRotation by
+                animateFloatAsState(
+                  targetValue = if (drawerSectionExpanded) 180f else 0f,
+                  animationSpec = tween(240, easing = FastOutSlowInEasing),
+                  label = "cosmetics_drawer_icon_rotation",
+                )
               Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -311,20 +329,30 @@ fun CosmeticsSettingsScreen(
                   contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
                 Icon(
-                  imageVector =
-                    if (drawerSectionExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                  imageVector = Icons.Filled.ExpandMore,
                   contentDescription =
                     if (drawerSectionExpanded) "Collapse Notification Drawer Layout"
                     else "Expand Notification Drawer Layout",
                   tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.rotate(drawerIconRotation),
                 )
               }
             }
 
             AnimatedVisibility(
               visible = drawerSectionExpanded,
-              enter = expandVertically(tween(220)) + fadeIn(tween(180)),
-              exit = shrinkVertically(tween(200)) + fadeOut(tween(140)),
+              enter =
+                expandVertically(
+                  animationSpec = tween(260, easing = FastOutSlowInEasing),
+                  expandFrom = Alignment.Top,
+                  clip = true,
+                ) + fadeIn(tween(200, easing = FastOutSlowInEasing)),
+              exit =
+                shrinkVertically(
+                  animationSpec = tween(220, easing = FastOutSlowInEasing),
+                  shrinkTowards = Alignment.Top,
+                  clip = true,
+                ) + fadeOut(tween(150, easing = FastOutSlowInEasing)),
             ) {
               Column(
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -385,7 +413,7 @@ fun CosmeticsSettingsScreen(
 
       // 2. App Theme
       item(key = "app_theme", contentType = "app_theme_card") {
-        val isThemeHighlighted = highlightedId == "app_theme"
+        val isThemeHighlighted = highlightedId == "app_theme" || highlightedId == "themed_app_icon"
         val themeBorderColor by
           animateColorAsState(
             targetValue =
@@ -393,6 +421,12 @@ fun CosmeticsSettingsScreen(
               else MaterialTheme.colorScheme.outlineVariant,
             animationSpec = tween(220),
             label = "cosmetics_theme_border",
+          )
+        val themeIconRotation by
+          animateFloatAsState(
+            targetValue = if (themeSectionExpanded) 180f else 0f,
+            animationSpec = tween(240, easing = FastOutSlowInEasing),
+            label = "cosmetics_theme_icon_rotation",
           )
         Surface(
           shape = MaterialTheme.shapes.large,
@@ -428,19 +462,21 @@ fun CosmeticsSettingsScreen(
                   Text(
                     text = "App Theme",
                     style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
-                  if (!themeSectionExpanded) {
-                    Text(
-                      text =
-                        if (followSystemTheme) {
-                          "Following system (${if (systemInDark) "Dark" else "Light"})"
-                        } else {
-                          "${appTheme.displayLabel} • ${appTheme.subtitle}"
-                        },
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                  }
+                  Text(
+                    text =
+                      if (followSystemTheme) {
+                        "Following system (${if (systemInDark) "Dark" else "Light"})"
+                      } else {
+                        "${appTheme.displayLabel} • ${appTheme.subtitle}"
+                      },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
                 }
               }
 
@@ -456,19 +492,29 @@ fun CosmeticsSettingsScreen(
                   contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
                 Icon(
-                  imageVector =
-                    if (themeSectionExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                  imageVector = Icons.Filled.ExpandMore,
                   contentDescription =
                     if (themeSectionExpanded) "Collapse App Theme" else "Expand App Theme",
                   tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.rotate(themeIconRotation),
                 )
               }
             }
 
             AnimatedVisibility(
               visible = themeSectionExpanded,
-              enter = expandVertically(tween(220)) + fadeIn(tween(180)),
-              exit = shrinkVertically(tween(200)) + fadeOut(tween(140)),
+              enter =
+                expandVertically(
+                  animationSpec = tween(260, easing = FastOutSlowInEasing),
+                  expandFrom = Alignment.Top,
+                  clip = true,
+                ) + fadeIn(tween(200, easing = FastOutSlowInEasing)),
+              exit =
+                shrinkVertically(
+                  animationSpec = tween(220, easing = FastOutSlowInEasing),
+                  shrinkTowards = Alignment.Top,
+                  clip = true,
+                ) + fadeOut(tween(150, easing = FastOutSlowInEasing)),
             ) {
               Column(
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -639,6 +685,28 @@ fun CosmeticsSettingsScreen(
                 }
               }
             }
+
+            HorizontalDivider(
+              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
+
+            ThemedAppIconSection(
+              themedAppIconEnabled = uiState.preferences.themedAppIconEnabled,
+              appTheme = appTheme,
+              followSystemTheme = followSystemTheme,
+              systemInDarkTheme = systemInDark,
+              customPalette = customPalette,
+              customAppIconKey = uiState.preferences.customAppIconKey,
+              highlight = highlightedId == "themed_app_icon",
+              onSetThemedAppIconEnabled = { enabled ->
+                modifiedSettings = true
+                onSetThemedAppIconEnabled(enabled, systemInDark)
+              },
+              onSetCustomAppIconKey = { iconKey ->
+                modifiedSettings = true
+                onSetCustomAppIconKey(iconKey, systemInDark)
+              },
+            )
               }
             }
           }

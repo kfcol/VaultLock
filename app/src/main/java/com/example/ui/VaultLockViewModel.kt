@@ -22,12 +22,14 @@ import com.example.data.LockLogSessionWithEvents
 import com.example.data.LockSessionEntity
 import com.example.data.ScheduleEntity
 import com.example.data.TimeFormatPreference
+import com.example.data.UserPreferencesRepository
 import com.example.data.VaultLockPreferences
 import com.example.data.VaultLockRepository
 import com.example.domain.AccountabilityAttemptLimiter
 import com.example.domain.AccountabilityLockPolicy
 import com.example.domain.ActiveLockState
 import com.example.domain.AlwaysAllowedPackages
+import com.example.domain.AppIconManager
 import com.example.domain.AppThemeOption
 import com.example.domain.BackupManager
 import com.example.domain.CustomThemePalette
@@ -318,6 +320,10 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       val schedules = repo.getEnabledSchedules()
       val appLists = repo.getAppLists()
       val prefs = repo.getPreferences()
+      usageRangeDaysFlow.value = prefs.statsUsageRangeDays
+      if (usageReportFlow.value.appShares.isEmpty()) {
+        usageReportFlow.value = UsageComparisonReport(selectedRangeDays = prefs.statsUsageRangeDays)
+      }
       if (!prefs.allowExtendedLockDuration) {
         val sanitizedPresets =
           prefs.customDurationPresets
@@ -420,6 +426,8 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     refreshBoundaryClock()
     viewModelScope.launch {
       val prefs = repo.getPreferences()
+      val persistedUsageRange = prefs.statsUsageRangeDays
+      usageRangeDaysFlow.value = persistedUsageRange
       val (status, alwaysAllowed) =
         withContext(Dispatchers.Default) {
           PermissionStatusHelper.inspect(context) to
@@ -431,16 +439,33 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       systemStatusFlow.value = status
       alwaysAllowedFlow.value = alwaysAllowed
       if (status.isUsageAccessGranted) {
-        refreshUsageStats(usageRangeDaysFlow.value)
+        refreshUsageStats(persistedUsageRange)
       } else {
-        usageReportFlow.value = UsageComparisonReport(selectedRangeDays = usageRangeDaysFlow.value)
+        usageReportFlow.value = UsageComparisonReport(selectedRangeDays = persistedUsageRange)
         appUsageMillisFlow.value = emptyMap()
       }
     }
   }
 
+  fun selectUsageRange(rangeDays: Int) {
+    val sanitized = UserPreferencesRepository.sanitizeStatsUsageRangeDays(rangeDays)
+    usageRangeDaysFlow.value = sanitized
+    viewModelScope.launch {
+      repo.setStatsUsageRangeDays(sanitized)
+    }
+    refreshUsageStats(sanitized)
+  }
+
+  fun setStatsChartDays(days: Int) {
+    val sanitized = UserPreferencesRepository.sanitizeStatsChartDays(days)
+    viewModelScope.launch {
+      repo.setStatsChartDays(sanitized)
+    }
+  }
+
   fun refreshUsageStats(rangeDays: Int = usageRangeDaysFlow.value) {
-    usageRangeDaysFlow.value = rangeDays
+    val sanitized = UserPreferencesRepository.sanitizeStatsUsageRangeDays(rangeDays)
+    usageRangeDaysFlow.value = sanitized
     usageStatsJob?.cancel()
     usageStatsJob =
       viewModelScope.launch {
@@ -451,7 +476,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
           val report =
             UsageStatsTracker.loadReport(
               context = app,
-              rangeDays = rangeDays,
+              rangeDays = sanitized,
               preferences = prefs,
               dayStats = dayStats,
               onPersistBaseline = { dailyMs, recordedAt ->
@@ -2130,6 +2155,48 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         repo.setAppTheme(AppThemeOption.CUSTOM)
         repo.setFollowSystemTheme(false)
       }
+    }
+  }
+
+  fun setThemedAppIconEnabled(enabled: Boolean, systemInDarkTheme: Boolean) {
+    viewModelScope.launch {
+      repo.setThemedAppIconEnabled(enabled)
+      applyLauncherIconForCurrentPrefs(systemInDarkTheme = systemInDarkTheme, notifyOnChange = true)
+    }
+  }
+
+  fun setCustomAppIconKey(iconKey: String?, systemInDarkTheme: Boolean) {
+    viewModelScope.launch {
+      repo.setCustomAppIconKey(iconKey)
+      applyLauncherIconForCurrentPrefs(systemInDarkTheme = systemInDarkTheme, notifyOnChange = true)
+    }
+  }
+
+  fun syncLauncherIcon(systemInDarkTheme: Boolean) {
+    viewModelScope.launch {
+      applyLauncherIconForCurrentPrefs(systemInDarkTheme = systemInDarkTheme, notifyOnChange = false)
+    }
+  }
+
+  private suspend fun applyLauncherIconForCurrentPrefs(
+    systemInDarkTheme: Boolean,
+    notifyOnChange: Boolean,
+  ) {
+    val prefs = repo.getPreferences()
+    val changed =
+      withContext(Dispatchers.Default) {
+        AppIconManager.syncLauncherIcon(
+          context = app,
+          themedIconEnabled = prefs.themedAppIconEnabled,
+          appTheme = prefs.appTheme,
+          followSystemTheme = prefs.followSystemTheme,
+          systemInDarkTheme = systemInDarkTheme,
+          customPalette = prefs.customThemePalette,
+          customAppIconKey = prefs.customAppIconKey,
+        )
+      }
+    if (changed && notifyOnChange) {
+      _messages.tryEmit("App icon updated (your launcher may take a moment to refresh).")
     }
   }
 

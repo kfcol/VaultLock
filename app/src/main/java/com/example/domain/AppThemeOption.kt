@@ -28,7 +28,7 @@ enum class AppThemeOption(
   ),
   WARM_BEDTIME(
     storageKey = "warm_bedtime",
-    displayLabel = "Warm Bedtime",
+    displayLabel = "Warm",
     subtitle = "Amber Night",
   ),
   AMOLED(
@@ -38,7 +38,7 @@ enum class AppThemeOption(
   ),
   RED_BLACK(
     storageKey = "red_black",
-    displayLabel = "Red & Black",
+    displayLabel = "Sith",
     subtitle = "Crimson Void",
   ),
   CUSTOM(

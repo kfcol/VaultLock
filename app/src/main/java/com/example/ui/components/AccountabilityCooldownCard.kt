@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -12,11 +13,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Timer
@@ -25,9 +30,11 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,15 +44,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.domain.AccountabilityCooldownConfig
 import com.example.domain.AccountabilityCooldownPreset
+import com.example.domain.CooldownTimeUnit
 import com.example.ui.screens.SettingsToggleRow
 
 /**
  * Customizable Wrong-Attempt Cooldown card rendered inside the dedicated Accountability Lock page.
  *
- * Enforces a bounded repeating maximum delay (hard ceiling: 5 minutes / 300s) so delays never
+ * Supports presets plus typed custom durations (number input + Sec / Min / Hr selector) per tier.
+ * Enforces a bounded repeating maximum delay (hard ceiling: 24 hours / 86,400s) so delays never
  * escalate infinitely after accidental typos.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -59,7 +70,13 @@ fun AccountabilityCooldownCard(
 ) {
   val safe = remember(config) { config.sanitized() }
   val matchedPreset = remember(safe) { safe.matchingPreset() }
-  var customExpanded by remember(matchedPreset) { mutableStateOf(matchedPreset == null) }
+  var customExpanded by remember { mutableStateOf(matchedPreset == null) }
+
+  LaunchedEffect(matchedPreset) {
+    if (matchedPreset == null) {
+      customExpanded = true
+    }
+  }
 
   val cardBorder by
     animateColorAsState(
@@ -136,8 +153,18 @@ fun AccountabilityCooldownCard(
 
       AnimatedVisibility(
         visible = safe.enabled,
-        enter = expandVertically(tween(200)) + fadeIn(tween(160)),
-        exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
+        enter =
+          expandVertically(
+            animationSpec = tween(260, easing = FastOutSlowInEasing),
+            expandFrom = Alignment.Top,
+            clip = true,
+          ) + fadeIn(tween(200, easing = FastOutSlowInEasing)),
+        exit =
+          shrinkVertically(
+            animationSpec = tween(220, easing = FastOutSlowInEasing),
+            shrinkTowards = Alignment.Top,
+            clip = true,
+          ) + fadeOut(tween(150, easing = FastOutSlowInEasing)),
       ) {
         Column(
           modifier = Modifier.fillMaxWidth(),
@@ -232,8 +259,18 @@ fun AccountabilityCooldownCard(
 
           AnimatedVisibility(
             visible = customExpanded || matchedPreset == null,
-            enter = expandVertically(tween(200)) + fadeIn(tween(160)),
-            exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
+            enter =
+              expandVertically(
+                animationSpec = tween(260, easing = FastOutSlowInEasing),
+                expandFrom = Alignment.Top,
+                clip = true,
+              ) + fadeIn(tween(200, easing = FastOutSlowInEasing)),
+            exit =
+              shrinkVertically(
+                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                shrinkTowards = Alignment.Top,
+                clip = true,
+              ) + fadeOut(tween(150, easing = FastOutSlowInEasing)),
           ) {
             Surface(
               shape = RoundedCornerShape(12.dp),
@@ -243,20 +280,30 @@ fun AccountabilityCooldownCard(
             ) {
               Column(
                 modifier = Modifier.fillMaxWidth().padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
               ) {
-                CustomTierChipRow(
+                Text(
+                  text = "Type a delay for each tier (1s up to 24h max). Lower tiers stay ≤ higher tiers automatically.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                CustomTierInputRow(
                   label = "Tier 1 — first 3 delayed tries",
-                  selectedSeconds = safe.tier1Seconds,
-                  options = AccountabilityCooldownConfig.TIER1_SECOND_OPTIONS,
+                  seconds = safe.tier1Seconds,
                   enabled = controlsEnabled,
                   tagPrefix = "cooldown_tier1",
-                  onSelect = { chosen ->
-                    val nextTier2 = maxOf(safe.tier2Seconds, chosen)
+                  onSecondsChange = { chosen ->
+                    val clamped =
+                      chosen.coerceIn(
+                        AccountabilityCooldownConfig.MIN_DELAY_SECONDS,
+                        AccountabilityCooldownConfig.MAX_ALLOWED_SECONDS,
+                      )
+                    val nextTier2 = maxOf(safe.tier2Seconds, clamped)
                     val nextMax = maxOf(safe.maxSeconds, nextTier2)
                     onUpdateConfig(
                       safe.copy(
-                        tier1Seconds = chosen,
+                        tier1Seconds = clamped,
                         tier2Seconds = nextTier2,
                         maxSeconds = nextMax,
                       )
@@ -264,39 +311,51 @@ fun AccountabilityCooldownCard(
                   },
                 )
 
-                CustomTierChipRow(
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                CustomTierInputRow(
                   label = "Tier 2 — next 2 delayed tries",
-                  selectedSeconds = safe.tier2Seconds,
-                  options = AccountabilityCooldownConfig.TIER2_SECOND_OPTIONS,
+                  seconds = safe.tier2Seconds,
                   enabled = controlsEnabled,
                   tagPrefix = "cooldown_tier2",
-                  onSelect = { chosen ->
-                    val nextTier1 = minOf(safe.tier1Seconds, chosen)
-                    val nextMax = maxOf(safe.maxSeconds, chosen)
+                  onSecondsChange = { chosen ->
+                    val clamped =
+                      chosen.coerceIn(
+                        AccountabilityCooldownConfig.MIN_DELAY_SECONDS,
+                        AccountabilityCooldownConfig.MAX_ALLOWED_SECONDS,
+                      )
+                    val nextTier1 = minOf(safe.tier1Seconds, clamped)
+                    val nextMax = maxOf(safe.maxSeconds, clamped)
                     onUpdateConfig(
                       safe.copy(
                         tier1Seconds = nextTier1,
-                        tier2Seconds = chosen,
+                        tier2Seconds = clamped,
                         maxSeconds = nextMax,
                       )
                     )
                   },
                 )
 
-                CustomTierChipRow(
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                CustomTierInputRow(
                   label = "Max repeating delay (all further tries)",
-                  selectedSeconds = safe.maxSeconds,
-                  options = AccountabilityCooldownConfig.MAX_SECOND_OPTIONS,
+                  seconds = safe.maxSeconds,
                   enabled = controlsEnabled,
                   tagPrefix = "cooldown_max",
-                  onSelect = { chosen ->
-                    val nextTier2 = minOf(safe.tier2Seconds, chosen)
+                  onSecondsChange = { chosen ->
+                    val clamped =
+                      chosen.coerceIn(
+                        AccountabilityCooldownConfig.MIN_DELAY_SECONDS,
+                        AccountabilityCooldownConfig.MAX_ALLOWED_SECONDS,
+                      )
+                    val nextTier2 = minOf(safe.tier2Seconds, clamped)
                     val nextTier1 = minOf(safe.tier1Seconds, nextTier2)
                     onUpdateConfig(
                       safe.copy(
                         tier1Seconds = nextTier1,
                         tier2Seconds = nextTier2,
-                        maxSeconds = chosen,
+                        maxSeconds = clamped,
                       )
                     )
                   },
@@ -336,7 +395,7 @@ fun AccountabilityCooldownCard(
               val capLabel = AccountabilityCooldownConfig.formatCooldownDuration(safe.maxSeconds)
               Text(
                 text =
-                  "Safety cap active: delays stop escalating at $capLabel and simply repeat (hard ceiling: 5m). Entering the correct password resets the counter to 0 immediately.",
+                  "Safety cap active: delays stop escalating at $capLabel and simply repeat (hard ceiling: 24h). Entering the correct password resets the counter to 0 immediately.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -348,40 +407,164 @@ fun AccountabilityCooldownCard(
   }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CustomTierChipRow(
+private fun CustomTierInputRow(
   label: String,
-  selectedSeconds: Int,
-  options: List<Int>,
+  seconds: Int,
   enabled: Boolean,
   tagPrefix: String,
-  onSelect: (Int) -> Unit,
+  onSecondsChange: (Int) -> Unit,
 ) {
-  Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    Text(
-      text = label,
-      style = MaterialTheme.typography.labelLarge,
-      color = MaterialTheme.colorScheme.onSurface,
-    )
-    FlowRow(
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-      options.forEach { sec ->
-        FilterChip(
-          selected = selectedSeconds == sec,
-          enabled = enabled,
-          onClick = { onSelect(sec) },
-          label = { Text(AccountabilityCooldownConfig.formatCooldownDuration(sec)) },
-          colors =
-            FilterChipDefaults.filterChipColors(
-              selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-              selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ),
-          modifier = Modifier.testTag("${tagPrefix}_${sec}s_chip"),
-        )
+  val initial = remember { AccountabilityCooldownConfig.decomposeToUnit(seconds) }
+  var unit by remember { mutableStateOf(initial.second) }
+  var textValue by remember { mutableStateOf(initial.first.toString()) }
+  var hitMaxCap by remember { mutableStateOf(false) }
+
+  // Keep local field in sync when an external change (preset tap or monotonic adjustment) occurs.
+  LaunchedEffect(seconds) {
+    val parsed = textValue.toLongOrNull()
+    val currentSecs =
+      if (parsed != null && parsed > 0L) {
+        AccountabilityCooldownConfig.toClampedSeconds(parsed, unit)
+      } else {
+        -1
       }
+    if (currentSecs != seconds) {
+      val (decomposedVal, decomposedUnit) = AccountabilityCooldownConfig.decomposeToUnit(seconds)
+      unit = decomposedUnit
+      textValue = decomposedVal.toString()
+      hitMaxCap = false
+    }
+  }
+
+  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.weight(1f).padding(end = 8.dp),
+      )
+      Text(
+        text = AccountabilityCooldownConfig.formatCooldownDuration(seconds),
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary,
+      )
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      OutlinedTextField(
+        value = textValue,
+        onValueChange = { raw ->
+          val digits = raw.filter { it.isDigit() }.take(6)
+          if (digits.isEmpty()) {
+            textValue = ""
+            hitMaxCap = false
+            return@OutlinedTextField
+          }
+          val numeric = digits.toLongOrNull() ?: return@OutlinedTextField
+          if (numeric == 0L) {
+            textValue = "0"
+            hitMaxCap = false
+            return@OutlinedTextField
+          }
+          if (numeric > unit.maxInputValue.toLong()) {
+            textValue = unit.maxInputValue.toString()
+            hitMaxCap = true
+            onSecondsChange(AccountabilityCooldownConfig.MAX_ALLOWED_SECONDS)
+          } else {
+            textValue = numeric.toString()
+            hitMaxCap = false
+            onSecondsChange(AccountabilityCooldownConfig.toClampedSeconds(numeric, unit))
+          }
+        },
+        enabled = enabled,
+        singleLine = true,
+        placeholder = { Text("1–${unit.maxInputValue}") },
+        keyboardOptions =
+          KeyboardOptions(
+            keyboardType = KeyboardType.Number,
+            imeAction = ImeAction.Done,
+          ),
+        modifier = Modifier.width(104.dp).testTag("${tagPrefix}_number_input"),
+      )
+
+      Row(
+        modifier = Modifier.weight(1f),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        CooldownTimeUnit.entries.forEach { candidateUnit ->
+          val isSelected = unit == candidateUnit
+          Surface(
+            onClick = {
+              if (!enabled || isSelected) return@Surface
+              unit = candidateUnit
+              val parsed = textValue.toLongOrNull()?.coerceAtLeast(1L) ?: 1L
+              val clampedInput = parsed.coerceAtMost(candidateUnit.maxInputValue.toLong())
+              hitMaxCap = parsed > candidateUnit.maxInputValue.toLong()
+              textValue = clampedInput.toString()
+              onSecondsChange(
+                AccountabilityCooldownConfig.toClampedSeconds(clampedInput, candidateUnit)
+              )
+            },
+            enabled = enabled,
+            shape = RoundedCornerShape(10.dp),
+            color =
+              if (isSelected) MaterialTheme.colorScheme.secondaryContainer
+              else MaterialTheme.colorScheme.surfaceContainerHigh,
+            border =
+              BorderStroke(
+                width = if (isSelected) 1.5.dp else 1.dp,
+                color =
+                  if (isSelected) MaterialTheme.colorScheme.secondary
+                  else MaterialTheme.colorScheme.outlineVariant,
+              ),
+            modifier =
+              Modifier.weight(1f)
+                .defaultMinSize(minHeight = 48.dp)
+                .testTag("${tagPrefix}_unit_${candidateUnit.shortLabel.lowercase()}"),
+          ) {
+            Row(
+              modifier = Modifier.padding(PaddingValues(horizontal = 4.dp, vertical = 10.dp)),
+              horizontalArrangement = Arrangement.Center,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              SingleLineFitText(
+                text = candidateUnit.shortLabel,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                color =
+                  if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        }
+      }
+    }
+
+    if (hitMaxCap) {
+      Text(
+        text = "Capped at the 24-hour maximum (${unit.maxInputValue} ${unit.shortLabel}).",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.tertiary,
+      )
+    } else if (textValue.isEmpty() || textValue == "0") {
+      Text(
+        text = "Enter at least 1 ${unit.shortLabel.lowercase()} (keeping ${AccountabilityCooldownConfig.formatCooldownDuration(seconds)}).",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
     }
   }
 }

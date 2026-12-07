@@ -12,13 +12,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,16 +40,14 @@ import com.example.data.VaultLockPreferences
 import com.example.domain.AccountabilityLockPolicy
 import com.example.ui.screens.SettingsToggleRow
 
-/** Shared full-disclosure checklist used when enabling or reviewing Accountability Lock. */
+/** Concise lockout-risk checklist shown when enabling Accountability Lock. */
 internal val ACCOUNTABILITY_FULL_DISCLOSURE_BULLETS =
   listOf(
-    "No offline password recovery: your Accountability Password is stored as a one-way salted PBKDF2 hash. If forgotten, Allagí cannot recover or reset it.",
-    "App Lock gates everything: enabling App Accountability Lock requires your Accountability Password to open Allagí and locks all of Advanced Settings (re-locking immediately on exit).",
-    "Schedule Lock uses smart per-setting gates: Advanced Settings stays open for everyday options, while the Accountability Lock page and any setting that could weaken or pause a locked schedule require the Accountability Password anytime.",
-    "Device Setup stays locked anytime: opening Device Setup (including Device Admin controls) requires the Accountability Password in both App Lock and Schedule Lock modes, re-locking on exit.",
-    "Backup imports locked & clean exports: restoring any JSON backup requires the Accountability Password while active. Exported backups never include your password, Accountability settings, cooldown config, or per-schedule accountability tags.",
-    "Mutually exclusive modes: you can enable either App Accountability Lock OR Schedule Accountability Lock, not both at once. App Lock pauses your regular Deactivation Password by default (keeping it saved).",
-    "Repeating wrong-attempt cooldown cap: delays slow rapid guessing, can be customized on the Accountability Lock page, and stop escalating at your chosen maximum cap (up to 5 minutes max) so you can never be locked out forever.",
+    "No password recovery: your Accountability Password is stored as a one-way salted hash. If forgotten, Allagí cannot recover or reset it.",
+    "Turning off or changing protection: once a password is set, turning Accountability Lock off, opening its settings page, or changing/removing the password requires it.",
+    "Device Setup & permissions: opening Device Setup (including Device Admin controls) is locked behind the password whenever active.",
+    "Backup restores: importing any JSON backup requires the Accountability Password while active.",
+    "Protected locks & bypass toggles: active protected sessions, linked lists, and settings that could weaken locks cannot be changed without the password.",
     "Emergency access: keep Emergency Calls & Keyboards enabled if you want phone/dialer access during strict locks.",
   )
 
@@ -78,6 +79,7 @@ fun AccountabilityLockSettingsCard(
   var showEnableMasterWarning by remember { mutableStateOf(false) }
   var showDisableMasterConfirm by remember { mutableStateOf(false) }
   var showVerifyDisableDialog by remember { mutableStateOf(false) }
+  var showFeaturesHelpDialog by remember { mutableStateOf(false) }
   var verifyError by remember { mutableStateOf<String?>(null) }
   var isVerifying by remember { mutableStateOf(false) }
 
@@ -128,6 +130,17 @@ fun AccountabilityLockSettingsCard(
             text = "Accountability Lock",
             style = MaterialTheme.typography.titleMedium,
           )
+          IconButton(
+            onClick = { showFeaturesHelpDialog = true },
+            modifier = Modifier.size(36.dp).testTag("accountability_help_button"),
+          ) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+              contentDescription = "How Accountability Lock works",
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(19.dp),
+            )
+          }
         }
 
         StatusPill(
@@ -205,91 +218,116 @@ fun AccountabilityLockSettingsCard(
         },
       )
 
-      if (enabled) {
-        val actionContainer =
-          if (hasAccPassword) MaterialTheme.colorScheme.surfaceContainerHigh
-          else MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
-        val actionBorder =
-          if (hasAccPassword) MaterialTheme.colorScheme.outlineVariant
-          else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
-        val actionContentColor =
-          if (hasAccPassword) MaterialTheme.colorScheme.onSurface
-          else MaterialTheme.colorScheme.onTertiaryContainer
+      val actionContainer =
+        when {
+          !enabled -> MaterialTheme.colorScheme.surfaceContainerLow
+          hasAccPassword -> MaterialTheme.colorScheme.surfaceContainerHigh
+          else -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
+        }
+      val actionBorder =
+        when {
+          !enabled -> MaterialTheme.colorScheme.outlineVariant
+          hasAccPassword -> MaterialTheme.colorScheme.outlineVariant
+          else -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+        }
+      val actionContentColor =
+        when {
+          !enabled -> MaterialTheme.colorScheme.onSurface
+          hasAccPassword -> MaterialTheme.colorScheme.onSurface
+          else -> MaterialTheme.colorScheme.onTertiaryContainer
+        }
 
-        Surface(
-          onClick = onOpenAccountabilitySettings,
-          shape = RoundedCornerShape(12.dp),
-          color = actionContainer,
-          border = BorderStroke(1.dp, actionBorder),
-          modifier =
-            Modifier.fillMaxWidth()
-              .heightIn(min = 52.dp)
-              .testTag("open_accountability_settings_button"),
+      Surface(
+        onClick = onOpenAccountabilitySettings,
+        shape = RoundedCornerShape(12.dp),
+        color = actionContainer,
+        border = BorderStroke(1.dp, actionBorder),
+        modifier =
+          Modifier.fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .testTag("open_accountability_settings_button"),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
         ) {
           Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
           ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-              modifier = Modifier.weight(1f).padding(end = 8.dp),
-            ) {
-              Icon(
-                imageVector = if (hasAccPassword) Icons.Filled.Lock else Icons.Filled.Warning,
-                contentDescription = null,
-                tint =
-                  if (hasAccPassword) MaterialTheme.colorScheme.error
-                  else MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.size(20.dp),
-              )
-              Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                  text =
-                    if (hasAccPassword) "Open Accountability Lock Settings"
-                    else "Finish Setup: Set Password & Mode",
-                  style = MaterialTheme.typography.titleSmall,
-                  fontWeight = FontWeight.SemiBold,
-                  color = actionContentColor,
-                )
-                Text(
-                  text =
-                    if (hasAccPassword) {
-                      if (isAdvancedAlreadyUnlocked) {
-                        "Password, lock mode, deactivation pause & cooldown delays"
-                      } else {
-                        "Password required • Mode, deactivation pause & cooldown delays"
-                      }
-                    } else {
-                      "Tap to open the dedicated setup page"
-                    },
-                  style = MaterialTheme.typography.bodySmall,
-                  color =
-                    if (hasAccPassword) MaterialTheme.colorScheme.onSurfaceVariant
-                    else MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f),
-                )
-              }
-            }
             Icon(
-              imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-              contentDescription = "Open Accountability Lock Settings",
-              tint = actionContentColor,
+              imageVector =
+                when {
+                  !enabled -> Icons.Filled.Key
+                  hasAccPassword -> Icons.Filled.Lock
+                  else -> Icons.Filled.Warning
+                },
+              contentDescription = null,
+              tint =
+                when {
+                  !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                  hasAccPassword -> MaterialTheme.colorScheme.error
+                  else -> MaterialTheme.colorScheme.tertiary
+                },
+              modifier = Modifier.size(20.dp),
             )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(
+                text =
+                  when {
+                    !enabled -> "Accountability Lock Settings"
+                    hasAccPassword -> "Open Accountability Lock Settings"
+                    else -> "Finish Setup: Set Password & Mode"
+                  },
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = actionContentColor,
+              )
+              Text(
+                text =
+                  when {
+                    !enabled && hasAccPassword ->
+                      "Off • Change or delete saved password (other options grayed out)"
+                    !enabled ->
+                      "Off • Set a password ahead of time (other options grayed out)"
+                    hasAccPassword && isAdvancedAlreadyUnlocked ->
+                      "Password, lock mode, deactivation pause & cooldown delays"
+                    hasAccPassword ->
+                      "Password required • Mode, deactivation pause & cooldown delays"
+                    else ->
+                      "Tap to open the dedicated setup page"
+                  },
+                style = MaterialTheme.typography.bodySmall,
+                color =
+                  if (!enabled || hasAccPassword) MaterialTheme.colorScheme.onSurfaceVariant
+                  else MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f),
+              )
+            }
           }
+          Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = "Open Accountability Lock Settings",
+            tint = actionContentColor,
+          )
         }
       }
     }
+  }
+
+  if (showFeaturesHelpDialog) {
+    AccountabilityFeaturesHelpDialog(onDismiss = { showFeaturesHelpDialog = false })
   }
 
   if (showEnableMasterWarning) {
     AccountabilityWarningDialog(
       title = "Enable Accountability Lock?",
       intro =
-        "Please review everything Accountability Lock restricts once you set your Accountability Password:",
+        "Warning: once a password is set, you can lose access to the following without it:",
       bulletPoints = ACCOUNTABILITY_FULL_DISCLOSURE_BULLETS,
       checkboxLabel =
-        "I understand these restrictions and that forgetting the Accountability Password can lock me out of Allagí settings and active locks.",
+        "I understand what gets locked behind this password and that there is no offline recovery if I forget it.",
       confirmLabel = "Enable Accountability Lock",
       testTagPrefix = "acc_master_warning",
       onDismiss = { showEnableMasterWarning = false },

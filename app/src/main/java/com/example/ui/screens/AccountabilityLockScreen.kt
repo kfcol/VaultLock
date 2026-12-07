@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -56,6 +57,7 @@ import com.example.domain.AccountabilityCooldownConfig
 import com.example.domain.AccountabilityLockPolicy
 import com.example.ui.components.ACCOUNTABILITY_FULL_DISCLOSURE_BULLETS
 import com.example.ui.components.AccountabilityCooldownCard
+import com.example.ui.components.AccountabilityFeaturesHelpDialog
 import com.example.ui.components.AccountabilityWarningDialog
 import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.BackToTopButton
@@ -106,6 +108,7 @@ fun AccountabilityLockScreen(
   var removeError by remember { mutableStateOf<String?>(null) }
   var isRemovingPassword by remember { mutableStateOf(false) }
   var showDisclosuresDialog by remember { mutableStateOf(false) }
+  var showFeaturesHelpDialog by remember { mutableStateOf(false) }
   var modifiedSettings by remember { mutableStateOf(false) }
   var highlightedId by remember { mutableStateOf<String?>(null) }
 
@@ -186,6 +189,16 @@ fun AccountabilityLockScreen(
               text = "Separate password, lock mode & repeating cooldowns.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          IconButton(
+            onClick = { showFeaturesHelpDialog = true },
+            modifier = Modifier.testTag("accountability_page_help_button"),
+          ) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+              contentDescription = "How Accountability Lock works",
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
           StatusPill(
@@ -312,10 +325,15 @@ fun AccountabilityLockScreen(
                 )
                 Text(
                   text =
-                    if (hasAccPassword) {
-                      "Separate from your Deactivation Password. Stored locally as a one-way salted PBKDF2 hash and never exported in backups."
-                    } else {
-                      "Lock modes and cooldown controls below stay locked until you create a separate Accountability Password."
+                    when {
+                      hasAccPassword && !enabled ->
+                        "Saved while Accountability Lock is off. Changing or removing it still requires entering your current password."
+                      hasAccPassword ->
+                        "Separate from your Deactivation Password. Stored locally as a one-way salted PBKDF2 hash and never exported in backups."
+                      !enabled ->
+                        "You can set a password now even while Accountability Lock is off. Modes and cooldown options below activate once turned on."
+                      else ->
+                        "Lock modes and cooldown controls below stay locked until you create a separate Accountability Password."
                     },
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -360,7 +378,6 @@ fun AccountabilityLockScreen(
                   configureError = null
                   showConfigurePasswordDialog = true
                 },
-                enabled = enabled,
                 colors =
                   ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.error,
@@ -644,14 +661,18 @@ fun AccountabilityLockScreen(
 
   // --- Dialogs ---
 
+  if (showFeaturesHelpDialog) {
+    AccountabilityFeaturesHelpDialog(onDismiss = { showFeaturesHelpDialog = false })
+  }
+
   if (showEnableMasterWarning) {
     AccountabilityWarningDialog(
       title = "Enable Accountability Lock?",
       intro =
-        "Please review everything Accountability Lock restricts once you set your Accountability Password:",
+        "Warning: once a password is set, you can lose access to the following without it:",
       bulletPoints = ACCOUNTABILITY_FULL_DISCLOSURE_BULLETS,
       checkboxLabel =
-        "I understand these restrictions and that forgetting the Accountability Password can lock me out of Allagí settings and active locks.",
+        "I understand what gets locked behind this password and that there is no offline recovery if I forget it.",
       confirmLabel = "Enable Accountability Lock",
       testTagPrefix = "acc_master_warning",
       onDismiss = { showEnableMasterWarning = false },

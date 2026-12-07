@@ -494,8 +494,11 @@ fun LockNowScreen(
         border = BorderStroke(1.dp, glowColor.copy(alpha = 0.38f)),
         modifier =
           Modifier.fillMaxWidth()
-            .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
-            .drawBehind {
+            .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
+      ) {
+        Box(
+          modifier =
+            Modifier.fillMaxWidth().drawBehind {
               drawRect(
                 brush =
                   Brush.radialGradient(
@@ -504,18 +507,18 @@ fun LockNowScreen(
                     radius = size.maxDimension * 0.9f,
                   )
               )
+            }
+        ) {
+          AnimatedContent(
+            targetState = heroMode,
+            transitionSpec = {
+              (fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                scaleIn(initialScale = 0.97f, animationSpec = tween(240)))
+                .togetherWith(fadeOut(tween(160)))
+                .using(SizeTransform(clip = false))
             },
-      ) {
-        AnimatedContent(
-          targetState = heroMode,
-          transitionSpec = {
-            (fadeIn(tween(240, easing = FastOutSlowInEasing)) +
-              scaleIn(initialScale = 0.97f, animationSpec = tween(240)))
-              .togetherWith(fadeOut(tween(160)))
-              .using(SizeTransform(clip = false))
-          },
-          label = "hero_mode_content",
-        ) { mode ->
+            label = "hero_mode_content",
+          ) { mode ->
           Column(
             modifier = Modifier.fillMaxWidth().padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -929,6 +932,7 @@ fun LockNowScreen(
             }
           }
         }
+      }
       }
 
       // Duration & List selector (shown when Lock Now isn't running and countdown isn't running)

@@ -13,6 +13,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -311,6 +312,20 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
       isAppUnlockedForSession = true
     }
     wasAppLockActive = isAppLockActive
+  }
+
+  val systemInDark = isSystemInDarkTheme()
+  LaunchedEffect(
+    uiState.preferencesLoaded,
+    uiState.preferences.themedAppIconEnabled,
+    uiState.preferences.appTheme,
+    uiState.preferences.followSystemTheme,
+    systemInDark,
+    uiState.preferences.customThemePalette,
+    uiState.preferences.customAppIconKey,
+  ) {
+    if (!uiState.preferencesLoaded) return@LaunchedEffect
+    viewModel.syncLauncherIcon(systemInDarkTheme = systemInDark)
   }
 
   DisposableEffect(lifecycleOwner, context) {
@@ -718,7 +733,8 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
                 ROUTE_STATS ->
                   StatsScreen(
                     uiState = uiState,
-                    onSelectUsageRange = viewModel::refreshUsageStats,
+                    onSelectUsageRange = viewModel::selectUsageRange,
+                    onSelectChartDays = viewModel::setStatsChartDays,
                     onSetUsageBaselineWindowDays = viewModel::setUsageBaselineWindowDays,
                     onResetUsageTracking = viewModel::resetUsageTracking,
                     onOpenStatsAppFilter = {
@@ -803,6 +819,8 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onSetAppTheme = viewModel::setAppTheme,
               onSetFollowSystemTheme = viewModel::setFollowSystemTheme,
               onSetCustomThemePalette = { palette -> viewModel.setCustomThemePalette(palette) },
+              onSetThemedAppIconEnabled = viewModel::setThemedAppIconEnabled,
+              onSetCustomAppIconKey = viewModel::setCustomAppIconKey,
               onAddCustomDurationPreset = viewModel::addCustomDurationPreset,
               onRemoveCustomDurationPreset = viewModel::removeCustomDurationPreset,
               onResetCustomDurationPresets = viewModel::resetCustomDurationPresets,

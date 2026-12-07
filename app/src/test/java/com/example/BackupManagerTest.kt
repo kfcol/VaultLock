@@ -66,6 +66,10 @@ class BackupManagerTest {
             usageBaselineWindowDays = 7,
             usageTrackingResetAtMillis = 1_794_500_000_000L,
             statsExcludedPackages = setOf("com.aistudio.vaultlock.kpxwrm", "com.example.chess"),
+            statsUsageRangeDays = 30,
+            statsChartDays = 14,
+            themedAppIconEnabled = true,
+            customAppIconKey = "black_white",
           ),
         appLists =
           listOf(
@@ -183,6 +187,10 @@ class BackupManagerTest {
       setOf("com.aistudio.vaultlock.kpxwrm", "com.example.chess"),
       parsed.preferences.statsExcludedPackages,
     )
+    assertEquals(30, parsed.preferences.statsUsageRangeDays)
+    assertEquals(14, parsed.preferences.statsChartDays)
+    assertTrue(parsed.preferences.themedAppIconEnabled)
+    assertEquals("black_white", parsed.preferences.customAppIconKey)
 
     assertEquals(2, parsed.appLists.size)
     assertEquals("Essentials", parsed.appLists[0].name)
@@ -245,6 +253,10 @@ class BackupManagerTest {
     assertEquals(14, v2Result.preferences.usageBaselineWindowDays)
     assertEquals(0L, v2Result.preferences.usageTrackingResetAtMillis)
     assertTrue(v2Result.preferences.statsExcludedPackages.isEmpty())
+    assertEquals(7, v2Result.preferences.statsUsageRangeDays)
+    assertEquals(7, v2Result.preferences.statsChartDays)
+    assertFalse(v2Result.preferences.themedAppIconEnabled)
+    assertNull(v2Result.preferences.customAppIconKey)
 
     assertTrue(BackupManager.parseFromJson("{not-json").isFailure)
     assertTrue(BackupManager.parseFromJson("""{"backupVersion": 999}""").isFailure)
