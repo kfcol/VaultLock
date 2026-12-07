@@ -3,7 +3,10 @@ package com.example.ui.screens
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,22 +28,22 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,12 +57,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.domain.SearchMatchEngine
 import com.example.domain.formatDurationCompact
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AppIconThumbnail
 import com.example.ui.components.BackToTopButton
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
+import com.example.ui.components.UnifiedSearchBar
+import com.example.ui.components.activeRangeForField
+import com.example.ui.components.buildHighlightedText
+import com.example.ui.components.rememberSearchHighlightColors
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private data class StatsFilterAppEntry(
@@ -188,11 +197,12 @@ fun StatsAppFilterScreen(
     }
 
   val normalizedQuery = searchQuery.trim().lowercase()
+  val searchTokens = remember(searchQuery) { SearchMatchEngine.tokenize(searchQuery) }
   val visibleEntries =
     remember(
       allEntries,
       excludedPackages,
-      normalizedQuery,
+      searchTokens,
       sortByMostUsed,
       showExcludedOnly,
       showSystemApps,
@@ -204,9 +214,9 @@ fun StatsAppFilterScreen(
           val keepSystem =
             showSystemApps || !entry.isSystemApp || entry.usageMillis >= 1000L || isExcluded
           if (!keepSystem) return@filter false
-          if (normalizedQuery.isNotEmpty()) {
-            entry.label.lowercase().contains(normalizedQuery) ||
-              entry.packageName.lowercase().contains(normalizedQuery)
+          if (searchTokens.isNotEmpty()) {
+            val haystack = "${entry.label} ${entry.packageName}".lowercase()
+            searchTokens.all { haystack.contains(it) }
           } else {
             true
           }
@@ -221,18 +231,76 @@ fun StatsAppFilterScreen(
       }
     }
 
+  val matches =
+    remember(visibleEntries, searchQuery) {
+      SearchMatchEngine.indexMatches(
+        items = visibleEntries,
+        query = searchQuery,
+        itemKey = { it.packageName },
+        itemFields = { entry -> listOf("label" to entry.label) },
+        includeFallbackWhenNoFieldMatches = true,
+      )
+    }
+
+  var activeMatchIndex by remember { mutableIntStateOf(-1) }
+  var immediateScrollToken by remember { mutableIntStateOf(0) }
+  var lastQueryForReset by remember { mutableStateOf("") }
+  var lastScrolledQuery by remember { mutableStateOf("") }
+
+  LaunchedEffect(searchQuery, matches.size) {
+    activeMatchIndex =
+      if (searchQuery != lastQueryForReset) {
+        lastQueryForReset = searchQuery
+        if (matches.isEmpty()) -1 else 0
+      } else {
+        SearchMatchEngine.clampIndex(activeMatchIndex, matches.size)
+      }
+  }
+
+  // LazyColumn items before app rows: 0 = summary_bar, 1 = filter_chips
+  val appRowBaseIndex = 2
+
+  LaunchedEffect(searchQuery, matches) {
+    if (searchQuery.isBlank() || matches.isEmpty()) {
+      lastScrolledQuery = searchQuery
+      return@LaunchedEffect
+    }
+    if (searchQuery != lastScrolledQuery) {
+      delay(120L)
+      lastScrolledQuery = searchQuery
+      listState.animateScrollToItem(appRowBaseIndex + matches[0].itemListIndex)
+    }
+  }
+
+  LaunchedEffect(immediateScrollToken) {
+    if (immediateScrollToken == 0) return@LaunchedEffect
+    val target = matches.getOrNull(activeMatchIndex) ?: return@LaunchedEffect
+    listState.animateScrollToItem(appRowBaseIndex + target.itemListIndex)
+  }
+
+  val stepMatch: (Int) -> Unit = { delta ->
+    if (matches.isNotEmpty()) {
+      activeMatchIndex = SearchMatchEngine.stepIndex(activeMatchIndex, matches.size, delta)
+      immediateScrollToken++
+    }
+  }
+
+  val activeMatch = matches.getOrNull(activeMatchIndex)
+  val highlightColors = rememberSearchHighlightColors()
+
   val excludedCount = excludedPackages.size
   val totalVisibleBaseCount = allEntries.size
   val includedCount = (totalVisibleBaseCount - excludedCount).coerceAtLeast(0)
 
   Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-    LazyColumn(
-      state = listState,
-      modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
-      contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      item(key = "top_bar", contentType = "top_bar") {
+    Column(modifier = Modifier.widthIn(max = 600.dp).fillMaxSize()) {
+      Column(
+        modifier =
+          Modifier.fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
@@ -261,7 +329,33 @@ fun StatsAppFilterScreen(
             )
           }
         }
+
+        UnifiedSearchBar(
+          query = searchQuery,
+          onQueryChange = { searchQuery = it },
+          placeholder = "Search apps",
+          matchCount = matches.size,
+          activeMatchIndex = activeMatchIndex,
+          onPreviousMatch = { stepMatch(-1) },
+          onNextMatch = { stepMatch(+1) },
+          inputTestTag = "stats_filter_search_input",
+          clearTestTag = "stats_filter_clear_search_button",
+          prevTestTag = "stats_filter_search_prev_button",
+          nextTestTag = "stats_filter_search_next_button",
+          countTestTag = "stats_filter_search_match_count",
+        )
       }
+
+      if (searchQuery.isNotBlank() || listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+      }
+
+      LazyColumn(
+        state = listState,
+        modifier = Modifier.weight(1f).fillMaxWidth(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
 
       item(key = "summary_bar", contentType = "summary_bar") {
         Row(
@@ -306,32 +400,8 @@ fun StatsAppFilterScreen(
         }
       }
 
-      item(key = "search_and_filters", contentType = "search_and_filters") {
-        Column(
-          modifier = Modifier.fillMaxWidth(),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("Search apps...") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            trailingIcon = {
-              if (searchQuery.isNotEmpty()) {
-                IconButton(
-                  onClick = { searchQuery = "" },
-                  modifier = Modifier.testTag("stats_filter_clear_search_button"),
-                ) {
-                  Icon(Icons.Filled.Close, contentDescription = "Clear search")
-                }
-              }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth().testTag("stats_filter_search_input"),
-          )
-
-          FlowRow(
+      item(key = "filter_chips", contentType = "filter_chips") {
+        FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
@@ -382,7 +452,6 @@ fun StatsAppFilterScreen(
               modifier = Modifier.testTag("stats_filter_show_system"),
             )
           }
-        }
       }
 
       if (visibleEntries.isEmpty()) {
@@ -429,6 +498,18 @@ fun StatsAppFilterScreen(
           contentType = { "stats_filter_app_row" },
         ) { entry ->
           val isIncluded = entry.packageName !in excludedPackages
+          val isActiveMatch = activeMatch?.itemKey == entry.packageName
+          val rowBorderColor by
+            animateColorAsState(
+              targetValue =
+                when {
+                  isActiveMatch -> MaterialTheme.colorScheme.primary
+                  isIncluded -> MaterialTheme.colorScheme.outlineVariant
+                  else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                },
+              animationSpec = tween(180),
+              label = "stats_filter_row_border",
+            )
           Surface(
             shape = RoundedCornerShape(16.dp),
             color =
@@ -436,10 +517,8 @@ fun StatsAppFilterScreen(
               else MaterialTheme.colorScheme.surfaceContainerLow,
             border =
               BorderStroke(
-                width = 1.dp,
-                color =
-                  if (isIncluded) MaterialTheme.colorScheme.outlineVariant
-                  else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                width = if (isActiveMatch) 1.5.dp else 1.dp,
+                color = rowBorderColor,
               ),
             modifier =
               Modifier.fillMaxWidth()
@@ -469,7 +548,13 @@ fun StatsAppFilterScreen(
                   horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                   Text(
-                    text = entry.label,
+                    text =
+                      buildHighlightedText(
+                        text = entry.label,
+                        tokens = searchTokens,
+                        colors = highlightColors,
+                        activeRange = activeRangeForField(activeMatch, entry.packageName, "label"),
+                      ),
                     style = MaterialTheme.typography.titleSmall,
                     color =
                       if (isIncluded) MaterialTheme.colorScheme.onSurface
@@ -517,6 +602,7 @@ fun StatsAppFilterScreen(
 
       item(key = "bottom_spacer", contentType = "bottom_spacer") {
         Spacer(Modifier.height(52.dp))
+      }
       }
     }
 

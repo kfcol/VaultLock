@@ -1,16 +1,19 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,24 +39,24 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PrivacyTip
-import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SettingsSuggest
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,18 +65,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.example.domain.AccountabilityLockPolicy
 import com.example.domain.ChangelogCatalog
+import com.example.domain.SearchMatchEngine
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
+import com.example.ui.components.UnifiedSearchBar
 import com.example.ui.components.VerifyPasswordDialog
+import com.example.ui.components.activeRangeForField
+import com.example.ui.components.buildHighlightedText
+import com.example.ui.components.rememberSearchHighlightColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -89,7 +97,7 @@ private enum class SettingsSearchDestination {
   BACKUP_SECTION,
   UPDATES_SECTION,
   CHANGELOG,
-  TUTORIAL,
+  WIKI,
   PRIVACY_POLICY,
 }
 
@@ -289,8 +297,8 @@ private val SETTINGS_SEARCH_INDEX =
       id = "app_theme",
       title = "App Theme (Sith, Warm, Custom Palette & More)",
       locationLabel = "Cosmetics",
-      description = "Switch between 7 themes including Sith, Warm, and Custom color palette, or follow system",
-      keywords = "theme dark light warm bedtime amoled red black sith crimson custom palette color picker auto switch colors",
+      description = "Switch between 6 themes including Sith, Warm, and Custom color palette, or follow system",
+      keywords = "theme dark light warm bedtime red black sith crimson custom palette color picker auto switch colors",
       icon = Icons.Filled.Palette,
       destination = SettingsSearchDestination.COSMETICS,
     ),
@@ -340,13 +348,13 @@ private val SETTINGS_SEARCH_INDEX =
       destination = SettingsSearchDestination.CHANGELOG,
     ),
     SettingsSearchEntry(
-      id = "tutorial",
-      title = "Replay App Tutorial",
+      id = "app_wiki",
+      title = "App Wiki & Feature Guide",
       locationLabel = "Updates & Guide",
-      description = "Open the quick 5-step tour of Allagí features",
-      keywords = "tutorial guide tour help walkthrough",
-      icon = Icons.Filled.School,
-      destination = SettingsSearchDestination.TUTORIAL,
+      description = "Detailed offline manual with how-to steps, tips, FAQ & direct setting links",
+      keywords = "wiki guide manual help tutorial documentation faq troubleshooting how to reference",
+      icon = Icons.Filled.MenuBook,
+      destination = SettingsSearchDestination.WIKI,
     ),
     SettingsSearchEntry(
       id = "privacy_policy",
@@ -385,7 +393,9 @@ fun SettingsScreen(
   onOpenSetup: () -> Unit,
   onOpenChangelog: () -> Unit,
   onOpenPrivacyPolicy: () -> Unit,
-  onReplayTutorial: () -> Unit,
+  onOpenWiki: () -> Unit,
+  initialHighlightCardKey: String? = null,
+  onConsumeInitialHighlight: () -> Unit = {},
   scrollResetToken: Int = 0,
   modifier: Modifier = Modifier,
 ) {
@@ -431,20 +441,95 @@ fun SettingsScreen(
     }
   }
 
+  LaunchedEffect(initialHighlightCardKey) {
+    if (!initialHighlightCardKey.isNullOrBlank()) {
+      isSearchOpen = false
+      searchQuery = ""
+      delay(60L)
+      val targetIndex =
+        when (initialHighlightCardKey) {
+          "backup_card" -> if (canEnforceLock) 2 else 3
+          "changelog_card" -> 4
+          else -> 0
+        }
+      listState.animateScrollToItem(targetIndex)
+      highlightedCardKey = initialHighlightCardKey
+      onConsumeInitialHighlight()
+    }
+  }
+
+  val searchTokens = remember(searchQuery) { SearchMatchEngine.tokenize(searchQuery) }
   val filteredSearchEntries =
-    remember(searchQuery) {
-      val trimmed = searchQuery.trim()
-      if (trimmed.isEmpty()) {
+    remember(searchTokens) {
+      if (searchTokens.isEmpty()) {
         emptyList()
       } else {
-        val tokens = trimmed.lowercase().split(" ").filter { it.isNotBlank() }
         SETTINGS_SEARCH_INDEX.filter { entry ->
           val haystack =
             "${entry.title} ${entry.locationLabel} ${entry.description} ${entry.keywords}".lowercase()
-          tokens.all { haystack.contains(it) }
+          searchTokens.all { haystack.contains(it) }
         }
       }
     }
+
+  val searchMatches =
+    remember(filteredSearchEntries, searchQuery) {
+      SearchMatchEngine.indexMatches(
+        items = filteredSearchEntries,
+        query = searchQuery,
+        itemKey = { it.id },
+        itemFields = { entry ->
+          listOf(
+            "title" to entry.title,
+            "description" to entry.description,
+            "location" to "In ${entry.locationLabel}",
+          )
+        },
+        includeFallbackWhenNoFieldMatches = true,
+      )
+    }
+
+  var activeMatchIndex by remember { mutableIntStateOf(-1) }
+  var immediateScrollToken by remember { mutableIntStateOf(0) }
+  var lastScrolledQuery by remember { mutableStateOf("") }
+
+  LaunchedEffect(searchQuery, searchMatches.size) {
+    activeMatchIndex = if (searchMatches.isEmpty()) -1 else 0
+  }
+
+  LaunchedEffect(isSearchOpen, searchQuery, searchMatches) {
+    if (!isSearchOpen || searchQuery.isBlank() || searchMatches.isEmpty()) {
+      lastScrolledQuery = searchQuery
+      return@LaunchedEffect
+    }
+    if (searchQuery != lastScrolledQuery) {
+      delay(120L)
+      lastScrolledQuery = searchQuery
+      listState.animateScrollToItem(searchMatches[0].itemListIndex)
+    }
+  }
+
+  LaunchedEffect(immediateScrollToken) {
+    if (immediateScrollToken == 0) return@LaunchedEffect
+    val target = searchMatches.getOrNull(activeMatchIndex) ?: return@LaunchedEffect
+    listState.animateScrollToItem(target.itemListIndex)
+  }
+
+  val stepMatch: (Int) -> Unit = { delta ->
+    if (searchMatches.isNotEmpty()) {
+      activeMatchIndex = SearchMatchEngine.stepIndex(activeMatchIndex, searchMatches.size, delta)
+      immediateScrollToken++
+    }
+  }
+
+  val activeMatch = searchMatches.getOrNull(activeMatchIndex)
+  val highlightColors = rememberSearchHighlightColors()
+
+  BackHandler(enabled = isSearchOpen) {
+    isSearchOpen = false
+    searchQuery = ""
+    activeMatchIndex = -1
+  }
 
   val exportBackupLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -470,100 +555,106 @@ fun SettingsScreen(
     }
 
   Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-    LazyColumn(
-      state = listState,
-      modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
-      contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      item(key = "header", contentType = "header") {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top,
+    Column(modifier = Modifier.widthIn(max = 600.dp).fillMaxSize()) {
+      // Pinned top header + expandable search bar so ▲/▼ arrows stay reachable while scrolling
+      Column(
+        modifier =
+          Modifier.fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.Top,
+        ) {
+          Column(
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
-            Column(
-              modifier = Modifier.weight(1f).padding(end = 8.dp),
-              verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              Text(
-                text = "App Settings",
-                style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.onBackground,
-              )
-              Text(
-                text = "Cosmetics, advanced lock rules, backups, and permissions.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            IconButton(
-              onClick = {
-                if (isSearchOpen) {
-                  isSearchOpen = false
-                  searchQuery = ""
-                } else {
-                  isSearchOpen = true
-                }
-              },
-              modifier = Modifier.testTag("settings_search_toggle_button"),
-            ) {
-              Icon(
-                imageVector = if (isSearchOpen) Icons.Filled.Close else Icons.Filled.Search,
-                contentDescription = if (isSearchOpen) "Close settings search" else "Search settings",
-                tint =
-                  if (isSearchOpen) MaterialTheme.colorScheme.primary
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
+            Text(
+              text = "App Settings",
+              style = MaterialTheme.typography.displaySmall,
+              color = MaterialTheme.colorScheme.onBackground,
+            )
+            Text(
+              text = "Cosmetics, advanced lock rules, backups, and permissions.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
           }
-
-          AnimatedVisibility(
-            visible = isSearchOpen,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically(),
+          IconButton(
+            onClick = {
+              if (isSearchOpen) {
+                isSearchOpen = false
+                searchQuery = ""
+                activeMatchIndex = -1
+              } else {
+                isSearchOpen = true
+              }
+            },
+            modifier = Modifier.testTag("settings_search_toggle_button"),
           ) {
-            OutlinedTextField(
-              value = searchQuery,
-              onValueChange = { searchQuery = it },
-              placeholder = { Text("Search settings") },
-              leadingIcon = {
-                Icon(
-                  imageVector = Icons.Filled.Search,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              },
-              trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                  IconButton(
-                    onClick = { searchQuery = "" },
-                    modifier = Modifier.testTag("settings_search_clear_button"),
-                  ) {
-                    Icon(
-                      imageVector = Icons.Filled.Close,
-                      contentDescription = "Clear search",
-                    )
-                  }
-                }
-              },
-              singleLine = true,
-              shape = RoundedCornerShape(14.dp),
-              colors =
-                OutlinedTextFieldDefaults.colors(
-                  focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                  unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
-              modifier =
-                Modifier.fillMaxWidth()
-                  .focusRequester(searchFocusRequester)
-                  .testTag("settings_search_input"),
+            Icon(
+              imageVector = if (isSearchOpen) Icons.Filled.Close else Icons.Filled.Search,
+              contentDescription = if (isSearchOpen) "Close settings search" else "Search settings",
+              tint =
+                if (isSearchOpen) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
         }
+
+        AnimatedVisibility(
+          visible = isSearchOpen,
+          enter =
+            expandVertically(
+              animationSpec = tween(220, easing = FastOutSlowInEasing),
+              expandFrom = Alignment.Top,
+              clip = true,
+            ) + fadeIn(tween(170)),
+          exit =
+            shrinkVertically(
+              animationSpec = tween(190, easing = FastOutSlowInEasing),
+              shrinkTowards = Alignment.Top,
+              clip = true,
+            ) + fadeOut(tween(130)),
+        ) {
+          UnifiedSearchBar(
+            query = searchQuery,
+            onQueryChange = { searchQuery = it },
+            placeholder = "Search settings",
+            matchCount = searchMatches.size,
+            activeMatchIndex = activeMatchIndex,
+            secondaryStatusLabel =
+              if (filteredSearchEntries.isNotEmpty()) {
+                "${filteredSearchEntries.size} ${if (filteredSearchEntries.size == 1) "setting" else "settings"}"
+              } else {
+                null
+              },
+            onPreviousMatch = { stepMatch(-1) },
+            onNextMatch = { stepMatch(+1) },
+            focusRequester = searchFocusRequester,
+            inputTestTag = "settings_search_input",
+            clearTestTag = "settings_search_clear_button",
+            prevTestTag = "settings_search_prev_button",
+            nextTestTag = "settings_search_next_button",
+            countTestTag = "settings_search_match_count",
+          )
+        }
       }
 
+      if (isSearchOpen || listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+      }
+
+      LazyColumn(
+        state = listState,
+        modifier = Modifier.weight(1f).fillMaxWidth(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
       if (isSearchOpen && searchQuery.isNotBlank()) {
         if (filteredSearchEntries.isEmpty()) {
           item(key = "search_empty", contentType = "search_empty") {
@@ -583,12 +674,35 @@ fun SettingsScreen(
           }
         } else {
           items(filteredSearchEntries, key = { "search_${it.id}" }) { entry ->
+            val locationText = "In ${entry.locationLabel}"
             SettingsNavigationCard(
               icon = entry.icon,
               iconTint = MaterialTheme.colorScheme.primary,
               title = entry.title,
               subtitle = entry.description,
-              summary = "In ${entry.locationLabel}",
+              summary = locationText,
+              highlightedTitle =
+                buildHighlightedText(
+                  text = entry.title,
+                  tokens = searchTokens,
+                  colors = highlightColors,
+                  activeRange = activeRangeForField(activeMatch, entry.id, "title"),
+                ),
+              highlightedSubtitle =
+                buildHighlightedText(
+                  text = entry.description,
+                  tokens = searchTokens,
+                  colors = highlightColors,
+                  activeRange = activeRangeForField(activeMatch, entry.id, "description"),
+                ),
+              highlightedSummary =
+                buildHighlightedText(
+                  text = locationText,
+                  tokens = searchTokens,
+                  colors = highlightColors,
+                  activeRange = activeRangeForField(activeMatch, entry.id, "location"),
+                ),
+              isActiveMatch = activeMatch?.itemKey == entry.id,
               testTag = "settings_search_result_${entry.id}",
               onClick = {
                 when (entry.destination) {
@@ -604,17 +718,13 @@ fun SettingsScreen(
                   SettingsSearchDestination.SETUP -> onOpenSetup()
                   SettingsSearchDestination.CHANGELOG -> onOpenChangelog()
                   SettingsSearchDestination.PRIVACY_POLICY -> onOpenPrivacyPolicy()
-                  SettingsSearchDestination.TUTORIAL -> {
-                    isSearchOpen = false
-                    searchQuery = ""
-                    onReplayTutorial()
-                  }
+                  SettingsSearchDestination.WIKI -> onOpenWiki()
                   SettingsSearchDestination.BACKUP_SECTION -> {
                     isSearchOpen = false
                     searchQuery = ""
                     coroutineScope.launch {
                       delay(50L)
-                      val idx = if (canEnforceLock) 3 else 4
+                      val idx = if (canEnforceLock) 2 else 3
                       listState.animateScrollToItem(idx)
                       highlightedCardKey = "backup_card"
                     }
@@ -624,7 +734,7 @@ fun SettingsScreen(
                     searchQuery = ""
                     coroutineScope.launch {
                       delay(50L)
-                      listState.animateScrollToItem(5)
+                      listState.animateScrollToItem(4)
                       highlightedCardKey = "changelog_card"
                     }
                   }
@@ -854,13 +964,13 @@ fun SettingsScreen(
               AdaptiveButtonRow(
                 first = { btnMod ->
                   FilledTonalButton(
-                    onClick = onReplayTutorial,
+                    onClick = onOpenWiki,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = btnMod.testTag("settings_replay_tutorial_button"),
+                    modifier = btnMod.testTag("open_wiki_button"),
                   ) {
-                    Icon(Icons.Filled.School, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Filled.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(6.dp))
-                    SingleLineFitText(text = "Replay Tutorial")
+                    SingleLineFitText(text = "App Wiki")
                   }
                 },
                 second = { btnMod ->
@@ -894,6 +1004,7 @@ fun SettingsScreen(
       }
 
       item(key = "spacer", contentType = "spacer") { Spacer(Modifier.height(16.dp)) }
+      }
     }
   }
 
@@ -1019,12 +1130,24 @@ private fun SettingsNavigationCard(
   testTag: String,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  highlightedTitle: AnnotatedString? = null,
+  highlightedSubtitle: AnnotatedString? = null,
+  highlightedSummary: AnnotatedString? = null,
+  isActiveMatch: Boolean = false,
 ) {
+  val borderColor by
+    animateColorAsState(
+      targetValue =
+        if (isActiveMatch) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.outlineVariant,
+      animationSpec = tween(180),
+      label = "settings_nav_card_border",
+    )
   Surface(
     onClick = onClick,
     shape = MaterialTheme.shapes.large,
     color = MaterialTheme.colorScheme.surfaceContainer,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    border = BorderStroke(if (isActiveMatch) 1.5.dp else 1.dp, borderColor),
     modifier = modifier.fillMaxWidth().testTag(testTag),
   ) {
     Column(
@@ -1047,7 +1170,7 @@ private fun SettingsNavigationCard(
             tint = iconTint,
           )
           Text(
-            text = title,
+            text = highlightedTitle ?: AnnotatedString(title),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
           )
@@ -1060,13 +1183,13 @@ private fun SettingsNavigationCard(
       }
 
       Text(
-        text = subtitle,
+        text = highlightedSubtitle ?: AnnotatedString(subtitle),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
 
       Text(
-        text = summary,
+        text = highlightedSummary ?: AnnotatedString(summary),
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.primary,
       )

@@ -8,14 +8,37 @@ data class ChangelogEntry(
   val isLatest: Boolean = false,
 )
 
+/**
+ * MAINTENANCE NOTE: Keep [ChangelogCatalog], [WikiCatalog], and `TUTORIAL_STEPS`
+ * (TutorialDialogs.kt) updated together whenever features or settings change. Group closely-timed
+ * changes from the same day under one semantic release rather than creating tiny version bumps.
+ */
 object ChangelogCatalog {
   val entries: List<ChangelogEntry> =
     listOf(
       ChangelogEntry(
+        versionLabel = "v2.2.0",
+        dateLabel = "Dec 7, 2026",
+        title = "In-App Wiki, Unified Search & Highlight Navigation, Modernized Tutorial & UX Polish",
+        isLatest = true,
+        highlights =
+          listOf(
+            "Added a comprehensive, 100% offline 13-chapter In-App Wiki covering every feature, permission, security mode, theme option, and troubleshooting tip — replacing all \"Replay Tutorial\" buttons in Settings, Device Setup, and Settings Search.",
+            "Every Wiki section includes clickable deep-link pills that jump directly to the referenced setting (auto-scrolling, highlighting, and respecting Accountability Lock gates) or top-level tab, while pressing Back returns right to your exact spot in the Wiki with scroll, expanded chapters, and active search preserved.",
+            "Modernized the first-launch Start Tutorial to 7 concise steps covering today's features (Allowlists vs. Blocklists, Schedules, Allowed Apps Drawer & Profiles, Stats, Accountability Lock, and Themes/Icons), with an optional \"Open Full App Wiki\" button on the final step.",
+            "Upgraded all 6 search bars (Change Log, In-App Wiki, Settings, App List Editor, Tracked Apps, and Allowed Apps Drawer) with short single-line placeholders that never wrap, pinned controls while searching, two-tier theme-aware match highlighting, active card/row borders, auto-scroll to exact matches (down to individual Change Log bullets and auto-expanded Wiki chapters), wrap-around Previous/Next arrows with X of Y counters, and a clear (×) button in the Allowed Apps Drawer.",
+            "Preserved all entries in place (Ctrl+F style) when searching the Change Log and In-App Wiki, while keeping live list filtering in Settings, App List Editor, Tracked Apps, and the Allowed Apps Drawer.",
+            "Stopped changing the launcher icon from immediately force-closing the app; a popup now informs you a restart is needed with \"Restart\" or \"Later\" buttons so the new icon applies cleanly when you close the app next.",
+            "Made tapping bottom navigation bar or navigation rail tabs jump directly to the chosen tab, keeping the sliding scroll motion exclusively for sideways swipes.",
+            "Removed the AMOLED theme preset (existing AMOLED users automatically fall back to Dark while preserving the Onyx Blue adaptive launcher icon).",
+            "Added a GitHub repository homepage README covering features, APK downloads, permissions, OEM battery tips, and local build instructions.",
+          ),
+      ),
+      ChangelogEntry(
         versionLabel = "v2.1.0",
         dateLabel = "Dec 6, 2026",
         title = "Themed App Icons, Custom 24h Cooldowns, Change Log Search & UX Polish",
-        isLatest = true,
+        isLatest = false,
         highlights =
           listOf(
             "Added \"Match App Icon to Theme\" inside Cosmetics → App Theme (off by default) with 22 bundled adaptive launcher icons covering all built-in themes, all 8 Custom starter presets, high-contrast Black & White / White & Black classics, and 6 extra color combos — plus automatic nearest-color matching when using a Custom palette.",

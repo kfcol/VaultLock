@@ -26,6 +26,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -33,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -64,9 +68,11 @@ fun ThemedAppIconSection(
   systemInDarkTheme: Boolean,
   customPalette: CustomThemePalette,
   customAppIconKey: String?,
+  appliedLauncherPreset: AppIconPreset? = null,
   highlight: Boolean = false,
   onSetThemedAppIconEnabled: (Boolean) -> Unit,
   onSetCustomAppIconKey: (String?) -> Unit,
+  onRestartToApplyIcon: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val activePreset =
@@ -163,6 +169,60 @@ fun ThemedAppIconSection(
           onCheckedChange = onSetThemedAppIconEnabled,
           modifier = Modifier.testTag("toggle_themed_app_icon"),
         )
+      }
+    }
+
+    val isIconChangePending =
+      appliedLauncherPreset != null && appliedLauncherPreset != activePreset
+    AnimatedVisibility(
+      visible = isIconChangePending,
+      enter =
+        expandVertically(
+          animationSpec = tween(220, easing = FastOutSlowInEasing),
+          expandFrom = Alignment.Top,
+          clip = true,
+        ) + fadeIn(tween(180)),
+      exit =
+        shrinkVertically(
+          animationSpec = tween(180, easing = FastOutSlowInEasing),
+          shrinkTowards = Alignment.Top,
+          clip = true,
+        ) + fadeOut(tween(140)),
+    ) {
+      Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth().testTag("pending_icon_restart_banner"),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Filled.RestartAlt,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.size(18.dp),
+          )
+          Text(
+            text = "Restart to apply ${activePreset.displayLabel} icon, or close the app later.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.weight(1f),
+          )
+          TextButton(
+            onClick = onRestartToApplyIcon,
+            modifier = Modifier.testTag("pending_icon_restart_button"),
+          ) {
+            Text(
+              text = "Restart",
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
       }
     }
 
@@ -369,4 +429,57 @@ fun AppIconPresetBadge(
       modifier = Modifier.size(size * 0.92f),
     )
   }
+}
+
+/**
+ * Compact dialog shown when an icon or theme change updates the target home screen launcher icon,
+ * letting the user restart immediately or defer the switch until the next time they close the app.
+ */
+@Composable
+fun IconRestartPromptDialog(
+  targetPreset: AppIconPreset,
+  onRestartNow: () -> Unit,
+  onLater: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onLater,
+    icon = {
+      AppIconPresetBadge(
+        preset = targetPreset,
+        size = 48.dp,
+        cornerRadius = 13.dp,
+        contentDescription = "${targetPreset.displayLabel} app icon preview",
+      )
+    },
+    title = {
+      Text(
+        text = "Restart needed to update icon",
+        textAlign = TextAlign.Center,
+      )
+    },
+    text = {
+      Text(
+        text =
+          "Allagí needs to restart to apply the ${targetPreset.displayLabel} home screen icon. If you pick Later, it will update automatically the next time you close the app.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    },
+    confirmButton = {
+      Button(
+        onClick = onRestartNow,
+        modifier = Modifier.testTag("icon_restart_now_button"),
+      ) {
+        Text("Restart")
+      }
+    },
+    dismissButton = {
+      TextButton(
+        onClick = onLater,
+        modifier = Modifier.testTag("icon_restart_later_button"),
+      ) {
+        Text("Later")
+      }
+    },
+  )
 }

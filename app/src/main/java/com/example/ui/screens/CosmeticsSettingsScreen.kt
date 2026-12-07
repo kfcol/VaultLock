@@ -86,6 +86,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.DrawerSortMode
+import com.example.domain.AppIconPreset
 import com.example.domain.AppThemeOption
 import com.example.domain.CustomThemePalette
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
@@ -101,7 +102,6 @@ import com.example.ui.components.PaletteMiniDots
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
 import com.example.ui.components.ThemedAppIconSection
-import com.example.ui.theme.AmoledBg
 import com.example.ui.theme.ClassicDarkBg
 import com.example.ui.theme.ClassicLightBg
 import com.example.ui.theme.ElectricBlue
@@ -129,6 +129,8 @@ fun CosmeticsSettingsScreen(
   onSetCustomThemePalette: (CustomThemePalette) -> Unit = {},
   onSetThemedAppIconEnabled: (Boolean, Boolean) -> Unit = { _, _ -> },
   onSetCustomAppIconKey: (String?, Boolean) -> Unit = { _, _ -> },
+  appliedLauncherPreset: AppIconPreset? = null,
+  onRestartToApplyIcon: () -> Unit = {},
   onAddCustomDurationPreset: (Int) -> Unit,
   onRemoveCustomDurationPreset: (Int) -> Unit,
   onResetCustomDurationPresets: () -> Unit,
@@ -549,7 +551,6 @@ fun CosmeticsSettingsScreen(
                     AppThemeOption.LIGHT -> ClassicLightBg to ElectricBlueDark
                     AppThemeOption.DARK -> ClassicDarkBg to Color(0xFF60A5FA)
                     AppThemeOption.WARM_BEDTIME -> WarmBedtimeBg to WarmBedtimeAmber
-                    AppThemeOption.AMOLED -> AmoledBg to ElectricBlue
                     AppThemeOption.RED_BLACK -> RedBlackBg to RedBlackCrimson
                     AppThemeOption.CUSTOM ->
                       Color(customPalette.backgroundArgb) to Color(customPalette.primaryArgb)
@@ -697,6 +698,7 @@ fun CosmeticsSettingsScreen(
               systemInDarkTheme = systemInDark,
               customPalette = customPalette,
               customAppIconKey = uiState.preferences.customAppIconKey,
+              appliedLauncherPreset = appliedLauncherPreset,
               highlight = highlightedId == "themed_app_icon",
               onSetThemedAppIconEnabled = { enabled ->
                 modifiedSettings = true
@@ -706,6 +708,7 @@ fun CosmeticsSettingsScreen(
                 modifiedSettings = true
                 onSetCustomAppIconKey(iconKey, systemInDark)
               },
+              onRestartToApplyIcon = onRestartToApplyIcon,
             )
               }
             }

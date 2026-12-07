@@ -56,13 +56,6 @@ val WarmBedtimeAmber = Color(0xFFF59E0B)
 val WarmBedtimeTextPrimary = Color(0xFFFBF3E8)
 val WarmBedtimeTextSecondary = Color(0xFFCBBBA8)
 
-// AMOLED theme tokens (pure #000000 black OLED palette)
-val AmoledBg = Color(0xFF000000)
-val AmoledSurface = Color(0xFF07090D)
-val AmoledSurfaceHigh = Color(0xFF0F131B)
-val AmoledSurfaceHighest = Color(0xFF171D29)
-val AmoledOutline = Color(0xFF262F42)
-
 // Red & Black theme tokens (Crimson Void palette)
 val RedBlackBg = Color(0xFF060506)
 val RedBlackSurface = Color(0xFF0F0A0C)

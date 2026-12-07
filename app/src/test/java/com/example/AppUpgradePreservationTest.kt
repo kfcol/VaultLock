@@ -134,14 +134,14 @@ class AppUpgradePreservationTest {
         val repo = VaultLockRepository(db.vaultLockDao(), prefsRepo)
         // Simulate an existing user who customized settings BEFORE enforcement-setup existed
         prefsRepo.setAllowEmergencyAndKeyboards(false)
-        prefsRepo.setAppTheme(com.example.domain.AppThemeOption.AMOLED)
+        prefsRepo.setAppTheme(com.example.domain.AppThemeOption.DARK)
         repo.setAppAllowed("com.example.notes", AllowlistScope.LOCK_NOW, true)
 
         repo.preserveUpgradeOnboardingIfNeeded(context, isPackageUpdatedBroadcast = false)
 
         val updatedPrefs = prefsRepo.preferencesFlow.first()
         assertFalse(updatedPrefs.allowEmergencyAndKeyboards)
-        assertEquals(com.example.domain.AppThemeOption.AMOLED, updatedPrefs.appTheme)
+        assertEquals(com.example.domain.AppThemeOption.DARK, updatedPrefs.appTheme)
         assertTrue(updatedPrefs.hasSeenTutorialPrompt)
         assertTrue(updatedPrefs.hasConfiguredInitialEnforcement)
       } finally {

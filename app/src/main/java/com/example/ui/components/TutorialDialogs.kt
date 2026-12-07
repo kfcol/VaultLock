@@ -23,13 +23,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -73,57 +76,83 @@ private data class TutorialStep(
   val points: List<TutorialPoint>,
 )
 
-// Keep this list updated whenever core features, tabs, or settings locations change.
+// MAINTENANCE NOTE: Keep TUTORIAL_STEPS, WikiCatalog, and ChangelogCatalog updated together
+// whenever features, tabs, permissions, or settings locations change.
 private val TUTORIAL_STEPS =
   listOf(
     TutorialStep(
       icon = Icons.Filled.Build,
-      title = "Setup",
-      summary = "Grant permissions so Allagí can enforce your focus locks.",
+      title = "Setup & Permissions",
+      summary = "Grant local permissions so Allagí can enforce locks reliably offline.",
       points =
         listOf(
-          TutorialPoint("Accessibility & Notifications", "Enforces blocked apps and shows your Allowed Drawer."),
-          TutorialPoint("Device Admin", "Optional guard that disables Face Unlock while locked and locks the screen on Android 7–8."),
+          TutorialPoint("Accessibility & Notifications", "Detects foreground apps during locks and shows your countdown & Allowed Drawer."),
+          TutorialPoint("Optional Guards", "Add Device Admin (blocks Face Unlock while locked), Usage Access (screen time stats), and Unrestricted battery."),
+          TutorialPoint("Android 13+ Tip", "If Accessibility is grayed out after sideloading, tap the 3-dot menu in App Info → Allow restricted settings."),
+        ),
+    ),
+    TutorialStep(
+      icon = Icons.AutoMirrored.Filled.FormatListBulleted,
+      title = "Allowlists & Blocklists",
+      summary = "Build reusable app lists once and star your favorite as Default.",
+      points =
+        listOf(
+          TutorialPoint("Allowlist Mode", "Strict lockout: only switched-on apps stay usable via your Allowed Drawer."),
+          TutorialPoint("Blocklist Mode", "Normal phone use except switched-on apps, which close silently with a Home exit or Fullscreen Popup."),
+          TutorialPoint("Fast Picker Tools", "Use pinned search with highlighted match arrows, Most Used / A–Z sort, and inline Edit Drawer Layout."),
         ),
     ),
     TutorialStep(
       icon = Icons.Filled.Lock,
-      title = "Lists & Quick Lock",
-      summary = "Build app lists once and lock with them anytime.",
+      title = "Quick Lock & Navigation",
+      summary = "Start instant focus locks anytime and glide through the app.",
       points =
         listOf(
-          TutorialPoint("Allowlists & Blocklists", "Create lists in the Lists tab and optionally star one as your Default."),
-          TutorialPoint("Quick Lock", "Pick a list and duration on the Lock tab to start or extend a session."),
+          TutorialPoint("Lock Now & Multi-Day", "Pick a list and duration up to 24 hours—or up to 30 days with Extended Lock Duration enabled."),
+          TutorialPoint("Swipe or Jump", "Swipe sideways between the 5 main tabs, or tap any bottom bar button to jump immediately."),
+          TutorialPoint("Widgets & Quick Tile", "Launch locks from configurable home screen widgets or the Android Quick Settings tile."),
         ),
     ),
     TutorialStep(
       icon = Icons.Filled.Schedule,
-      title = "Schedules",
-      summary = "Automate recurring focus hours on selected days.",
+      title = "Recurring Schedules",
+      summary = "Automate daily, weekday, or overnight focus windows.",
       points =
         listOf(
-          TutorialPoint("Per-Schedule Lists", "Attach an existing list or create one while setting up a schedule."),
-          TutorialPoint("Automatic Protection", "Active locks survive reboots and exempt emergency calls and keyboards by default."),
+          TutorialPoint("Per-Schedule Lists", "Attach an existing Allowlist/Blocklist or create one inline, with optional pre-schedule reminders."),
+          TutorialPoint("Seamless Handover", "Overlapping Lock Now sessions hand over smoothly to active schedules and survive device reboots."),
+          TutorialPoint("Active Safeguards", "Running schedules wait until you leave Allagí (optional) and must be turned off before deleting."),
+        ),
+    ),
+    TutorialStep(
+      icon = Icons.Filled.ViewList,
+      title = "Allowed Apps Drawer",
+      summary = "Open only your approved apps during strict Allowlist locks.",
+      points =
+        listOf(
+          TutorialPoint("Notification & Floating Button", "Always reachable from your lock notification—plus an optional draggable Floating Button in Cosmetics."),
+          TutorialPoint("Folders & Hidden Items", "Customize per-list folders, hide rarely used utility apps, sort, and search with match highlighting."),
         ),
     ),
     TutorialStep(
       icon = Icons.Filled.QueryStats,
-      title = "Stats",
-      summary = "Track your lock streaks and screen-time progress.",
+      title = "Stats & Screen Time",
+      summary = "Track focus streaks, blocked taps, and reclaimed screen time.",
       points =
         listOf(
-          TutorialPoint("Streaks & Milestones", "Monitor focus days, blocked taps, and schedule streaks."),
-          TutorialPoint("Screen Time Comparison", "Grant Usage Access to view per-app breakdowns and before-vs-after daily averages."),
+          TutorialPoint("Persistent Filters", "Your chosen Today / 7d / 30d window and clickable 7d / 14d lock chart stay saved across restarts."),
+          TutorialPoint("Tracked Apps Filter", "All apps (including Allagí) count by default—switch off any app to exclude it from your donut chart."),
         ),
     ),
     TutorialStep(
       icon = Icons.Filled.Palette,
-      title = "Settings & Security",
-      summary = "Protect active locks and customize how Allagí behaves.",
+      title = "Security, Themes & App Wiki",
+      summary = "Harden active locks, personalize Allagí, and explore the full guide.",
       points =
         listOf(
-          TutorialPoint("Deactivation Password", "Require a code in Advanced Settings to stop active locks or schedules early."),
-          TutorialPoint("Drawer, Themes & Backups", "Organize drawer folders, adjust rules, and export JSON backups in Settings."),
+          TutorialPoint("Passwords & Accountability Lock", "Add a Deactivation Password, or enable strict Accountability Lock (App vs. Schedule modes, salted PBKDF2 hash & custom cooldowns up to 24h)."),
+          TutorialPoint("Themes, Icons & Backups", "Pick from 6 themes (plus Custom 5-slot palettes), match your home screen icon from 22 adaptive icons, inspect the Lock Event Log, and export JSON backups."),
+          TutorialPoint("Built-In App Wiki", "Need deeper steps later? Open the searchable App Wiki anytime in Settings or Device Setup—with clickable links straight to every setting."),
         ),
     ),
   )
@@ -176,7 +205,7 @@ fun WelcomeTutorialPromptDialog(
           modifier = Modifier.fillMaxWidth(),
         ) {
           Text(
-            text = "Want a 30-second tour of the essentials?",
+            text = "Want a quick 7-step tour of the essentials? (You can also open the full App Wiki anytime in Settings.)",
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
@@ -207,6 +236,7 @@ fun WelcomeTutorialPromptDialog(
 @Composable
 fun AppTutorialDialog(
   onDismiss: () -> Unit,
+  onOpenWiki: (() -> Unit)? = null,
 ) {
   var stepIndex by remember { mutableIntStateOf(0) }
   val step = TUTORIAL_STEPS[stepIndex]
@@ -317,6 +347,24 @@ fun AppTutorialDialog(
                   )
                 }
               }
+            }
+          }
+          if (currentIdx == TUTORIAL_STEPS.lastIndex && onOpenWiki != null) {
+            OutlinedButton(
+              onClick = {
+                onDismiss()
+                onOpenWiki()
+              },
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth().testTag("tutorial_open_wiki_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.MenuBook,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(Modifier.size(8.dp))
+              SingleLineFitText(text = "Open Full App Wiki")
             }
           }
           Spacer(Modifier.height(2.dp))

@@ -171,37 +171,6 @@ private val WarmBedtimeColorScheme =
     outlineVariant = Color(0xFF382A1F),
   )
 
-private val AmoledColorScheme =
-  darkColorScheme(
-    primary = ElectricBlue,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFF102244),
-    onPrimaryContainer = Color(0xFFD6E4FF),
-    secondary = MintAllowed,
-    onSecondary = Color(0xFF042217),
-    secondaryContainer = Color(0xFF092A1F),
-    onSecondaryContainer = Color(0xFFA7F7D5),
-    tertiary = LockAmber,
-    onTertiary = Color(0xFF281A00),
-    tertiaryContainer = Color(0xFF332308),
-    onTertiaryContainer = Color(0xFFFFE0A6),
-    error = LockCrimson,
-    onError = Color.White,
-    errorContainer = Color(0xFF38120D),
-    onErrorContainer = Color(0xFFFFD5CC),
-    background = AmoledBg,
-    onBackground = TextPrimaryDark,
-    surface = AmoledSurface,
-    onSurface = TextPrimaryDark,
-    surfaceVariant = AmoledSurfaceHigh,
-    onSurfaceVariant = TextSecondaryDark,
-    surfaceContainerLow = AmoledBg,
-    surfaceContainer = AmoledSurface,
-    surfaceContainerHigh = AmoledSurfaceHigh,
-    outline = AmoledOutline,
-    outlineVariant = Color(0xFF1B2230),
-  )
-
 private val RedBlackColorScheme =
   darkColorScheme(
     primary = RedBlackCrimson,
@@ -380,7 +349,6 @@ fun resolveIsDarkTheme(
     AppThemeOption.LIGHT -> false
     AppThemeOption.DARK -> true
     AppThemeOption.WARM_BEDTIME -> true
-    AppThemeOption.AMOLED -> true
     AppThemeOption.RED_BLACK -> true
     AppThemeOption.CUSTOM -> customThemePalette.isDark
   }
@@ -404,7 +372,6 @@ fun VaultLockTheme(
         AppThemeOption.LIGHT -> ClassicLightColorScheme
         AppThemeOption.DARK -> ClassicDarkColorScheme
         AppThemeOption.WARM_BEDTIME -> WarmBedtimeColorScheme
-        AppThemeOption.AMOLED -> AmoledColorScheme
         AppThemeOption.RED_BLACK -> RedBlackColorScheme
         AppThemeOption.CUSTOM -> customScheme
       }

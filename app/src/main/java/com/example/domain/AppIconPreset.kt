@@ -1,8 +1,11 @@
 package com.example.domain
 
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import kotlin.math.abs
 
 enum class AppIconCategory(val title: String) {
@@ -59,11 +62,11 @@ enum class AppIconPreset(
   ),
   AMOLED(
     storageKey = "amoled",
-    displayLabel = "AMOLED",
+    displayLabel = "Onyx Blue",
     aliasSimpleName = "LauncherAmoled",
     backgroundArgb = 0xFF000000.toInt(),
     foregroundArgb = 0xFF4F8BFF.toInt(),
-    category = AppIconCategory.BUILT_IN,
+    category = AppIconCategory.EXTRA_COLORS,
   ),
   SITH(
     storageKey = "sith",
@@ -238,7 +241,6 @@ enum class AppIconPreset(
         AppThemeOption.LIGHT -> LIGHT
         AppThemeOption.DARK -> DARK
         AppThemeOption.WARM_BEDTIME -> WARM
-        AppThemeOption.AMOLED -> AMOLED
         AppThemeOption.RED_BLACK -> SITH
         AppThemeOption.CUSTOM ->
           fromStorageKey(customAppIconKey) ?: findNearestForPalette(customPalette)
@@ -371,6 +373,83 @@ object AppIconManager {
       }
     }
     return anyChanged
+  }
+
+  /** Returns true when the device configuration is currently using night/dark UI mode. */
+  fun isSystemInDarkMode(context: Context): Boolean {
+    val nightMask = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+    return nightMask == Configuration.UI_MODE_NIGHT_YES
+  }
+
+  /**
+   * Returns the [AppIconPreset] currently enabled in [PackageManager], preferring any explicitly
+   * enabled alias and falling back to [AppIconPreset.DEFAULT] on fresh installs.
+   */
+  fun getCurrentlyActivePreset(context: Context): AppIconPreset {
+    val pm = context.packageManager
+    val pkg = context.packageName
+    for (preset in AppIconPreset.entries) {
+      val comp = ComponentName(pkg, preset.fullAliasClassName)
+      val state = runCatching { pm.getComponentEnabledSetting(comp) }.getOrNull() ?: continue
+      if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+        return preset
+      }
+    }
+    return AppIconPreset.DEFAULT
+  }
+
+  /**
+   * Returns `true` if switching to [target] would actually modify any `<activity-alias>` enabled
+   * state in [PackageManager], or `false` if [target] is already the sole active launcher icon.
+   */
+  fun needsLauncherIconUpdate(context: Context, target: AppIconPreset): Boolean {
+    val pm = context.packageManager
+    val pkg = context.packageName
+    val targetComponent = ComponentName(pkg, target.fullAliasClassName)
+    val currentTargetState =
+      runCatching { pm.getComponentEnabledSetting(targetComponent) }.getOrNull() ?: return false
+    val isTargetEnabled =
+      currentTargetState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+        (target == AppIconPreset.DEFAULT &&
+          currentTargetState == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+    if (!isTargetEnabled) return true
+
+    for (preset in AppIconPreset.entries) {
+      if (preset == target) continue
+      val comp = ComponentName(pkg, preset.fullAliasClassName)
+      val state = runCatching { pm.getComponentEnabledSetting(comp) }.getOrNull() ?: continue
+      val isOtherEnabled =
+        state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+          (preset == AppIconPreset.DEFAULT &&
+            state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+      if (isOtherEnabled) return true
+    }
+    return false
+  }
+
+  /**
+   * Applies [target] and immediately relaunches the task onto the newly enabled alias while
+   * [activity] is still foreground (complying with Android background activity launch rules).
+   */
+  fun applyLauncherIconAndRestart(activity: Activity, target: AppIconPreset) {
+    val appContext = activity.applicationContext
+    val pkg = appContext.packageName
+    applyLauncherIcon(appContext, target)
+
+    val aliasIntent = Intent.makeRestartActivityTask(ComponentName(pkg, target.fullAliasClassName))
+    val canResolveAlias =
+      runCatching { appContext.packageManager.resolveActivity(aliasIntent, 0) != null }
+        .getOrDefault(false)
+    val restartIntent =
+      if (canResolveAlias) {
+        aliasIntent
+      } else {
+        Intent(appContext, activity::class.java).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        }
+      }
+    runCatching { activity.startActivity(restartIntent) }
+    activity.finishAffinity()
   }
 
   /** Convenience helper combining preset resolution and [applyLauncherIcon]. */

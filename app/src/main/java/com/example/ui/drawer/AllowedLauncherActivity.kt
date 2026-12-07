@@ -11,8 +11,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
@@ -48,7 +50,6 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -57,7 +58,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -78,6 +78,12 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.AnnotatedString
+import com.example.domain.SearchMatchEngine
+import com.example.ui.components.UnifiedSearchBar
+import com.example.ui.components.activeRangeForField
+import com.example.ui.components.buildHighlightedText
+import com.example.ui.components.rememberSearchHighlightColors
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -507,22 +513,24 @@ private fun AllowedDrawerContent(
   }
 
   val trimmedQuery = searchQuery.trim().lowercase()
+  val searchTokens = remember(searchQuery) { SearchMatchEngine.tokenize(searchQuery) }
 
   val filteredTopItems =
-    remember(organized.visibleTopItems, trimmedQuery) {
-      if (trimmedQuery.isEmpty()) {
+    remember(organized.visibleTopItems, searchTokens) {
+      if (searchTokens.isEmpty()) {
         organized.visibleTopItems
       } else {
         organized.visibleTopItems.mapNotNull { item ->
           when (item) {
             is DrawerTopItem.FolderItem -> {
-              if (item.section.folder.name.lowercase().contains(trimmedQuery)) {
+              val folderHaystack = item.section.folder.name.lowercase()
+              if (searchTokens.all { folderHaystack.contains(it) }) {
                 item
               } else {
                 val matching =
-                  item.section.apps.filter {
-                    it.label.lowercase().contains(trimmedQuery) ||
-                      it.packageName.lowercase().contains(trimmedQuery)
+                  item.section.apps.filter { app ->
+                    val h = "${app.label} ${app.packageName}".lowercase()
+                    searchTokens.all { h.contains(it) }
                   }
                 if (matching.isNotEmpty()) {
                   DrawerTopItem.FolderItem(item.section.copy(apps = matching))
@@ -532,14 +540,8 @@ private fun AllowedDrawerContent(
               }
             }
             is DrawerTopItem.AppItem -> {
-              if (
-                item.app.label.lowercase().contains(trimmedQuery) ||
-                  item.app.packageName.lowercase().contains(trimmedQuery)
-              ) {
-                item
-              } else {
-                null
-              }
+              val h = "${item.app.label} ${item.app.packageName}".lowercase()
+              if (searchTokens.all { h.contains(it) }) item else null
             }
           }
         }
@@ -547,18 +549,19 @@ private fun AllowedDrawerContent(
     }
 
   val filteredHiddenFolders =
-    remember(organized.hiddenFolders, trimmedQuery) {
-      if (trimmedQuery.isEmpty()) {
+    remember(organized.hiddenFolders, searchTokens) {
+      if (searchTokens.isEmpty()) {
         organized.hiddenFolders
       } else {
         organized.hiddenFolders.mapNotNull { section ->
-          if (section.folder.name.lowercase().contains(trimmedQuery)) {
+          val folderHaystack = section.folder.name.lowercase()
+          if (searchTokens.all { folderHaystack.contains(it) }) {
             section
           } else {
             val matching =
-              section.apps.filter {
-                it.label.lowercase().contains(trimmedQuery) ||
-                  it.packageName.lowercase().contains(trimmedQuery)
+              section.apps.filter { app ->
+                val h = "${app.label} ${app.packageName}".lowercase()
+                searchTokens.all { h.contains(it) }
               }
             if (matching.isNotEmpty()) section.copy(apps = matching) else null
           }
@@ -567,14 +570,82 @@ private fun AllowedDrawerContent(
     }
 
   val filteredHiddenApps =
-    remember(organized.hiddenApps, trimmedQuery) {
-      if (trimmedQuery.isEmpty()) organized.hiddenApps
+    remember(organized.hiddenApps, searchTokens) {
+      if (searchTokens.isEmpty()) organized.hiddenApps
       else
-        organized.hiddenApps.filter {
-          it.label.lowercase().contains(trimmedQuery) ||
-            it.packageName.lowercase().contains(trimmedQuery)
+        organized.hiddenApps.filter { app ->
+          val h = "${app.label} ${app.packageName}".lowercase()
+          searchTokens.all { h.contains(it) }
         }
     }
+
+  val showDrawerSearchBar =
+    !isLoadingDrawerApps &&
+      !activeState.isBlocklistMode &&
+      scopedApps.size > 6 &&
+      activeFolder == null
+
+  val drawerPrefixCount =
+    (if (activeState.isLockNowActive) 1 else 0) +
+      (if (allowEmergencyAndKeyboards) 1 else 0) +
+      (if (activeState.isAnyLockActive && canPasswordDeactivate) 1 else 0) +
+      (if (preferences.floatingDrawerButtonEnabled && !activeState.isBlocklistMode && !isPreviewMode) 1 else 0)
+
+  val drawerSearchables =
+    remember(
+      filteredTopItems,
+      filteredHiddenFolders,
+      filteredHiddenApps,
+      showHiddenItems,
+      drawerPrefixCount,
+    ) {
+      buildList<Triple<String, String, Int>> {
+        filteredTopItems.forEachIndexed { idx, item ->
+          when (item) {
+            is DrawerTopItem.FolderItem ->
+              add(Triple("folder_${item.section.folder.id}", item.section.folder.name, drawerPrefixCount + idx))
+            is DrawerTopItem.AppItem ->
+              add(Triple("app_${item.app.packageName}", item.app.label, drawerPrefixCount + idx))
+          }
+        }
+        if (showHiddenItems && (filteredHiddenFolders.isNotEmpty() || filteredHiddenApps.isNotEmpty())) {
+          val hiddenBase = drawerPrefixCount + filteredTopItems.size + 1
+          filteredHiddenFolders.forEachIndexed { idx, section ->
+            add(Triple("hidden_folder_${section.folder.id}", section.folder.name, hiddenBase + idx))
+          }
+          val hiddenAppsBase = hiddenBase + filteredHiddenFolders.size
+          filteredHiddenApps.forEachIndexed { idx, app ->
+            add(Triple("hidden_app_${app.packageName}", app.label, hiddenAppsBase + idx))
+          }
+        }
+      }
+    }
+
+  val drawerSearchMatches =
+    remember(drawerSearchables, searchQuery) {
+      SearchMatchEngine.indexMatches(
+        items = drawerSearchables,
+        query = searchQuery,
+        itemKey = { it.first },
+        itemFields = { entry -> listOf("label" to entry.second) },
+        includeFallbackWhenNoFieldMatches = true,
+      )
+    }
+
+  var activeMatchIndex by remember { mutableIntStateOf(-1) }
+  var immediateScrollToken by remember { mutableIntStateOf(0) }
+  var lastQueryForReset by remember { mutableStateOf("") }
+  var lastScrolledQuery by remember { mutableStateOf("") }
+
+  LaunchedEffect(searchQuery, drawerSearchMatches.size) {
+    activeMatchIndex =
+      if (searchQuery != lastQueryForReset) {
+        lastQueryForReset = searchQuery
+        if (drawerSearchMatches.isEmpty()) -1 else 0
+      } else {
+        SearchMatchEngine.clampIndex(activeMatchIndex, drawerSearchMatches.size)
+      }
+  }
 
   val gridState = rememberLazyGridState()
   val density = LocalDensity.current.density
@@ -621,6 +692,39 @@ private fun AllowedDrawerContent(
     gridState.scrollToItem(0)
   }
 
+  LaunchedEffect(showDrawerSearchBar, searchQuery, drawerSearchMatches) {
+    if (!showDrawerSearchBar || searchQuery.isBlank() || drawerSearchMatches.isEmpty()) {
+      lastScrolledQuery = searchQuery
+      return@LaunchedEffect
+    }
+    if (searchQuery != lastScrolledQuery) {
+      delay(120L)
+      lastScrolledQuery = searchQuery
+      val gridIdx = drawerSearchables.getOrNull(drawerSearchMatches[0].itemListIndex)?.third
+      if (gridIdx != null) {
+        gridState.animateScrollToItem(gridIdx)
+      }
+    }
+  }
+
+  LaunchedEffect(immediateScrollToken) {
+    if (immediateScrollToken == 0 || !showDrawerSearchBar) return@LaunchedEffect
+    val target = drawerSearchMatches.getOrNull(activeMatchIndex) ?: return@LaunchedEffect
+    val gridIdx = drawerSearchables.getOrNull(target.itemListIndex)?.third ?: return@LaunchedEffect
+    gridState.animateScrollToItem(gridIdx)
+  }
+
+  val stepDrawerMatch: (Int) -> Unit = { delta ->
+    if (drawerSearchMatches.isNotEmpty()) {
+      activeMatchIndex =
+        SearchMatchEngine.stepIndex(activeMatchIndex, drawerSearchMatches.size, delta)
+      immediateScrollToken++
+    }
+  }
+
+  val activeDrawerMatch = drawerSearchMatches.getOrNull(activeMatchIndex)
+  val highlightColors = rememberSearchHighlightColors()
+
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     contentWindowInsets = WindowInsets.safeDrawing,
@@ -665,6 +769,23 @@ private fun AllowedDrawerContent(
           IconButton(onClick = onClose, modifier = Modifier.testTag("close_drawer_button")) {
             Icon(Icons.Filled.Close, contentDescription = "Close drawer")
           }
+        }
+
+        if (showDrawerSearchBar) {
+          UnifiedSearchBar(
+            query = searchQuery,
+            onQueryChange = { searchQuery = it },
+            placeholder = "Search apps",
+            matchCount = drawerSearchMatches.size,
+            activeMatchIndex = activeMatchIndex,
+            onPreviousMatch = { stepDrawerMatch(-1) },
+            onNextMatch = { stepDrawerMatch(+1) },
+            inputTestTag = "drawer_search_input",
+            clearTestTag = "drawer_search_clear_button",
+            prevTestTag = "drawer_search_prev_button",
+            nextTestTag = "drawer_search_next_button",
+            countTestTag = "drawer_search_match_count",
+          )
         }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -974,23 +1095,6 @@ private fun AllowedDrawerContent(
               }
             }
           } else {
-            if (scopedApps.size > 6 && activeFolder == null) {
-              item(
-                span = { GridItemSpan(maxLineSpan) },
-                key = "drawer_search_field",
-                contentType = "drawer_control_block",
-              ) {
-                OutlinedTextField(
-                  value = searchQuery,
-                  onValueChange = { searchQuery = it },
-                  placeholder = { Text("Filter allowed apps...") },
-                  leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                  singleLine = true,
-                  shape = RoundedCornerShape(14.dp),
-                  modifier = Modifier.fillMaxWidth(),
-                )
-              }
-            }
 
             if (activeFolder != null) {
               item(
@@ -1096,19 +1200,39 @@ private fun AllowedDrawerContent(
                 },
               ) { topItem ->
                 when (topItem) {
-                  is DrawerTopItem.FolderItem ->
+                  is DrawerTopItem.FolderItem -> {
+                    val itemKey = "folder_${topItem.section.folder.id}"
                     DrawerFolderTile(
                       section = topItem.section,
                       isHiddenStyle = false,
+                      highlightedName =
+                        buildHighlightedText(
+                          text = topItem.section.folder.name,
+                          tokens = searchTokens,
+                          colors = highlightColors,
+                          activeRange = activeRangeForField(activeDrawerMatch, itemKey, "label"),
+                        ),
+                      isActiveMatch = activeDrawerMatch?.itemKey == itemKey,
                       onClick = { openedFolderId = topItem.section.folder.id },
                       modifier = Modifier.animateItem(),
                     )
-                  is DrawerTopItem.AppItem ->
+                  }
+                  is DrawerTopItem.AppItem -> {
+                    val itemKey = "app_${topItem.app.packageName}"
                     DrawerAppTile(
                       appInfo = topItem.app,
+                      highlightedLabel =
+                        buildHighlightedText(
+                          text = topItem.app.label,
+                          tokens = searchTokens,
+                          colors = highlightColors,
+                          activeRange = activeRangeForField(activeDrawerMatch, itemKey, "label"),
+                        ),
+                      isActiveMatch = activeDrawerMatch?.itemKey == itemKey,
                       onClick = { onLaunchPackage(topItem.app.packageName, activeProfileListId) },
                       modifier = Modifier.animateItem(),
                     )
+                  }
                 }
               }
 
@@ -1165,9 +1289,18 @@ private fun AllowedDrawerContent(
                   key = { "hidden_folder_${it.folder.id}" },
                   contentType = { "drawer_hidden_folder_tile" },
                 ) { section ->
+                  val itemKey = "hidden_folder_${section.folder.id}"
                   DrawerFolderTile(
                     section = section,
                     isHiddenStyle = true,
+                    highlightedName =
+                      buildHighlightedText(
+                        text = section.folder.name,
+                        tokens = searchTokens,
+                        colors = highlightColors,
+                        activeRange = activeRangeForField(activeDrawerMatch, itemKey, "label"),
+                      ),
+                    isActiveMatch = activeDrawerMatch?.itemKey == itemKey,
                     onClick = { openedFolderId = section.folder.id },
                     modifier = Modifier.animateItem(),
                   )
@@ -1178,8 +1311,17 @@ private fun AllowedDrawerContent(
                   key = { "hidden_${it.packageName}" },
                   contentType = { "drawer_hidden_app_tile" },
                 ) { appInfo ->
+                  val itemKey = "hidden_app_${appInfo.packageName}"
                   HiddenDrawerAppTile(
                     appInfo = appInfo,
+                    highlightedLabel =
+                      buildHighlightedText(
+                        text = appInfo.label,
+                        tokens = searchTokens,
+                        colors = highlightColors,
+                        activeRange = activeRangeForField(activeDrawerMatch, itemKey, "label"),
+                      ),
+                    isActiveMatch = activeDrawerMatch?.itemKey == itemKey,
                     onLaunch = { onLaunchPackage(appInfo.packageName, activeProfileListId) },
                     modifier = Modifier.animateItem(),
                   )
@@ -1328,18 +1470,26 @@ private fun DrawerFolderTile(
   isHiddenStyle: Boolean,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  highlightedName: AnnotatedString? = null,
+  isActiveMatch: Boolean = false,
 ) {
+  val borderColor by
+    animateColorAsState(
+      targetValue =
+        when {
+          isActiveMatch -> MaterialTheme.colorScheme.primary
+          isHiddenStyle -> MaterialTheme.colorScheme.outlineVariant
+          else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+        },
+      animationSpec = tween(180),
+      label = "drawer_folder_tile_border",
+    )
   Surface(
     shape = MaterialTheme.shapes.medium,
     color =
       if (isHiddenStyle) MaterialTheme.colorScheme.surfaceContainerLow
       else MaterialTheme.colorScheme.surfaceContainerHigh,
-    border =
-      BorderStroke(
-        1.dp,
-        if (isHiddenStyle) MaterialTheme.colorScheme.outlineVariant
-        else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-      ),
+    border = BorderStroke(if (isActiveMatch) 1.5.dp else 1.dp, borderColor),
     modifier =
       modifier
         .clip(MaterialTheme.shapes.medium)
@@ -1375,7 +1525,7 @@ private fun DrawerFolderTile(
       }
       Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
-          text = section.folder.name,
+          text = highlightedName ?: AnnotatedString(section.folder.name),
           style = MaterialTheme.typography.bodyMedium,
           fontWeight = FontWeight.Medium,
           maxLines = 1,
@@ -1398,11 +1548,21 @@ private fun DrawerAppTile(
   appInfo: InstalledAppInfo,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  highlightedLabel: AnnotatedString? = null,
+  isActiveMatch: Boolean = false,
 ) {
+  val borderColor by
+    animateColorAsState(
+      targetValue =
+        if (isActiveMatch) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.outlineVariant,
+      animationSpec = tween(180),
+      label = "drawer_app_tile_border",
+    )
   Surface(
     shape = MaterialTheme.shapes.medium,
     color = MaterialTheme.colorScheme.surfaceContainer,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    border = BorderStroke(if (isActiveMatch) 1.5.dp else 1.dp, borderColor),
     modifier =
       modifier
         .clip(MaterialTheme.shapes.medium)
@@ -1420,7 +1580,7 @@ private fun DrawerAppTile(
         size = 48.dp,
       )
       Text(
-        text = appInfo.label,
+        text = highlightedLabel ?: AnnotatedString(appInfo.label),
         style = MaterialTheme.typography.bodyMedium,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
@@ -1435,11 +1595,21 @@ private fun HiddenDrawerAppTile(
   appInfo: InstalledAppInfo,
   onLaunch: () -> Unit,
   modifier: Modifier = Modifier,
+  highlightedLabel: AnnotatedString? = null,
+  isActiveMatch: Boolean = false,
 ) {
+  val borderColor by
+    animateColorAsState(
+      targetValue =
+        if (isActiveMatch) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+      animationSpec = tween(180),
+      label = "drawer_hidden_app_tile_border",
+    )
   Surface(
     shape = MaterialTheme.shapes.medium,
     color = MaterialTheme.colorScheme.surfaceContainerLow,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+    border = BorderStroke(if (isActiveMatch) 1.5.dp else 1.dp, borderColor),
     modifier =
       modifier
         .clip(MaterialTheme.shapes.medium)
@@ -1457,7 +1627,7 @@ private fun HiddenDrawerAppTile(
         size = 44.dp,
       )
       Text(
-        text = appInfo.label,
+        text = highlightedLabel ?: AnnotatedString(appInfo.label),
         style = MaterialTheme.typography.bodySmall,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,

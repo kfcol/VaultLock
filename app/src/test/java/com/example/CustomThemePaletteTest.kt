@@ -1,7 +1,9 @@
 package com.example
 
 import androidx.compose.ui.graphics.toArgb
+import androidx.test.core.app.ApplicationProvider
 import com.example.data.VaultLockPreferences
+import com.example.domain.AppIconManager
 import com.example.domain.AppIconPreset
 import com.example.domain.AppThemeOption
 import com.example.domain.BackupManager
@@ -175,6 +177,9 @@ class CustomThemePaletteTest {
     assertEquals("Sith", AppThemeOption.RED_BLACK.displayLabel)
     assertEquals("red_black", AppThemeOption.RED_BLACK.storageKey)
     assertEquals(AppThemeOption.RED_BLACK, AppThemeOption.fromStorageKey("red_black"))
+
+    assertEquals(6, AppThemeOption.entries.size)
+    assertEquals(AppThemeOption.DARK, AppThemeOption.fromStorageKey("amoled"))
   }
 
   @Test
@@ -281,5 +286,27 @@ class CustomThemePaletteTest {
     // Exact starter preset match (Crimson Gold)
     val crimsonGold = CustomThemePalette.STARTER_PRESETS.first { it.name == "Crimson Gold" }.palette
     assertEquals(AppIconPreset.CRIMSON_GOLD, AppIconPreset.findNearestForPalette(crimsonGold))
+  }
+
+  @Test
+  fun appIconManagerDetectsPendingUpdatesAndAppliesIdempotently() {
+    val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+
+    // Fresh install starts on DEFAULT with no update needed for DEFAULT
+    assertEquals(AppIconPreset.DEFAULT, AppIconManager.getCurrentlyActivePreset(context))
+    assertFalse(AppIconManager.needsLauncherIconUpdate(context, AppIconPreset.DEFAULT))
+    assertTrue(AppIconManager.needsLauncherIconUpdate(context, AppIconPreset.SITH))
+
+    // Applying SITH updates active preset and clears pending update flag
+    assertTrue(AppIconManager.applyLauncherIcon(context, AppIconPreset.SITH))
+    assertEquals(AppIconPreset.SITH, AppIconManager.getCurrentlyActivePreset(context))
+    assertFalse(AppIconManager.needsLauncherIconUpdate(context, AppIconPreset.SITH))
+    assertFalse(AppIconManager.applyLauncherIcon(context, AppIconPreset.SITH))
+
+    // Switching back to DEFAULT marks DEFAULT as pending until applied
+    assertTrue(AppIconManager.needsLauncherIconUpdate(context, AppIconPreset.DEFAULT))
+    assertTrue(AppIconManager.applyLauncherIcon(context, AppIconPreset.DEFAULT))
+    assertEquals(AppIconPreset.DEFAULT, AppIconManager.getCurrentlyActivePreset(context))
+    assertFalse(AppIconManager.needsLauncherIconUpdate(context, AppIconPreset.DEFAULT))
   }
 }

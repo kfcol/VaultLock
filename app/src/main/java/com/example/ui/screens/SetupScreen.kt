@@ -36,9 +36,9 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.QueryStats
-import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -74,7 +74,7 @@ fun SetupScreen(
   onBack: () -> Unit,
   onRefreshStatus: () -> Unit,
   onVerifyPassword: (String, (Boolean) -> Unit) -> Unit,
-  onReplayTutorial: () -> Unit,
+  onOpenWiki: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -375,15 +375,15 @@ fun SetupScreen(
         }
       }
 
-      item(contentType = "replay_tutorial_card") {
+      item(contentType = "open_wiki_card") {
         FilledTonalButton(
-          onClick = onReplayTutorial,
+          onClick = onOpenWiki,
           shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.fillMaxWidth().testTag("setup_replay_tutorial_button"),
+          modifier = Modifier.fillMaxWidth().testTag("setup_open_wiki_button"),
         ) {
-          Icon(Icons.Filled.School, contentDescription = null, modifier = Modifier.size(18.dp))
+          Icon(Icons.Filled.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.size(8.dp))
-          SingleLineFitText(text = "Replay App Tutorial")
+          SingleLineFitText(text = "Open App Wiki")
         }
       }
 

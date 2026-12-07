@@ -17,6 +17,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,14 +25,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.BarChart
@@ -39,6 +44,8 @@ import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -107,11 +114,16 @@ import android.os.Handler
 import android.os.Looper
 import com.example.data.VaultLockRepository
 import com.example.domain.AccountabilityLockPolicy
+import com.example.domain.AppIconManager
+import com.example.domain.AppIconPreset
 import com.example.domain.LockEvaluator
+import com.example.domain.WikiDestination
 import com.example.service.ScreenLockController
 import com.example.ui.components.AccountabilityPasswordGateScreen
+import com.example.ui.components.IconRestartPromptDialog
 import com.example.ui.drawer.AllowedLauncherActivity
 import com.example.ui.screens.LockEventLogScreen
+import com.example.ui.screens.WikiScreen
 import com.example.ui.theme.VaultLockTheme
 import com.example.ui.theme.resolveIsDarkTheme
 import kotlinx.coroutines.CoroutineScope
@@ -132,6 +144,7 @@ const val ROUTE_ACCOUNTABILITY_LOCK = "accountability_lock"
 const val ROUTE_LOCK_EVENT_LOG = "lock_event_log"
 const val ROUTE_DRAWER_ORGANIZER = "drawer_organizer"
 const val ROUTE_CHANGELOG = "changelog"
+const val ROUTE_WIKI = "wiki"
 const val ROUTE_PRIVACY_POLICY = "privacy_policy"
 const val ROUTE_STATS_APP_FILTER = "stats_app_filter"
 
@@ -227,58 +240,75 @@ class MainActivity : ComponentActivity() {
   override fun onStop() {
     ScreenLockController.isMainActivityForeground = false
     super.onStop()
-    if (
-      !isChangingConfigurations &&
-        ScreenLockController.isDeferredScheduleLockPending() &&
-        !AllowedLauncherActivity.isDrawerVisible
-    ) {
+    if (!isChangingConfigurations && !AllowedLauncherActivity.isDrawerVisible) {
       val app = application as VaultLockApp
       val appContext = applicationContext
+      val deferredLockPending = ScreenLockController.isDeferredScheduleLockPending()
+      val systemInDark = AppIconManager.isSystemInDarkMode(appContext)
       CoroutineScope(Dispatchers.IO).launch {
         val repo = app.repository
         val prefs = repo.getPreferences()
-        if (!prefs.delayScheduleLockUntilAppCloses) {
-          ScreenLockController.setDeferredScheduleLockPending(false)
-          return@launch
-        }
-        val active =
-          LockEvaluator.evaluateActiveLock(
-            lockSession = repo.getLockSession(),
-            schedules = repo.getEnabledSchedules(),
-            nowMillis = System.currentTimeMillis(),
-            separateAllowlists = prefs.separateAllowlists,
-            lockNowFilterMode = prefs.lockNowFilterMode,
-            appLists = repo.getAppLists(),
-            lockNowSelectedListId = prefs.lockNowAppListId,
-            defaultAppListId = prefs.defaultAppListId,
-            allowExtendedLockDuration = prefs.allowExtendedLockDuration,
-          )
-        if (active.activeSchedule != null && !active.isLockNowActive && !active.isBlocklistMode) {
-          Handler(Looper.getMainLooper()).post {
-            val locked =
-              ScreenLockController.tryConsumeAndTriggerDeferredScheduleLock(
-                context = appContext,
-                preferDeviceAdmin = prefs.preferDeviceAdminLock,
-                disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
-                cooldownMillis = prefs.cooldownMillis,
+        var triggeredDeferredLock = false
+        if (deferredLockPending) {
+          if (!prefs.delayScheduleLockUntilAppCloses) {
+            ScreenLockController.setDeferredScheduleLockPending(false)
+          } else {
+            val active =
+              LockEvaluator.evaluateActiveLock(
+                lockSession = repo.getLockSession(),
+                schedules = repo.getEnabledSchedules(),
+                nowMillis = System.currentTimeMillis(),
+                separateAllowlists = prefs.separateAllowlists,
+                lockNowFilterMode = prefs.lockNowFilterMode,
+                appLists = repo.getAppLists(),
+                lockNowSelectedListId = prefs.lockNowAppListId,
+                defaultAppListId = prefs.defaultAppListId,
+                allowExtendedLockDuration = prefs.allowExtendedLockDuration,
               )
-            if (locked) {
-              CoroutineScope(Dispatchers.IO).launch {
-                repo.recordLockLogTrigger(
-                  activeState = active,
-                  lockSession = repo.getLockSession(),
-                  triggerKind = VaultLockRepository.LOG_TRIGGER_DEFERRED_CLOSE,
-                  sourceEvent = VaultLockRepository.LOG_SOURCE_APP_CLOSED,
-                  triggerPackage = appContext.packageName,
-                  triggerAppLabel = "Allagí",
-                  enforcementAction = "Screen Locked",
-                  detail = "Locked on exit from Allagí (deferred schedule lock)",
-                )
+            if (active.activeSchedule != null && !active.isLockNowActive && !active.isBlocklistMode) {
+              triggeredDeferredLock = true
+              Handler(Looper.getMainLooper()).post {
+                val locked =
+                  ScreenLockController.tryConsumeAndTriggerDeferredScheduleLock(
+                    context = appContext,
+                    preferDeviceAdmin = prefs.preferDeviceAdminLock,
+                    disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
+                    cooldownMillis = prefs.cooldownMillis,
+                  )
+                if (locked) {
+                  CoroutineScope(Dispatchers.IO).launch {
+                    repo.recordLockLogTrigger(
+                      activeState = active,
+                      lockSession = repo.getLockSession(),
+                      triggerKind = VaultLockRepository.LOG_TRIGGER_DEFERRED_CLOSE,
+                      sourceEvent = VaultLockRepository.LOG_SOURCE_APP_CLOSED,
+                      triggerPackage = appContext.packageName,
+                      triggerAppLabel = "Allagí",
+                      enforcementAction = "Screen Locked",
+                      detail = "Locked on exit from Allagí (deferred schedule lock)",
+                    )
+                  }
+                }
               }
+            } else {
+              ScreenLockController.setDeferredScheduleLockPending(false)
             }
           }
-        } else {
-          ScreenLockController.setDeferredScheduleLockPending(false)
+        }
+
+        // Apply any deferred launcher icon update once the user leaves or closes the app.
+        val desiredIcon =
+          AppIconPreset.resolveActivePreset(
+            themedIconEnabled = prefs.themedAppIconEnabled,
+            appTheme = prefs.appTheme,
+            followSystemTheme = prefs.followSystemTheme,
+            systemInDarkTheme = systemInDark,
+            customPalette = prefs.customThemePalette,
+            customAppIconKey = prefs.customAppIconKey,
+          )
+        if (AppIconManager.needsLauncherIconUpdate(appContext, desiredIcon)) {
+          if (triggeredDeferredLock) delay(200L)
+          AppIconManager.applyLauncherIcon(appContext, desiredIcon)
         }
       }
     }
@@ -315,18 +345,8 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
   }
 
   val systemInDark = isSystemInDarkTheme()
-  LaunchedEffect(
-    uiState.preferencesLoaded,
-    uiState.preferences.themedAppIconEnabled,
-    uiState.preferences.appTheme,
-    uiState.preferences.followSystemTheme,
-    systemInDark,
-    uiState.preferences.customThemePalette,
-    uiState.preferences.customAppIconKey,
-  ) {
-    if (!uiState.preferencesLoaded) return@LaunchedEffect
-    viewModel.syncLauncherIcon(systemInDarkTheme = systemInDark)
-  }
+  val activeLauncherIcon by viewModel.activeLauncherIcon.collectAsStateWithLifecycle()
+  val iconRestartPromptPreset by viewModel.iconRestartPromptPreset.collectAsStateWithLifecycle()
 
   DisposableEffect(lifecycleOwner, context) {
     val observer = LifecycleEventObserver { _, event ->
@@ -391,19 +411,27 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
         if (currentBaseRoute != ROUTE_MAIN_TABS) {
           navController.popBackStack(ROUTE_MAIN_TABS, inclusive = false)
           coroutineScope.launch { pagerState.scrollToPage(targetIndex) }
-        } else if (pagerState.targetPage != targetIndex) {
-          coroutineScope.launch {
-            pagerState.animateScrollToPage(
-              page = targetIndex,
-              animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-            )
-          }
+        } else if (pagerState.currentPage != targetIndex || pagerState.targetPage != targetIndex) {
+          coroutineScope.launch { pagerState.scrollToPage(targetIndex) }
         }
       }
     }
   var showTutorialWalkthrough by remember { mutableStateOf(false) }
   var dismissFirstLaunchPrompt by remember { mutableStateOf(false) }
   var dismissEnforcementPrompt by remember { mutableStateOf(false) }
+  var returnToWikiTabIndex by rememberSaveable { mutableIntStateOf(-1) }
+  var pendingSettingsHighlightKey by rememberSaveable { mutableStateOf<String?>(null) }
+
+  val openWikiScreen =
+    remember(navController) {
+      {
+        returnToWikiTabIndex = -1
+        navController.navigate(ROUTE_WIKI) {
+          launchSingleTop = true
+          restoreState = true
+        }
+      }
+    }
 
   val openSetupScreen =
     remember(navController) {
@@ -485,9 +513,11 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
           ROUTE_SETUP,
           ROUTE_DRAWER_ORGANIZER,
           ROUTE_CHANGELOG,
+          ROUTE_WIKI,
           ROUTE_PRIVACY_POLICY,
           ROUTE_COSMETICS_SETTINGS,
           ROUTE_ADVANCED_SETTINGS,
+          ROUTE_ACCOUNTABILITY_LOCK,
           ROUTE_LOCK_EVENT_LOG,
           ROUTE_STATS_APP_FILTER,
         )
@@ -564,7 +594,10 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
                 item.route == ROUTE_SETTINGS && !uiState.systemStatus.canEnforceLock
               NavigationBarItem(
                 selected = selected,
-                onClick = { navigateToTab(item.route) },
+                onClick = {
+                  returnToWikiTabIndex = -1
+                  navigateToTab(item.route)
+                },
                 icon = {
                   BadgedBox(
                     badge = {
@@ -598,7 +631,10 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
                 item.route == ROUTE_SETTINGS && !uiState.systemStatus.canEnforceLock
               NavigationRailItem(
                 selected = selected,
-                onClick = { navigateToTab(item.route) },
+                onClick = {
+                  returnToWikiTabIndex = -1
+                  navigateToTab(item.route)
+                },
                 icon = {
                   BadgedBox(
                     badge = {
@@ -644,20 +680,92 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
           modifier = Modifier.fillMaxSize(),
         ) {
           composable(ROUTE_MAIN_TABS) {
-            BackHandler(enabled = pagerState.currentPage != 0) {
-              coroutineScope.launch {
-                pagerState.animateScrollToPage(
-                  page = 0,
-                  animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-                )
+            var hasReachedWikiTab by remember(returnToWikiTabIndex) { mutableStateOf(false) }
+            LaunchedEffect(pagerState.currentPage, returnToWikiTabIndex) {
+              if (returnToWikiTabIndex >= 0) {
+                if (pagerState.currentPage == returnToWikiTabIndex) {
+                  hasReachedWikiTab = true
+                } else if (hasReachedWikiTab) {
+                  returnToWikiTabIndex = -1
+                }
               }
             }
-            HorizontalPager(
-              state = pagerState,
-              beyondViewportPageCount = 1,
-              key = { NAV_ITEMS[it].route },
-              modifier = Modifier.fillMaxSize().testTag("main_tabs_pager"),
-            ) { page ->
+            BackHandler(enabled = returnToWikiTabIndex >= 0 || pagerState.currentPage != 0) {
+              if (returnToWikiTabIndex >= 0) {
+                openWikiScreen()
+              } else {
+                coroutineScope.launch { pagerState.scrollToPage(0) }
+              }
+            }
+            Column(modifier = Modifier.fillMaxSize()) {
+              if (returnToWikiTabIndex >= 0) {
+                Box(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Surface(
+                    onClick = openWikiScreen,
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    modifier =
+                      Modifier.widthIn(max = 600.dp)
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("return_to_wiki_banner"),
+                  ) {
+                    Row(
+                      modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                      Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f),
+                      ) {
+                        Icon(
+                          imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                          contentDescription = "Back to App Wiki",
+                          tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                          modifier = Modifier.size(18.dp),
+                        )
+                        Icon(
+                          imageVector = Icons.Filled.MenuBook,
+                          contentDescription = null,
+                          tint = MaterialTheme.colorScheme.primary,
+                          modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                          text = "Back to App Wiki",
+                          style = MaterialTheme.typography.labelLarge,
+                          fontWeight = FontWeight.SemiBold,
+                          color = MaterialTheme.colorScheme.onPrimaryContainer,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                      }
+                      IconButton(
+                        onClick = { returnToWikiTabIndex = -1 },
+                        modifier = Modifier.testTag("dismiss_return_to_wiki_button"),
+                      ) {
+                        Icon(
+                          imageVector = Icons.Filled.Close,
+                          contentDescription = "Dismiss back to wiki bar",
+                          tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                          modifier = Modifier.size(18.dp),
+                        )
+                      }
+                    }
+                  }
+                }
+              }
+              HorizontalPager(
+                state = pagerState,
+                beyondViewportPageCount = 1,
+                key = { NAV_ITEMS[it].route },
+                modifier = Modifier.weight(1f).fillMaxWidth().testTag("main_tabs_pager"),
+              ) { page ->
               when (NAV_ITEMS[page].route) {
                 ROUTE_LOCK_NOW ->
                   LockNowScreen(
@@ -764,10 +872,13 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
                     onOpenPrivacyPolicy = {
                       navController.navigate(ROUTE_PRIVACY_POLICY) { launchSingleTop = true }
                     },
-                    onReplayTutorial = { showTutorialWalkthrough = true },
+                    onOpenWiki = openWikiScreen,
+                    initialHighlightCardKey = pendingSettingsHighlightKey,
+                    onConsumeInitialHighlight = { pendingSettingsHighlightKey = null },
                     scrollResetToken = pageScrollResetTokens[page],
                   )
               }
+            }
             }
           }
           composable(ROUTE_SETUP) {
@@ -795,7 +906,7 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
                 onBack = { navController.popBackStack() },
                 onRefreshStatus = { viewModel.refreshSystemStatus(context) },
                 onVerifyPassword = viewModel::verifyPassword,
-                onReplayTutorial = { showTutorialWalkthrough = true },
+                onOpenWiki = openWikiScreen,
               )
             }
           }
@@ -816,11 +927,22 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onSetDrawerSortMode = viewModel::setDrawerSortMode,
               onSetFloatingDrawerButtonEnabled = viewModel::setFloatingDrawerButtonEnabled,
               onOpenDrawerOrganizer = { openDrawerOrganizerScreen(null, null) },
-              onSetAppTheme = viewModel::setAppTheme,
-              onSetFollowSystemTheme = viewModel::setFollowSystemTheme,
-              onSetCustomThemePalette = { palette -> viewModel.setCustomThemePalette(palette) },
+              onSetAppTheme = { theme -> viewModel.setAppTheme(theme, systemInDark) },
+              onSetFollowSystemTheme = { enabled ->
+                viewModel.setFollowSystemTheme(enabled, systemInDark)
+              },
+              onSetCustomThemePalette = { palette ->
+                viewModel.setCustomThemePalette(palette, systemInDarkTheme = systemInDark)
+              },
               onSetThemedAppIconEnabled = viewModel::setThemedAppIconEnabled,
               onSetCustomAppIconKey = viewModel::setCustomAppIconKey,
+              appliedLauncherPreset = activeLauncherIcon,
+              onRestartToApplyIcon = {
+                val activity = context as? Activity
+                if (activity != null) {
+                  viewModel.applyPendingIconNowAndRestart(activity, systemInDark)
+                }
+              },
               onAddCustomDurationPreset = viewModel::addCustomDurationPreset,
               onRemoveCustomDurationPreset = viewModel::removeCustomDurationPreset,
               onResetCustomDurationPresets = viewModel::resetCustomDurationPresets,
@@ -1031,6 +1153,46 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
           composable(ROUTE_CHANGELOG) {
             ChangelogScreen(onBack = { navController.popBackStack() })
           }
+          composable(ROUTE_WIKI) {
+            WikiScreen(
+              onBack = { navController.popBackStack() },
+              onNavigateDestination = { destination ->
+                when (destination) {
+                  WikiDestination.Setup -> openSetupScreen()
+                  is WikiDestination.Cosmetics -> openCosmeticsScreen(destination.scrollTo)
+                  is WikiDestination.DrawerOrganizer ->
+                    openDrawerOrganizerScreen(null, destination.scrollTo)
+                  is WikiDestination.AdvancedSettings ->
+                    openAdvancedSettingsScreen(destination.scrollTo)
+                  is WikiDestination.AccountabilityLock ->
+                    openAccountabilitySettingsScreen(destination.scrollTo, false)
+                  WikiDestination.LockEventLog ->
+                    navController.navigate(ROUTE_LOCK_EVENT_LOG) { launchSingleTop = true }
+                  WikiDestination.StatsAppFilter ->
+                    navController.navigate(ROUTE_STATS_APP_FILTER) { launchSingleTop = true }
+                  WikiDestination.Changelog ->
+                    navController.navigate(ROUTE_CHANGELOG) { launchSingleTop = true }
+                  WikiDestination.PrivacyPolicy ->
+                    navController.navigate(ROUTE_PRIVACY_POLICY) { launchSingleTop = true }
+                  is WikiDestination.MainTab -> {
+                    val targetIdx =
+                      NAV_ITEMS.indexOfFirst { it.route == destination.routeKey }
+                        .takeIf { it >= 0 } ?: 0
+                    pendingSettingsHighlightKey =
+                      if (destination.routeKey == ROUTE_SETTINGS) destination.highlightCardKey
+                      else null
+                    returnToWikiTabIndex = targetIdx
+                    coroutineScope.launch { pagerState.scrollToPage(targetIdx) }
+                    navController.popBackStack(
+                      route = ROUTE_MAIN_TABS,
+                      inclusive = false,
+                      saveState = true,
+                    )
+                  }
+                }
+              },
+            )
+          }
           composable(ROUTE_PRIVACY_POLICY) {
             PrivacyPolicyScreen(onBack = { navController.popBackStack() })
           }
@@ -1087,7 +1249,10 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
   }
 
   if (showTutorialWalkthrough) {
-    AppTutorialDialog(onDismiss = { showTutorialWalkthrough = false })
+    AppTutorialDialog(
+      onDismiss = { showTutorialWalkthrough = false },
+      onOpenWiki = openWikiScreen,
+    )
   }
 
   val showEnforcementSetupDialog =
@@ -1129,6 +1294,22 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
         dismissEnforcementPrompt = true
         viewModel.markInitialEnforcementConfigured()
       },
+    )
+  }
+
+  val pendingPromptIcon = iconRestartPromptPreset
+  if (pendingPromptIcon != null && !showAppLockGate) {
+    IconRestartPromptDialog(
+      targetPreset = pendingPromptIcon,
+      onRestartNow = {
+        val activity = context as? Activity
+        if (activity != null) {
+          viewModel.applyPendingIconNowAndRestart(activity, systemInDark)
+        } else {
+          viewModel.dismissIconRestartPrompt()
+        }
+      },
+      onLater = { viewModel.dismissIconRestartPrompt() },
     )
   }
 }

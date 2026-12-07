@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.net.Uri
@@ -30,6 +31,7 @@ import com.example.domain.AccountabilityLockPolicy
 import com.example.domain.ActiveLockState
 import com.example.domain.AlwaysAllowedPackages
 import com.example.domain.AppIconManager
+import com.example.domain.AppIconPreset
 import com.example.domain.AppThemeOption
 import com.example.domain.BackupManager
 import com.example.domain.CustomThemePalette
@@ -125,6 +127,13 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
 
   private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
   val messages = _messages.asSharedFlow()
+
+  private val _activeLauncherIcon =
+    MutableStateFlow(AppIconManager.getCurrentlyActivePreset(application))
+  val activeLauncherIcon: StateFlow<AppIconPreset> = _activeLauncherIcon
+
+  private val _iconRestartPromptPreset = MutableStateFlow<AppIconPreset?>(null)
+  val iconRestartPromptPreset: StateFlow<AppIconPreset?> = _iconRestartPromptPreset
 
   fun notifySettingsSaved() {
     _messages.tryEmit("Settings saved")
@@ -428,16 +437,20 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       val prefs = repo.getPreferences()
       val persistedUsageRange = prefs.statsUsageRangeDays
       usageRangeDaysFlow.value = persistedUsageRange
-      val (status, alwaysAllowed) =
+      val (status, alwaysAllowed, currentIcon) =
         withContext(Dispatchers.Default) {
-          PermissionStatusHelper.inspect(context) to
+          Triple(
+            PermissionStatusHelper.inspect(context),
             AlwaysAllowedPackages.resolveAlwaysAllowedPackages(
               context = context,
               includeEmergencyAndKeyboards = prefs.allowEmergencyAndKeyboards,
-            )
+            ),
+            AppIconManager.getCurrentlyActivePreset(app),
+          )
         }
       systemStatusFlow.value = status
       alwaysAllowedFlow.value = alwaysAllowed
+      _activeLauncherIcon.value = currentIcon
       if (status.isUsageAccessGranted) {
         refreshUsageStats(persistedUsageRange)
       } else {
@@ -2135,58 +2148,63 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     VaultLockWidgetUpdater.refreshAllAsync(app)
   }
 
-  fun setAppTheme(theme: AppThemeOption) {
+  fun setAppTheme(theme: AppThemeOption, systemInDarkTheme: Boolean = AppIconManager.isSystemInDarkMode(app)) {
     viewModelScope.launch {
       repo.setAppTheme(theme)
       repo.setFollowSystemTheme(false)
+      evaluatePendingIconPrompt(systemInDarkTheme)
     }
   }
 
-  fun setFollowSystemTheme(enabled: Boolean) {
+  fun setFollowSystemTheme(
+    enabled: Boolean,
+    systemInDarkTheme: Boolean = AppIconManager.isSystemInDarkMode(app),
+  ) {
     viewModelScope.launch {
       repo.setFollowSystemTheme(enabled)
+      evaluatePendingIconPrompt(systemInDarkTheme)
     }
   }
 
-  fun setCustomThemePalette(palette: CustomThemePalette, activateCustomTheme: Boolean = true) {
+  fun setCustomThemePalette(
+    palette: CustomThemePalette,
+    activateCustomTheme: Boolean = true,
+    systemInDarkTheme: Boolean = AppIconManager.isSystemInDarkMode(app),
+  ) {
     viewModelScope.launch {
       repo.setCustomThemePalette(palette.sanitized())
       if (activateCustomTheme) {
         repo.setAppTheme(AppThemeOption.CUSTOM)
         repo.setFollowSystemTheme(false)
       }
+      evaluatePendingIconPrompt(systemInDarkTheme)
     }
   }
 
   fun setThemedAppIconEnabled(enabled: Boolean, systemInDarkTheme: Boolean) {
     viewModelScope.launch {
       repo.setThemedAppIconEnabled(enabled)
-      applyLauncherIconForCurrentPrefs(systemInDarkTheme = systemInDarkTheme, notifyOnChange = true)
+      evaluatePendingIconPrompt(systemInDarkTheme)
     }
   }
 
   fun setCustomAppIconKey(iconKey: String?, systemInDarkTheme: Boolean) {
     viewModelScope.launch {
       repo.setCustomAppIconKey(iconKey)
-      applyLauncherIconForCurrentPrefs(systemInDarkTheme = systemInDarkTheme, notifyOnChange = true)
+      evaluatePendingIconPrompt(systemInDarkTheme)
     }
   }
 
-  fun syncLauncherIcon(systemInDarkTheme: Boolean) {
+  fun dismissIconRestartPrompt() {
+    _iconRestartPromptPreset.value = null
+  }
+
+  fun applyPendingIconNowAndRestart(activity: Activity, systemInDarkTheme: Boolean) {
+    _iconRestartPromptPreset.value = null
     viewModelScope.launch {
-      applyLauncherIconForCurrentPrefs(systemInDarkTheme = systemInDarkTheme, notifyOnChange = false)
-    }
-  }
-
-  private suspend fun applyLauncherIconForCurrentPrefs(
-    systemInDarkTheme: Boolean,
-    notifyOnChange: Boolean,
-  ) {
-    val prefs = repo.getPreferences()
-    val changed =
-      withContext(Dispatchers.Default) {
-        AppIconManager.syncLauncherIcon(
-          context = app,
+      val prefs = repo.getPreferences()
+      val target =
+        AppIconPreset.resolveActivePreset(
           themedIconEnabled = prefs.themedAppIconEnabled,
           appTheme = prefs.appTheme,
           followSystemTheme = prefs.followSystemTheme,
@@ -2194,10 +2212,28 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
           customPalette = prefs.customThemePalette,
           customAppIconKey = prefs.customAppIconKey,
         )
-      }
-    if (changed && notifyOnChange) {
-      _messages.tryEmit("App icon updated (your launcher may take a moment to refresh).")
+      AppIconManager.applyLauncherIconAndRestart(activity, target)
     }
+  }
+
+  private suspend fun evaluatePendingIconPrompt(systemInDarkTheme: Boolean) {
+    val prefs = repo.getPreferences()
+    val desired =
+      AppIconPreset.resolveActivePreset(
+        themedIconEnabled = prefs.themedAppIconEnabled,
+        appTheme = prefs.appTheme,
+        followSystemTheme = prefs.followSystemTheme,
+        systemInDarkTheme = systemInDarkTheme,
+        customPalette = prefs.customThemePalette,
+        customAppIconKey = prefs.customAppIconKey,
+      )
+    val (currentActive, needsUpdate) =
+      withContext(Dispatchers.Default) {
+        AppIconManager.getCurrentlyActivePreset(app) to
+          AppIconManager.needsLauncherIconUpdate(app, desired)
+      }
+    _activeLauncherIcon.value = currentActive
+    _iconRestartPromptPreset.value = if (needsUpdate) desired else null
   }
 
   fun exportBackupToUri(context: Context, uri: Uri) {
@@ -2284,6 +2320,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
           )
           refreshSystemStatus(app)
           VaultLockWidgetUpdater.refreshAllAsync(app)
+          evaluatePendingIconPrompt(AppIconManager.isSystemInDarkMode(app))
           _messages.tryEmit(
             "Imported ${restored.schedules.size} schedules, ${restored.drawerFolders.size} folders & settings."
           )

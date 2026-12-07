@@ -31,11 +31,6 @@ enum class AppThemeOption(
     displayLabel = "Warm",
     subtitle = "Amber Night",
   ),
-  AMOLED(
-    storageKey = "amoled",
-    displayLabel = "AMOLED",
-    subtitle = "Pure Black",
-  ),
   RED_BLACK(
     storageKey = "red_black",
     displayLabel = "Sith",
@@ -49,7 +44,10 @@ enum class AppThemeOption(
 
   companion object {
     fun fromStorageKey(key: String?): AppThemeOption =
-      entries.firstOrNull { it.storageKey == key } ?: DEFAULT
+      when (key) {
+        "amoled" -> DARK
+        else -> entries.firstOrNull { it.storageKey == key } ?: DEFAULT
+      }
   }
 }
 
