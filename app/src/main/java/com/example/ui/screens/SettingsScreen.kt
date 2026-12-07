@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
@@ -66,11 +67,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.domain.AccountabilityLockPolicy
 import com.example.domain.ChangelogCatalog
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
+import com.example.ui.components.VerifyPasswordDialog
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -81,6 +84,7 @@ private enum class SettingsSearchDestination {
   COSMETICS,
   DRAWER_LAYOUT,
   ADVANCED,
+  ACCOUNTABILITY,
   SETUP,
   BACKUP_SECTION,
   UPDATES_SECTION,
@@ -109,6 +113,24 @@ private val SETTINGS_SEARCH_INDEX =
       keywords = "password pin lock deactivate code protection unlock",
       icon = Icons.Filled.Key,
       destination = SettingsSearchDestination.ADVANCED,
+    ),
+    SettingsSearchEntry(
+      id = "accountability_lock",
+      title = "Accountability Lock (App & Per-Schedule)",
+      locationLabel = "Advanced Settings → Accountability Lock",
+      description = "Dedicated page for separate hashed Accountability Password, App vs. Schedule lock modes & Device Setup lock",
+      keywords = "accountability lock partner password app lock schedule lock strict gate pbkdf2",
+      icon = Icons.Filled.AdminPanelSettings,
+      destination = SettingsSearchDestination.ADVANCED,
+    ),
+    SettingsSearchEntry(
+      id = "cooldown",
+      title = "Wrong-Attempt Cooldown (Accountability)",
+      locationLabel = "Accountability Lock",
+      description = "Customize free tries, delay presets & repeating max cap (up to 5m)",
+      keywords = "accountability cooldown delay wrong password attempts repeating cap retry timer brute force",
+      icon = Icons.Filled.AdminPanelSettings,
+      destination = SettingsSearchDestination.ACCOUNTABILITY,
     ),
     SettingsSearchEntry(
       id = "extended_duration",
@@ -343,17 +365,24 @@ fun SettingsScreen(
   onOpenCosmetics: (String?) -> Unit,
   onOpenDrawerOrganizer: (Long?, String?) -> Unit,
   onOpenAdvancedSettings: (String?) -> Unit,
+  onOpenAccountabilitySettings: (String?) -> Unit = {},
   onExportBackup: (Uri) -> Unit,
   onImportBackup: (Uri) -> Unit,
+  onVerifyAndImportBackup: (Uri, String?, (String?) -> Unit) -> Unit = { uri, _, cb ->
+    onImportBackup(uri)
+    cb(null)
+  },
   onShowMessage: (String) -> Unit,
   onOpenSetup: () -> Unit,
   onOpenChangelog: () -> Unit,
   onOpenPrivacyPolicy: () -> Unit,
   onReplayTutorial: () -> Unit,
+  scrollResetToken: Int = 0,
   modifier: Modifier = Modifier,
 ) {
   val isAnyLockActive = uiState.activeLockState.isAnyLockActive
   val hasPassword = uiState.preferences.hasDeactivationPassword
+  val isAccountabilityActive = AccountabilityLockPolicy.isAccountabilityActive(uiState.preferences)
   val allowEmergency = uiState.preferences.allowEmergencyAndKeyboards
   val allowExtendedDuration = uiState.preferences.allowExtendedLockDuration
   val preLockDelaySeconds = uiState.preferences.preLockDelaySeconds
@@ -369,6 +398,16 @@ fun SettingsScreen(
   val searchFocusRequester = remember { FocusRequester() }
   val listState = rememberLazyListState()
   val coroutineScope = rememberCoroutineScope()
+  var lastAppliedResetToken by rememberSaveable { mutableStateOf(scrollResetToken) }
+
+  LaunchedEffect(scrollResetToken) {
+    if (scrollResetToken != lastAppliedResetToken) {
+      lastAppliedResetToken = scrollResetToken
+      if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+        listState.scrollToItem(0)
+      }
+    }
+  }
 
   LaunchedEffect(highlightedCardKey) {
     if (highlightedCardKey != null) {
@@ -405,10 +444,19 @@ fun SettingsScreen(
       }
     }
 
+  var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+  var importPasswordError by remember { mutableStateOf<String?>(null) }
+  var isVerifyingImport by remember { mutableStateOf(false) }
+
   val importBackupLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
       if (uri != null) {
-        onImportBackup(uri)
+        if (AccountabilityLockPolicy.requiresAccountabilityForBackupImport(uiState.preferences)) {
+          importPasswordError = null
+          pendingImportUri = uri
+        } else {
+          onImportBackup(uri)
+        }
       }
     }
 
@@ -538,6 +586,12 @@ fun SettingsScreen(
                   SettingsSearchDestination.COSMETICS -> onOpenCosmetics(entry.id)
                   SettingsSearchDestination.DRAWER_LAYOUT -> onOpenDrawerOrganizer(null, entry.id)
                   SettingsSearchDestination.ADVANCED -> onOpenAdvancedSettings(entry.id)
+                  SettingsSearchDestination.ACCOUNTABILITY ->
+                    if (uiState.preferences.accountabilityLockEnabled) {
+                      onOpenAccountabilitySettings(entry.id)
+                    } else {
+                      onOpenAdvancedSettings("accountability_lock")
+                    }
                   SettingsSearchDestination.SETUP -> onOpenSetup()
                   SettingsSearchDestination.CHANGELOG -> onOpenChangelog()
                   SettingsSearchDestination.PRIVACY_POLICY -> onOpenPrivacyPolicy()
@@ -601,18 +655,31 @@ fun SettingsScreen(
           SettingsNavigationCard(
             icon = Icons.Filled.SettingsSuggest,
             iconTint =
-              if (allowExtendedDuration || uiState.preferences.guardAndroidSettings) {
-                MaterialTheme.colorScheme.tertiary
-              } else {
-                MaterialTheme.colorScheme.primary
+              when {
+                isAccountabilityActive -> MaterialTheme.colorScheme.error
+                allowExtendedDuration || uiState.preferences.guardAndroidSettings ->
+                  MaterialTheme.colorScheme.tertiary
+                else -> MaterialTheme.colorScheme.primary
               },
             title = "Advanced Settings",
-            subtitle = "Deactivation password, multi-day caps, exemptions, time format & Face Unlock",
+            subtitle =
+              "Deactivation password, Accountability Lock, multi-day caps, exemptions, time format & Face Unlock",
             summary =
-              "Password: ${if (hasPassword) "On" else "Off"} • " +
-                "${if (allowExtendedDuration) "Up to 30d" else "24h cap"} • " +
-                "Delay: ${if (preLockDelaySeconds == 0) "Off" else "${preLockDelaySeconds}s"} • " +
-                "Exemptions: ${if (allowEmergency) "${uiState.alwaysAllowedPackages.size}" else "Off"}",
+              buildString {
+                if (isAccountabilityActive) {
+                  val mode =
+                    when {
+                      AccountabilityLockPolicy.isAppLockActive(uiState.preferences) -> "App"
+                      AccountabilityLockPolicy.isScheduleLockActive(uiState.preferences) -> "Schedule"
+                      else -> "Armed"
+                    }
+                  append("Accountability: $mode • ")
+                }
+                append("Password: ${if (hasPassword) "On" else "Off"} • ")
+                append("${if (allowExtendedDuration) "Up to 30d" else "24h cap"} • ")
+                append("Delay: ${if (preLockDelaySeconds == 0) "Off" else "${preLockDelaySeconds}s"} • ")
+                append("Exemptions: ${if (allowEmergency) "${uiState.alwaysAllowedPackages.size}" else "Off"}")
+              },
             testTag = "open_advanced_settings_button",
             onClick = { onOpenAdvancedSettings(null) },
             modifier = Modifier.animateItem(),
@@ -660,7 +727,7 @@ fun SettingsScreen(
 
               Text(
                 text =
-                  "Save all settings, schedules, allowlists, blocklists, drawer folders, and stats to a JSON file so you can restore anytime after reinstalling.",
+                  "Save all settings, schedules, allowlists, blocklists, drawer folders, and stats to a JSON file so you can restore anytime after reinstalling. Exported files never include passwords or Accountability Lock tags.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -819,6 +886,36 @@ fun SettingsScreen(
 
       item(key = "spacer", contentType = "spacer") { Spacer(Modifier.height(16.dp)) }
     }
+  }
+
+  val targetImportUri = pendingImportUri
+  if (targetImportUri != null) {
+    VerifyPasswordDialog(
+      title = "Import Backup",
+      subtitle =
+        "Accountability Lock is active. Enter your Accountability Password to restore settings and schedules from this backup file.",
+      confirmLabel = "Verify & Import",
+      isDestructive = true,
+      isAccountabilityPassword = true,
+      errorMessage = importPasswordError,
+      isVerifying = isVerifyingImport,
+      onDismiss = {
+        pendingImportUri = null
+        importPasswordError = null
+      },
+      onConfirm = { candidate ->
+        isVerifyingImport = true
+        onVerifyAndImportBackup(targetImportUri, candidate) { err ->
+          isVerifyingImport = false
+          if (err == null) {
+            pendingImportUri = null
+            importPasswordError = null
+          } else {
+            importPasswordError = err
+          }
+        }
+      },
+    )
   }
 }
 

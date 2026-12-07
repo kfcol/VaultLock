@@ -18,6 +18,7 @@ data class ScheduleEntity(
   val enabledSinceMillis: Long = 0L,
   val appListId: Long? = null,
   val extraDays: Int = 0,
+  val requireAccountabilityPassword: Boolean = false,
 ) {
   val crossesMidnight: Boolean
     get() = startMinutes > endMinutes

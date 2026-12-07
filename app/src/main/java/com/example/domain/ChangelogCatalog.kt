@@ -12,10 +12,24 @@ object ChangelogCatalog {
   val entries: List<ChangelogEntry> =
     listOf(
       ChangelogEntry(
+        versionLabel = "v2.0.0",
+        dateLabel = "Dec 6, 2026",
+        title = "Accountability Lock, Custom Themes, Swipe Navigation & Stats Filtering",
+        isLatest = true,
+        highlights =
+          listOf(
+            "Added Accountability Lock (off by default as a compact toggle card in Advanced Settings that opens a dedicated password-gated screen — no dropdown) with full-disclosure checkbox warnings, a separate one-way salted PBKDF2-hashed password, and customizable wrong-attempt cooldowns (default 15s / 30s / 60s, persisted across restarts) capped at a repeating maximum delay (hard 5-minute ceiling).",
+            "Choose between mutually exclusive App Accountability Lock (locks the entire app and all of Advanced Settings whenever opened) or Schedule Accountability Lock (protects tagged schedules and their linked app lists anytime to turn off, edit, or delete), with default-on toggles to pause/override the regular Deactivation Password.",
+            "Under Schedule Accountability Lock, Advanced Settings stays accessible for safe preferences while the dedicated Accountability Lock page and any bypassable toggle (Multi-Day off, Guard Settings off, Face Unlock off, Auto-Lock off, Wait-until-close on, Emergency/Keyboards on) require the Accountability Password anytime. Device Setup and JSON backup imports require the password in both modes, and exported backups stay clean.",
+            "Added swipeable sideways navigation across all 5 main tabs (with bottom bar tap fallback) that automatically resets off-screen pages to the top when switching, plus Back-to-Top arrows in Cosmetics and Advanced Settings and collapsible Notification Drawer & App Theme sections.",
+            "Included Allagí itself in Screen Time & Apps stats with a new Tracked Apps filter screen to exclude specific apps (all included by default), event-accurate usage tracking, Red & Black theme, 5-slot Custom Theme palette editor with starter presets, in-app Privacy Policy & Legal screen, List Types help guide, schedule delete confirmation, and a fix for curved-corner text clipping in settings rows.",
+          ),
+      ),
+      ChangelogEntry(
         versionLabel = "Update 17",
         dateLabel = "Dec 1, 2026",
         title = "UI Polish, Floating Button Controls & Update Preservation",
-        isLatest = true,
+        isLatest = false,
         highlights =
           listOf(
             "Floating Drawer Button is now off by default under Cosmetics (replacing the 3-way notification/both selector); drag it onto the bottom × target or toggle it inside the drawer to hide it temporarily until the next lock or schedule.",

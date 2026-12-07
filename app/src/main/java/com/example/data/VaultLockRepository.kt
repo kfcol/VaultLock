@@ -226,6 +226,12 @@ class VaultLockRepository(
   suspend fun resetUsageTracking(nowMillis: Long = System.currentTimeMillis()) =
     prefsRepo.resetUsageTracking(nowMillis)
 
+  suspend fun setStatsExcludedPackages(packages: Set<String>) =
+    prefsRepo.setStatsExcludedPackages(packages)
+
+  suspend fun setStatsAppExcluded(packageName: String, excluded: Boolean) =
+    prefsRepo.setStatsAppExcluded(packageName, excluded)
+
   fun resolveLockNowList(prefs: VaultLockPreferences, lists: List<AppListEntity>): AppListEntity? {
     val byId = lists.associateBy { it.id }
     return prefs.lockNowAppListId?.let { byId[it] }
@@ -1069,6 +1075,36 @@ class VaultLockRepository(
 
   suspend fun verifyDeactivationPassword(candidate: String): Boolean =
     prefsRepo.verifyDeactivationPassword(candidate)
+
+  suspend fun setAccountabilityLockEnabled(enabled: Boolean) =
+    prefsRepo.setAccountabilityLockEnabled(enabled)
+
+  suspend fun setAppAccountabilityLockEnabled(enabled: Boolean) =
+    prefsRepo.setAppAccountabilityLockEnabled(enabled)
+
+  suspend fun setScheduleAccountabilityLockEnabled(enabled: Boolean) =
+    prefsRepo.setScheduleAccountabilityLockEnabled(enabled)
+
+  suspend fun setPauseDeactivationPasswordForAppLock(enabled: Boolean) =
+    prefsRepo.setPauseDeactivationPasswordForAppLock(enabled)
+
+  suspend fun setBlockDeactivationPasswordForSchedules(enabled: Boolean) =
+    prefsRepo.setBlockDeactivationPasswordForSchedules(enabled)
+
+  suspend fun setAccountabilityPassword(password: String) =
+    prefsRepo.setAccountabilityPassword(password)
+
+  suspend fun clearAccountabilityPassword() = prefsRepo.clearAccountabilityPassword()
+
+  suspend fun setAccountabilityCooldownConfig(
+    config: com.example.domain.AccountabilityCooldownConfig
+  ) = prefsRepo.setAccountabilityCooldownConfig(config)
+
+  suspend fun verifyAccountabilityPassword(candidate: String): Boolean =
+    prefsRepo.verifyAccountabilityPassword(candidate)
+
+  suspend fun verifyAccountabilityPasswordWithCooldown(candidate: String): String? =
+    prefsRepo.verifyAccountabilityPasswordWithCooldown(candidate)
 
   companion object {
     const val TOP_KEY_FOLDER_PREFIX = "F_"

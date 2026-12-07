@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.FaceRetouchingOff
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocalHospital
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -48,13 +49,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -63,14 +66,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.BlocklistBlockAction
 import com.example.data.TimeFormatPreference
+import com.example.domain.AccountabilityLockPolicy
 import com.example.domain.AlwaysAllowedPackages
 import com.example.ui.VaultLockUiState
+import com.example.ui.components.AccountabilityLockSettingsCard
 import com.example.ui.components.AdaptiveButtonRow
+import com.example.ui.components.BackToTopButton
 import com.example.ui.components.ConfigurePasswordDialog
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -97,6 +104,11 @@ fun AdvancedSettingsScreen(
   onSetTimeFormatPreference: (TimeFormatPreference) -> Unit,
   onSetOrChangeDeactivationPassword: (String?, String, (String?) -> Unit) -> Unit,
   onDisableDeactivationPassword: (String, (String?) -> Unit) -> Unit,
+  isAdvancedUnlockedViaAppLockGate: Boolean = false,
+  onOpenAccountabilitySettings: () -> Unit = {},
+  onSetAccountabilityLockEnabled: (Boolean) -> Unit = {},
+  onVerifyAndDisableAccountabilityLock: (String, (String?) -> Unit) -> Unit = { _, cb -> cb(null) },
+  onVerifyAccountabilityPassword: (String, (String?) -> Unit) -> Unit = { _, cb -> cb(null) },
   scrollTo: String? = null,
   onNotifySettingsSaved: () -> Unit = {},
   onOpenLockEventLog: () -> Unit = {},
@@ -104,6 +116,7 @@ fun AdvancedSettingsScreen(
 ) {
   val isAnyLockActive = uiState.activeLockState.isAnyLockActive
   val hasPassword = uiState.preferences.hasDeactivationPassword
+  val isDeactivationPaused = AccountabilityLockPolicy.isDeactivationPasswordPaused(uiState.preferences)
   val allowExtendedDuration = uiState.preferences.allowExtendedLockDuration
   val hasActiveMultiDaySchedule =
     uiState.schedules.any { it.isMultiDay && uiState.activeScheduleIds.contains(it.id) }
@@ -123,8 +136,64 @@ fun AdvancedSettingsScreen(
   var showVerifyDisableExtendedDuration by remember { mutableStateOf(false) }
   var verifyPasswordError by remember { mutableStateOf<String?>(null) }
   var isVerifying by remember { mutableStateOf(false) }
+  var pendingAccountabilityGate by remember { mutableStateOf<PendingAccountabilityGate?>(null) }
+  var accGateError by remember { mutableStateOf<String?>(null) }
+  var isAccGateVerifying by remember { mutableStateOf(false) }
   var modifiedSettings by remember { mutableStateOf(false) }
+
+  val prefs = uiState.preferences
+  val lockDisableExtended =
+    allowExtendedDuration &&
+      AccountabilityLockPolicy.requiresAccountabilityToDisableExtendedDuration(prefs)
+  val lockEnableEmergency =
+    !allowEmergency &&
+      AccountabilityLockPolicy.requiresAccountabilityToEnableEmergencyAndKeyboards(prefs)
+  val lockDisableFaceUnlock =
+    disableFaceUnlock &&
+      AccountabilityLockPolicy.requiresAccountabilityToDisableFaceUnlockGuard(prefs)
+  val lockDisableSettingsGuard =
+    guardSettings && AccountabilityLockPolicy.requiresAccountabilityToDisableSettingsGuard(prefs)
+  val lockDisableLockAtStart =
+    prefs.lockAtScheduleStart &&
+      AccountabilityLockPolicy.requiresAccountabilityToDisableLockAtScheduleStart(prefs)
+  val lockEnableDelayUntilClose =
+    !prefs.delayScheduleLockUntilAppCloses &&
+      AccountabilityLockPolicy.requiresAccountabilityToEnableDelayUntilAppCloses(prefs)
+  val lockDeactivationControls =
+    AccountabilityLockPolicy.requiresAccountabilityForDeactivationPasswordChange(prefs)
+  val lockDisableActiveSchedPwd =
+    prefs.requirePasswordToDisableActiveSchedule &&
+      AccountabilityLockPolicy.requiresAccountabilityToDisableActiveSchedulePassword(prefs)
+  val lockEnableUnprotectedPopup =
+    !prefs.allowUnprotectedBlockedPopupDeactivate &&
+      AccountabilityLockPolicy.requiresAccountabilityToEnableUnprotectedBlockedPopup(prefs)
+
+  fun requestAccountabilityApproval(
+    title: String,
+    subtitle: String,
+    confirmLabel: String = "Confirm",
+    isDestructive: Boolean = true,
+    onApproved: () -> Unit,
+  ) {
+    accGateError = null
+    isAccGateVerifying = false
+    pendingAccountabilityGate =
+      PendingAccountabilityGate(
+        title = title,
+        subtitle = subtitle,
+        confirmLabel = confirmLabel,
+        isDestructive = isDestructive,
+        onApproved = onApproved,
+      )
+  }
   val listState = rememberLazyListState()
+  val coroutineScope = rememberCoroutineScope()
+  val showBackToTop by remember {
+    derivedStateOf {
+      listState.firstVisibleItemIndex >= 2 ||
+        (listState.firstVisibleItemIndex >= 1 && listState.firstVisibleItemScrollOffset > 180)
+    }
+  }
   var highlightedId by remember { mutableStateOf<String?>(null) }
 
   val handleBack = {
@@ -141,20 +210,21 @@ fun AdvancedSettingsScreen(
     remember(scrollTo) {
       when (scrollTo) {
         "deactivation_password" -> 1 to 0
-        "extended_duration" -> 2 to 0
-        "pre_allowed_exemptions" -> 3 to 0
-        "face_unlock_guard" -> 4 to 0
-        "guard_android_settings" -> 4 to 220
-        "pre_lock_delay" -> 5 to 0
-        "warn_zero_allowed" -> 5 to 220
-        "schedule_auto_lock" -> 6 to 0
-        "delay_schedule_lock_until_close" -> 6 to 180
-        "require_password_disable_active_schedule" -> 6 to 340
-        "blocklist_block_action" -> 7 to 0
-        "blocked_popup_early_deactivate" -> 7 to 260
-        "time_format" -> 8 to 0
-        "lock_engine" -> 9 to 0
-        "lock_event_log" -> 10 to 0
+        "accountability_lock" -> 2 to 0
+        "extended_duration" -> 3 to 0
+        "pre_allowed_exemptions" -> 4 to 0
+        "face_unlock_guard" -> 5 to 0
+        "guard_android_settings" -> 5 to 220
+        "pre_lock_delay" -> 6 to 0
+        "warn_zero_allowed" -> 6 to 220
+        "schedule_auto_lock" -> 7 to 0
+        "delay_schedule_lock_until_close" -> 7 to 180
+        "require_password_disable_active_schedule" -> 7 to 340
+        "blocklist_block_action" -> 8 to 0
+        "blocked_popup_early_deactivate" -> 8 to 260
+        "time_format" -> 9 to 0
+        "lock_engine" -> 10 to 0
+        "lock_event_log" -> 11 to 0
         else -> null
       }
     }
@@ -260,24 +330,28 @@ fun AdvancedSettingsScreen(
               StatusPill(
                 text =
                   when {
+                    isDeactivationPaused && hasPassword -> "PAUSED"
                     isAnyLockActive && hasPassword -> "LOCKED"
                     hasPassword -> "ENABLED"
                     else -> "OFF"
                   },
                 containerColor =
                   when {
+                    isDeactivationPaused && hasPassword -> MaterialTheme.colorScheme.tertiaryContainer
                     isAnyLockActive && hasPassword -> MaterialTheme.colorScheme.errorContainer
                     hasPassword -> MaterialTheme.colorScheme.secondaryContainer
                     else -> MaterialTheme.colorScheme.surfaceContainerHigh
                   },
                 contentColor =
                   when {
+                    isDeactivationPaused && hasPassword -> MaterialTheme.colorScheme.onTertiaryContainer
                     isAnyLockActive && hasPassword -> MaterialTheme.colorScheme.onErrorContainer
                     hasPassword -> MaterialTheme.colorScheme.onSecondaryContainer
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                   },
                 dotColor =
                   when {
+                    isDeactivationPaused && hasPassword -> MaterialTheme.colorScheme.tertiary
                     isAnyLockActive && hasPassword -> MaterialTheme.colorScheme.error
                     hasPassword -> MaterialTheme.colorScheme.secondary
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -292,6 +366,26 @@ fun AdvancedSettingsScreen(
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            if (isDeactivationPaused) {
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                modifier = Modifier.fillMaxWidth().testTag("deactivation_password_paused_banner"),
+              ) {
+                Text(
+                  text =
+                    if (hasPassword) {
+                      "Temporarily paused by App Accountability Lock. Your saved password is preserved and will automatically resume when App Accountability Lock (or its pause toggle) is turned off."
+                    } else {
+                      "App Accountability Lock is currently pausing Deactivation Password checks and requiring your Accountability Password instead."
+                    },
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onTertiaryContainer,
+                  modifier = Modifier.padding(10.dp),
+                )
+              }
+            }
+
             if (isAnyLockActive) {
               Text(
                 text =
@@ -302,13 +396,53 @@ fun AdvancedSettingsScreen(
               )
             }
 
+            if (lockDeactivationControls) {
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(10.dp),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(16.dp),
+                  )
+                  Text(
+                    text =
+                      "Protected by Schedule Accountability Lock because \"Block Deactivation Password on protected schedules\" is turned off. Editing requires your Accountability Password.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                  )
+                }
+              }
+            }
+
             if (hasPassword) {
               AdaptiveButtonRow(
                 first = { btnMod ->
                   OutlinedButton(
                     onClick = {
-                      configurePasswordError = null
-                      showConfigurePasswordDialog = true
+                      if (lockDeactivationControls) {
+                        requestAccountabilityApproval(
+                          title = "Change Deactivation Password",
+                          subtitle =
+                            "Schedule Accountability Lock requires your Accountability Password before modifying the Deactivation Password.",
+                          confirmLabel = "Continue",
+                          isDestructive = false,
+                        ) {
+                          configurePasswordError = null
+                          showConfigurePasswordDialog = true
+                        }
+                      } else {
+                        configurePasswordError = null
+                        showConfigurePasswordDialog = true
+                      }
                     },
                     enabled = !isAnyLockActive,
                     shape = RoundedCornerShape(12.dp),
@@ -320,8 +454,21 @@ fun AdvancedSettingsScreen(
                 second = { btnMod ->
                   OutlinedButton(
                     onClick = {
-                      verifyPasswordError = null
-                      showDisablePasswordDialog = true
+                      if (lockDeactivationControls) {
+                        requestAccountabilityApproval(
+                          title = "Turn Off Deactivation Password",
+                          subtitle =
+                            "Schedule Accountability Lock requires your Accountability Password before turning off the Deactivation Password.",
+                          confirmLabel = "Continue",
+                          isDestructive = true,
+                        ) {
+                          verifyPasswordError = null
+                          showDisablePasswordDialog = true
+                        }
+                      } else {
+                        verifyPasswordError = null
+                        showDisablePasswordDialog = true
+                      }
                     },
                     enabled = !isAnyLockActive,
                     colors =
@@ -338,8 +485,21 @@ fun AdvancedSettingsScreen(
             } else {
               Button(
                 onClick = {
-                  configurePasswordError = null
-                  showConfigurePasswordDialog = true
+                  if (lockDeactivationControls) {
+                    requestAccountabilityApproval(
+                      title = "Enable Deactivation Password",
+                      subtitle =
+                        "Schedule Accountability Lock requires your Accountability Password before enabling a Deactivation Password while schedule override blocking is off.",
+                      confirmLabel = "Continue",
+                      isDestructive = false,
+                    ) {
+                      configurePasswordError = null
+                      showConfigurePasswordDialog = true
+                    }
+                  } else {
+                    configurePasswordError = null
+                    showConfigurePasswordDialog = true
+                  }
                 },
                 enabled = !isAnyLockActive,
                 shape = RoundedCornerShape(12.dp),
@@ -350,6 +510,19 @@ fun AdvancedSettingsScreen(
             }
           }
         }
+      }
+
+      // 0b. Accountability Lock (compact navigation card — opens dedicated screen)
+      item(key = "accountability_lock", contentType = "accountability_lock_card") {
+        AccountabilityLockSettingsCard(
+          preferences = uiState.preferences,
+          isHighlighted = highlightedId == "accountability_lock",
+          isAdvancedAlreadyUnlocked = isAdvancedUnlockedViaAppLockGate,
+          onOpenAccountabilitySettings = onOpenAccountabilitySettings,
+          onModified = { modifiedSettings = true },
+          onSetAccountabilityLockEnabled = onSetAccountabilityLockEnabled,
+          onVerifyAndDisableAccountabilityLock = onVerifyAndDisableAccountabilityLock,
+        )
       }
 
       // A. Extended Lock Duration
@@ -410,9 +583,20 @@ fun AdvancedSettingsScreen(
                   "Safety cap active (24h max). Multi-day Quick Locks revert to 30m and multi-day schedules stay paused and grayed out."
                 },
               checked = allowExtendedDuration,
+              lockedByAccountability = lockDisableExtended,
               testTag = "toggle_extended_lock_duration",
               onCheckedChange = { enable ->
-                if (
+                if (!enable && AccountabilityLockPolicy.requiresAccountabilityToDisableExtendedDuration(prefs)) {
+                  requestAccountabilityApproval(
+                    title = "Disable Multi-Day Locks",
+                    subtitle =
+                      "Turning off multi-day locks immediately pauses and grays out multi-day schedules. Enter your Accountability Password to continue.",
+                    confirmLabel = "Disable",
+                  ) {
+                    modifiedSettings = true
+                    onSetAllowExtendedLockDuration(false)
+                  }
+                } else if (
                   !enable &&
                     hasActiveMultiDaySchedule &&
                     hasPassword &&
@@ -494,9 +678,21 @@ fun AdvancedSettingsScreen(
                   "Off — zero system packages are pre-allowed. Turn on to exempt Emergency Calls, Dialer, and Keyboards."
                 },
               checked = allowEmergency,
+              lockedByAccountability = lockEnableEmergency,
               testTag = "toggle_emergency_keyboards",
               onCheckedChange = { enable ->
-                if (enable && isAnyLockActive && hasPassword) {
+                if (enable && AccountabilityLockPolicy.requiresAccountabilityToEnableEmergencyAndKeyboards(prefs)) {
+                  requestAccountabilityApproval(
+                    title = "Enable Emergency & Keyboard Exemptions",
+                    subtitle =
+                      "Adding pre-allowed packages exempts dialers and keyboards during strict Allowlist schedules. Enter your Accountability Password to enable.",
+                    confirmLabel = "Enable",
+                    isDestructive = false,
+                  ) {
+                    modifiedSettings = true
+                    onSetAllowEmergencyAndKeyboards(true)
+                  }
+                } else if (enable && isAnyLockActive && hasPassword) {
                   verifyPasswordError = null
                   showVerifyEmergencyEnable = true
                 } else {
@@ -627,11 +823,24 @@ fun AdvancedSettingsScreen(
               subtitle =
                 "Uses Device Guard when locking so your phone requires PIN, pattern, or password instead of Face Unlock.",
               checked = disableFaceUnlock,
+              lockedByAccountability = lockDisableFaceUnlock,
               testTag = "toggle_disable_face_unlock",
               highlight = highlightedId == "face_unlock_guard",
-              onCheckedChange = {
-                modifiedSettings = true
-                onSetDisableFaceUnlockWhileLocked(it)
+              onCheckedChange = { enable ->
+                if (!enable && AccountabilityLockPolicy.requiresAccountabilityToDisableFaceUnlockGuard(prefs)) {
+                  requestAccountabilityApproval(
+                    title = "Allow Face Unlock While Locked",
+                    subtitle =
+                      "Turning off Face Unlock guard weakens lockscreen protection during Allowlist schedules. Enter your Accountability Password to turn it off.",
+                    confirmLabel = "Turn Off",
+                  ) {
+                    modifiedSettings = true
+                    onSetDisableFaceUnlockWhileLocked(false)
+                  }
+                } else {
+                  modifiedSettings = true
+                  onSetDisableFaceUnlockWhileLocked(enable)
+                }
               },
             )
 
@@ -673,11 +882,24 @@ fun AdvancedSettingsScreen(
               subtitle =
                 "Strictly blocks Android System Settings during active locks to prevent tampering.",
               checked = guardSettings,
+              lockedByAccountability = lockDisableSettingsGuard,
               testTag = "toggle_guard_android_settings",
               highlight = highlightedId == "guard_android_settings",
-              onCheckedChange = {
-                modifiedSettings = true
-                onSetGuardAndroidSettings(it)
+              onCheckedChange = { enable ->
+                if (!enable && AccountabilityLockPolicy.requiresAccountabilityToDisableSettingsGuard(prefs)) {
+                  requestAccountabilityApproval(
+                    title = "Disable Android Settings Guard",
+                    subtitle =
+                      "Allowing Android System Settings during active locks could let you bypass a protected schedule. Enter your Accountability Password to turn it off.",
+                    confirmLabel = "Turn Off",
+                  ) {
+                    modifiedSettings = true
+                    onSetGuardAndroidSettings(false)
+                  }
+                } else {
+                  modifiedSettings = true
+                  onSetGuardAndroidSettings(enable)
+                }
               },
             )
           }
@@ -828,10 +1050,23 @@ fun AdvancedSettingsScreen(
               title = "Lock right at schedule start time",
               subtitle = "Immediately lock the screen when a scheduled window begins.",
               checked = uiState.preferences.lockAtScheduleStart,
+              lockedByAccountability = lockDisableLockAtStart,
               highlight = highlightedId == "schedule_auto_lock",
-              onCheckedChange = {
-                modifiedSettings = true
-                onSetLockAtScheduleStart(it)
+              onCheckedChange = { enable ->
+                if (!enable && AccountabilityLockPolicy.requiresAccountabilityToDisableLockAtScheduleStart(prefs)) {
+                  requestAccountabilityApproval(
+                    title = "Disable Schedule Auto-Lock",
+                    subtitle =
+                      "Turning this off stops schedules from automatically locking the screen when their window begins. Enter your Accountability Password to turn it off.",
+                    confirmLabel = "Turn Off",
+                  ) {
+                    modifiedSettings = true
+                    onSetLockAtScheduleStart(false)
+                  }
+                } else {
+                  modifiedSettings = true
+                  onSetLockAtScheduleStart(enable)
+                }
               },
             )
 
@@ -844,11 +1079,25 @@ fun AdvancedSettingsScreen(
               subtitle =
                 "If saving or enabling a currently active schedule, keep Allagí open until you leave or close it.",
               checked = uiState.preferences.delayScheduleLockUntilAppCloses,
+              lockedByAccountability = lockEnableDelayUntilClose,
               testTag = "toggle_delay_schedule_lock_until_close",
               highlight = highlightedId == "delay_schedule_lock_until_close",
-              onCheckedChange = {
-                modifiedSettings = true
-                onSetDelayScheduleLockUntilAppCloses(it)
+              onCheckedChange = { enable ->
+                if (enable && AccountabilityLockPolicy.requiresAccountabilityToEnableDelayUntilAppCloses(prefs)) {
+                  requestAccountabilityApproval(
+                    title = "Enable Deferred Schedule Lock",
+                    subtitle =
+                      "This delays locking while Allagí remains open when an active schedule starts. Enter your Accountability Password to enable.",
+                    confirmLabel = "Enable",
+                    isDestructive = false,
+                  ) {
+                    modifiedSettings = true
+                    onSetDelayScheduleLockUntilAppCloses(true)
+                  }
+                } else {
+                  modifiedSettings = true
+                  onSetDelayScheduleLockUntilAppCloses(enable)
+                }
               },
             )
 
@@ -865,10 +1114,21 @@ fun AdvancedSettingsScreen(
                   "On by default — set a Deactivation Password above for this protection to take effect."
                 },
               checked = uiState.preferences.requirePasswordToDisableActiveSchedule,
+              lockedByAccountability = lockDisableActiveSchedPwd,
               testTag = "toggle_require_password_disable_active_schedule",
               highlight = highlightedId == "require_password_disable_active_schedule",
               onCheckedChange = { enable ->
-                if (!enable && isAnyLockActive && hasPassword) {
+                if (!enable && AccountabilityLockPolicy.requiresAccountabilityToDisableActiveSchedulePassword(prefs)) {
+                  requestAccountabilityApproval(
+                    title = "Allow Disabling Active Schedules",
+                    subtitle =
+                      "Schedule override blocking is off, so disabling active-schedule password protection requires your Accountability Password.",
+                    confirmLabel = "Turn Off",
+                  ) {
+                    modifiedSettings = true
+                    onSetRequirePasswordToDisableActiveSchedule(false)
+                  }
+                } else if (!enable && isAnyLockActive && hasPassword) {
                   verifyPasswordError = null
                   showVerifyDisableSchedulePassword = true
                 } else {
@@ -976,11 +1236,24 @@ fun AdvancedSettingsScreen(
                   "Off by default — when no password is set, turning off an app block must be done inside Allagí unless you enable this toggle."
                 },
               checked = uiState.preferences.allowUnprotectedBlockedPopupDeactivate,
+              lockedByAccountability = lockEnableUnprotectedPopup,
               testTag = "toggle_unprotected_blocked_popup_deactivate",
               highlight = highlightedId == "blocked_popup_early_deactivate",
-              onCheckedChange = {
-                modifiedSettings = true
-                onSetAllowUnprotectedBlockedPopupDeactivate(it)
+              onCheckedChange = { enable ->
+                if (enable && AccountabilityLockPolicy.requiresAccountabilityToEnableUnprotectedBlockedPopup(prefs)) {
+                  requestAccountabilityApproval(
+                    title = "Allow Unprotected Popup Deactivation",
+                    subtitle =
+                      "Because schedule override blocking is off, enabling unprotected popup deactivation requires your Accountability Password.",
+                    confirmLabel = "Enable",
+                  ) {
+                    modifiedSettings = true
+                    onSetAllowUnprotectedBlockedPopupDeactivate(true)
+                  }
+                } else {
+                  modifiedSettings = true
+                  onSetAllowUnprotectedBlockedPopupDeactivate(enable)
+                }
               },
             )
           }
@@ -1219,8 +1492,14 @@ fun AdvancedSettingsScreen(
         }
       }
 
-      item(key = "bottom_spacer", contentType = "bottom_spacer") { Spacer(Modifier.height(16.dp)) }
+      item(key = "bottom_spacer", contentType = "bottom_spacer") { Spacer(Modifier.height(52.dp)) }
     }
+
+    BackToTopButton(
+      visible = showBackToTop,
+      onClick = { coroutineScope.launch { listState.animateScrollToItem(0) } },
+      modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
+    )
   }
 
   if (showVerifyDisableExtendedDuration) {
@@ -1373,7 +1652,45 @@ fun AdvancedSettingsScreen(
       },
     )
   }
+
+  pendingAccountabilityGate?.let { gate ->
+    VerifyPasswordDialog(
+      title = gate.title,
+      subtitle = gate.subtitle,
+      confirmLabel = gate.confirmLabel,
+      isDestructive = gate.isDestructive,
+      isAccountabilityPassword = true,
+      errorMessage = accGateError,
+      isVerifying = isAccGateVerifying,
+      onDismiss = {
+        pendingAccountabilityGate = null
+        accGateError = null
+      },
+      onConfirm = { candidate ->
+        isAccGateVerifying = true
+        onVerifyAccountabilityPassword(candidate) { error ->
+          isAccGateVerifying = false
+          if (error == null) {
+            val approvedAction = gate.onApproved
+            pendingAccountabilityGate = null
+            accGateError = null
+            approvedAction()
+          } else {
+            accGateError = error
+          }
+        }
+      },
+    )
+  }
 }
+
+private data class PendingAccountabilityGate(
+  val title: String,
+  val subtitle: String,
+  val confirmLabel: String,
+  val isDestructive: Boolean,
+  val onApproved: () -> Unit,
+)
 
 @Composable
 internal fun SettingsToggleRow(
@@ -1383,6 +1700,8 @@ internal fun SettingsToggleRow(
   onCheckedChange: (Boolean) -> Unit,
   testTag: String? = null,
   highlight: Boolean = false,
+  enabled: Boolean = true,
+  lockedByAccountability: Boolean = false,
 ) {
   val highlightBg by
     animateColorAsState(
@@ -1395,13 +1714,41 @@ internal fun SettingsToggleRow(
   Row(
     modifier =
       Modifier.fillMaxWidth()
-        .clip(RoundedCornerShape(12.dp))
-        .background(highlightBg)
+        .background(highlightBg, RoundedCornerShape(12.dp))
         .padding(horizontal = if (highlight) 8.dp else 0.dp, vertical = if (highlight) 6.dp else 0.dp),
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+    Column(
+      modifier = Modifier.weight(1f).padding(end = 12.dp).alpha(if (enabled) 1f else 0.5f),
+      verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      if (lockedByAccountability) {
+        Surface(
+          shape = RoundedCornerShape(6.dp),
+          color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f),
+          modifier = Modifier.padding(bottom = 2.dp),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Lock,
+              contentDescription = "Protected by Accountability Password",
+              tint = MaterialTheme.colorScheme.error,
+              modifier = Modifier.size(11.dp),
+            )
+            Text(
+              text = "ACCOUNTABILITY LOCKED",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+          }
+        }
+      }
       Text(text = title, style = MaterialTheme.typography.titleMedium)
       Text(
         text = subtitle,
@@ -1412,6 +1759,7 @@ internal fun SettingsToggleRow(
     Switch(
       checked = checked,
       onCheckedChange = onCheckedChange,
+      enabled = enabled,
       modifier = if (testTag != null) Modifier.testTag(testTag) else Modifier,
     )
   }

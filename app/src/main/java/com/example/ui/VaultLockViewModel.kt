@@ -24,11 +24,14 @@ import com.example.data.ScheduleEntity
 import com.example.data.TimeFormatPreference
 import com.example.data.VaultLockPreferences
 import com.example.data.VaultLockRepository
+import com.example.domain.AccountabilityAttemptLimiter
+import com.example.domain.AccountabilityLockPolicy
 import com.example.domain.ActiveLockState
 import com.example.domain.AlwaysAllowedPackages
 import com.example.domain.AppThemeOption
-import com.example.domain.CustomThemePalette
 import com.example.domain.BackupManager
+import com.example.domain.CustomThemePalette
+import com.example.domain.RequiredPasswordKind
 import com.example.domain.DEFAULT_LOCK_DURATION_PRESETS
 import com.example.domain.DEFAULT_QUICK_LOCK_DURATION_MINUTES
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
@@ -116,6 +119,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   private val isLoadingUsageFlow = MutableStateFlow(false)
   private val usageRangeDaysFlow = MutableStateFlow(7)
   private var preLockCountdownJob: Job? = null
+  private var usageStatsJob: Job? = null
 
   private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
   val messages = _messages.asSharedFlow()
@@ -437,25 +441,30 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun refreshUsageStats(rangeDays: Int = usageRangeDaysFlow.value) {
     usageRangeDaysFlow.value = rangeDays
-    viewModelScope.launch {
-      isLoadingUsageFlow.value = true
-      val prefs = repo.getPreferences()
-      val dayStats = repo.getLockDayStats()
-      val report =
-        UsageStatsTracker.loadReport(
-          context = app,
-          rangeDays = rangeDays,
-          preferences = prefs,
-          dayStats = dayStats,
-          onPersistBaseline = { dailyMs, recordedAt ->
-            repo.setUsageBaseline(dailyMs, recordedAt)
-          },
-        )
-      val packageUsage = UsageStatsTracker.loadPackageUsageMillis(context = app, rangeDays = 30)
-      usageReportFlow.value = report
-      appUsageMillisFlow.value = packageUsage
-      isLoadingUsageFlow.value = false
-    }
+    usageStatsJob?.cancel()
+    usageStatsJob =
+      viewModelScope.launch {
+        isLoadingUsageFlow.value = true
+        try {
+          val prefs = repo.getPreferences()
+          val dayStats = repo.getLockDayStats()
+          val report =
+            UsageStatsTracker.loadReport(
+              context = app,
+              rangeDays = rangeDays,
+              preferences = prefs,
+              dayStats = dayStats,
+              onPersistBaseline = { dailyMs, recordedAt ->
+                repo.setUsageBaseline(dailyMs, recordedAt)
+              },
+            )
+          val packageUsage = UsageStatsTracker.loadPackageUsageMillis(context = app, rangeDays = 30)
+          usageReportFlow.value = report
+          appUsageMillisFlow.value = packageUsage
+        } finally {
+          isLoadingUsageFlow.value = false
+        }
+      }
   }
 
   fun refreshInstalledApps() {
@@ -709,11 +718,41 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     viewModelScope.launch { cancelLockNowSessionInternal() }
   }
 
+  private suspend fun verifyRequiredPassword(
+    kind: RequiredPasswordKind,
+    candidate: String?,
+  ): String? {
+    return when (kind) {
+      RequiredPasswordKind.NONE -> null
+      RequiredPasswordKind.DEACTIVATION -> {
+        if (repo.verifyDeactivationPassword(candidate.orEmpty())) null
+        else "Incorrect deactivation password."
+      }
+      RequiredPasswordKind.ACCOUNTABILITY ->
+        repo.verifyAccountabilityPasswordWithCooldown(candidate.orEmpty())
+    }
+  }
+
+  private fun computeActiveScheduleIds(
+    schedules: List<ScheduleEntity>,
+    allowExtendedLockDuration: Boolean,
+    nowMillis: Long = System.currentTimeMillis(),
+  ): Set<Long> {
+    val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+    return schedules
+      .asSequence()
+      .filter { LockEvaluator.isScheduleActiveAt(it, cal, allowExtendedLockDuration) }
+      .map { it.id }
+      .toSet()
+  }
+
   fun verifyAndCancelLockNow(password: String?, onResult: (String?) -> Unit) {
     viewModelScope.launch {
       val prefs = repo.getPreferences()
-      if (prefs.hasDeactivationPassword && !repo.verifyDeactivationPassword(password.orEmpty())) {
-        onResult("Incorrect deactivation password.")
+      val required = AccountabilityLockPolicy.requiredPasswordForCancelLockNow(prefs)
+      val error = verifyRequiredPassword(required, password)
+      if (error != null) {
+        onResult(error)
         return@launch
       }
       cancelLockNowSessionInternal()
@@ -757,8 +796,17 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   fun verifyAndDeactivateAll(password: String?, onResult: (String?) -> Unit) {
     viewModelScope.launch {
       val prefs = repo.getPreferences()
-      if (prefs.hasDeactivationPassword && !repo.verifyDeactivationPassword(password.orEmpty())) {
-        onResult("Incorrect deactivation password.")
+      val enabledSchedules = repo.getEnabledSchedules()
+      val activeIds = computeActiveScheduleIds(enabledSchedules, prefs.allowExtendedLockDuration)
+      val required =
+        AccountabilityLockPolicy.requiredPasswordForActiveDeactivation(
+          prefs = prefs,
+          schedules = enabledSchedules,
+          activeScheduleIds = activeIds,
+        )
+      val error = verifyRequiredPassword(required, password)
+      if (error != null) {
+        onResult(error)
         return@launch
       }
       cancelPreLockCountdown()
@@ -766,8 +814,11 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       val result =
         repo.deactivateCurrentlyActiveLocksAndSchedules(
           endReason =
-            if (prefs.hasDeactivationPassword) "Deactivated Active with Password"
-            else "Deactivated Active"
+            when (required) {
+              RequiredPasswordKind.ACCOUNTABILITY -> "Deactivated Active with Accountability Password"
+              RequiredPasswordKind.DEACTIVATION -> "Deactivated Active with Password"
+              RequiredPasswordKind.NONE -> "Deactivated Active"
+            }
         )
       result.deactivatedScheduleIds.forEach { ScreenLockController.cancelScheduleAlarm(app, it) }
       ScreenLockController.syncScheduleAlarms(
@@ -848,6 +899,139 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     }
   }
 
+  fun verifyAccountabilityPassword(candidate: String, onResult: (String?) -> Unit) {
+    viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      if (!AccountabilityLockPolicy.isAccountabilityActive(prefs)) {
+        onResult(null)
+        return@launch
+      }
+      onResult(verifyRequiredPassword(RequiredPasswordKind.ACCOUNTABILITY, candidate))
+    }
+  }
+
+  fun setAccountabilityLockEnabled(enabled: Boolean) {
+    viewModelScope.launch {
+      repo.setAccountabilityLockEnabled(enabled)
+      _messages.tryEmit(
+        if (enabled) "Accountability Lock enabled. Tap the card to configure settings."
+        else "Accountability Lock turned off."
+      )
+    }
+  }
+
+  fun verifyAndDisableAccountabilityLock(candidate: String, onResult: (String?) -> Unit) {
+    viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      if (AccountabilityLockPolicy.requiresAccountabilityForAccountabilityPage(prefs)) {
+        val err = verifyRequiredPassword(RequiredPasswordKind.ACCOUNTABILITY, candidate)
+        if (err != null) {
+          onResult(err)
+          return@launch
+        }
+      }
+      repo.setAccountabilityLockEnabled(false)
+      _messages.tryEmit("Accountability Lock turned off.")
+      onResult(null)
+    }
+  }
+
+  fun setAccountabilityCooldownConfig(config: com.example.domain.AccountabilityCooldownConfig) {
+    viewModelScope.launch {
+      repo.setAccountabilityCooldownConfig(config.sanitized())
+    }
+  }
+
+  fun setAppAccountabilityLockEnabled(enabled: Boolean) {
+    viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      if (enabled && (!prefs.accountabilityLockEnabled || !prefs.hasAccountabilityPassword)) {
+        _messages.tryEmit("Set an Accountability Password first.")
+        return@launch
+      }
+      repo.setAppAccountabilityLockEnabled(enabled)
+    }
+  }
+
+  fun setScheduleAccountabilityLockEnabled(enabled: Boolean) {
+    viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      if (enabled && (!prefs.accountabilityLockEnabled || !prefs.hasAccountabilityPassword)) {
+        _messages.tryEmit("Set an Accountability Password first.")
+        return@launch
+      }
+      repo.setScheduleAccountabilityLockEnabled(enabled)
+    }
+  }
+
+  fun setPauseDeactivationPasswordForAppLock(enabled: Boolean) {
+    viewModelScope.launch {
+      repo.setPauseDeactivationPasswordForAppLock(enabled)
+    }
+  }
+
+  fun setBlockDeactivationPasswordForSchedules(enabled: Boolean) {
+    viewModelScope.launch {
+      repo.setBlockDeactivationPasswordForSchedules(enabled)
+    }
+  }
+
+  fun checkMatchesDeactivationPassword(candidate: String, onResult: (Boolean) -> Unit) {
+    viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      val matches =
+        prefs.hasDeactivationPassword &&
+          candidate.isNotEmpty() &&
+          repo.verifyDeactivationPassword(candidate)
+      onResult(matches)
+    }
+  }
+
+  fun setOrChangeAccountabilityPassword(
+    currentPassword: String?,
+    newPassword: String,
+    onResult: (String?) -> Unit,
+  ) {
+    viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      if (prefs.hasAccountabilityPassword) {
+        val error = verifyRequiredPassword(RequiredPasswordKind.ACCOUNTABILITY, currentPassword)
+        if (error != null) {
+          onResult(error)
+          return@launch
+        }
+      }
+      if (newPassword.length < 4) {
+        onResult("Accountability password must be at least 4 characters.")
+        return@launch
+      }
+      repo.setAccountabilityPassword(newPassword)
+      AccountabilityAttemptLimiter.recordSuccess()
+      _messages.tryEmit(
+        if (prefs.hasAccountabilityPassword) "Accountability password updated."
+        else "Accountability password saved."
+      )
+      onResult(null)
+    }
+  }
+
+  fun removeAccountabilityPassword(currentPassword: String, onResult: (String?) -> Unit) {
+    viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      if (prefs.hasAccountabilityPassword) {
+        val error = verifyRequiredPassword(RequiredPasswordKind.ACCOUNTABILITY, currentPassword)
+        if (error != null) {
+          onResult(error)
+          return@launch
+        }
+      }
+      repo.clearAccountabilityPassword()
+      AccountabilityAttemptLimiter.recordSuccess()
+      _messages.tryEmit("Accountability password removed. Sub-settings locked.")
+      onResult(null)
+    }
+  }
+
   private suspend fun isAnyLockCurrentlyActive(): Boolean {
     val now = System.currentTimeMillis()
     val session = repo.getLockSession()
@@ -923,11 +1107,15 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   ) {
     viewModelScope.launch {
       val prefs = repo.getPreferences()
+      val allSchedules = repo.getAllSchedules()
+      val enabledSchedules = allSchedules.filter { it.enabled }
+      val now = System.currentTimeMillis()
+      val activeIds = computeActiveScheduleIds(enabledSchedules, prefs.allowExtendedLockDuration, now)
       val activeState =
         LockEvaluator.evaluateActiveLock(
           lockSession = repo.getLockSession(),
-          schedules = repo.getEnabledSchedules(),
-          nowMillis = System.currentTimeMillis(),
+          schedules = enabledSchedules,
+          nowMillis = now,
           separateAllowlists = prefs.separateAllowlists,
           lockNowFilterMode = prefs.lockNowFilterMode,
           appLists = repo.getAppLists(),
@@ -935,12 +1123,42 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
           defaultAppListId = prefs.defaultAppListId,
           allowExtendedLockDuration = prefs.allowExtendedLockDuration,
         )
-      if (activeState.isAnyLockActive &&
-        activeState.activeListId == listId &&
-        prefs.hasDeactivationPassword &&
-        !repo.verifyDeactivationPassword(password.orEmpty())
-      ) {
-        onResult("Incorrect deactivation password.")
+      val listRequired =
+        AccountabilityLockPolicy.requiredPasswordForAppListMutation(
+          prefs = prefs,
+          listId = listId,
+          schedules = allSchedules,
+          activeState = activeState,
+          activeScheduleIds = activeIds,
+        )
+      val changingDefault =
+        setAsDefault != null &&
+          ((setAsDefault && prefs.defaultAppListId != listId) ||
+            (!setAsDefault && prefs.defaultAppListId == listId))
+      val defaultRequired =
+        if (changingDefault) {
+          AccountabilityLockPolicy.requiredPasswordForSetDefaultAppList(
+            prefs = prefs,
+            schedules = allSchedules,
+            activeState = activeState,
+            activeScheduleIds = activeIds,
+          )
+        } else {
+          RequiredPasswordKind.NONE
+        }
+      val required =
+        when {
+          listRequired == RequiredPasswordKind.ACCOUNTABILITY ||
+            defaultRequired == RequiredPasswordKind.ACCOUNTABILITY ->
+            RequiredPasswordKind.ACCOUNTABILITY
+          listRequired == RequiredPasswordKind.DEACTIVATION ||
+            defaultRequired == RequiredPasswordKind.DEACTIVATION ->
+            RequiredPasswordKind.DEACTIVATION
+          else -> RequiredPasswordKind.NONE
+        }
+      val error = verifyRequiredPassword(required, password)
+      if (error != null) {
+        onResult(error)
         return@launch
       }
       val cleanName = name.trim().ifBlank { if (isBlocklistMode) "Blocklist" else "Allowlist" }
@@ -963,11 +1181,15 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   ) {
     viewModelScope.launch {
       val prefs = repo.getPreferences()
+      val allSchedules = repo.getAllSchedules()
+      val enabledSchedules = allSchedules.filter { it.enabled }
+      val now = System.currentTimeMillis()
+      val activeIds = computeActiveScheduleIds(enabledSchedules, prefs.allowExtendedLockDuration, now)
       val activeState =
         LockEvaluator.evaluateActiveLock(
           lockSession = repo.getLockSession(),
-          schedules = repo.getEnabledSchedules(),
-          nowMillis = System.currentTimeMillis(),
+          schedules = enabledSchedules,
+          nowMillis = now,
           separateAllowlists = prefs.separateAllowlists,
           lockNowFilterMode = prefs.lockNowFilterMode,
           appLists = repo.getAppLists(),
@@ -975,12 +1197,17 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
           defaultAppListId = prefs.defaultAppListId,
           allowExtendedLockDuration = prefs.allowExtendedLockDuration,
         )
-      if (activeState.isAnyLockActive &&
-        activeState.activeListId == listId &&
-        prefs.hasDeactivationPassword &&
-        !repo.verifyDeactivationPassword(password.orEmpty())
-      ) {
-        onResult("Incorrect deactivation password.")
+      val required =
+        AccountabilityLockPolicy.requiredPasswordForAppListMutation(
+          prefs = prefs,
+          listId = listId,
+          schedules = allSchedules,
+          activeState = activeState,
+          activeScheduleIds = activeIds,
+        )
+      val error = verifyRequiredPassword(required, password)
+      if (error != null) {
+        onResult(error)
         return@launch
       }
       repo.deleteAppList(listId)
@@ -990,14 +1217,56 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun setDefaultAppListId(listId: Long?) {
+    verifyAndSetDefaultAppListId(listId = listId, password = null) { err ->
+      if (err != null) _messages.tryEmit(err)
+    }
+  }
+
+  fun verifyAndSetDefaultAppListId(
+    listId: Long?,
+    password: String?,
+    onResult: (String?) -> Unit,
+  ) {
     viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      val allSchedules = repo.getAllSchedules()
+      val enabledSchedules = allSchedules.filter { it.enabled }
+      val now = System.currentTimeMillis()
+      val activeIds = computeActiveScheduleIds(enabledSchedules, prefs.allowExtendedLockDuration, now)
+      val activeState =
+        LockEvaluator.evaluateActiveLock(
+          lockSession = repo.getLockSession(),
+          schedules = enabledSchedules,
+          nowMillis = now,
+          separateAllowlists = prefs.separateAllowlists,
+          lockNowFilterMode = prefs.lockNowFilterMode,
+          appLists = repo.getAppLists(),
+          lockNowSelectedListId = prefs.lockNowAppListId,
+          defaultAppListId = prefs.defaultAppListId,
+          allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+        )
+      val required =
+        AccountabilityLockPolicy.requiredPasswordForSetDefaultAppList(
+          prefs = prefs,
+          schedules = allSchedules,
+          activeState = activeState,
+          activeScheduleIds = activeIds,
+        )
+      val error = verifyRequiredPassword(required, password)
+      if (error != null) {
+        onResult(error)
+        return@launch
+      }
       repo.setDefaultAppListId(listId)
       if (listId != null) {
         val listName = repo.getAppListById(listId)?.name
-        _messages.tryEmit(if (listName != null) "Default list set to \"$listName\"." else "Default list updated.")
+        _messages.tryEmit(
+          if (listName != null) "Default list set to \"$listName\"." else "Default list updated."
+        )
       } else {
         _messages.tryEmit("Default list cleared.")
       }
+      onResult(null)
     }
   }
 
@@ -1008,7 +1277,9 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun saveSchedule(schedule: ScheduleEntity, copyCurrentAllowlist: Boolean = false) {
-    viewModelScope.launch { saveScheduleInternal(schedule, copyCurrentAllowlist) }
+    verifyAndSaveSchedule(schedule, password = null, copyCurrentAllowlist = copyCurrentAllowlist) { err ->
+      if (err != null) _messages.tryEmit(err)
+    }
   }
 
   fun verifyAndSaveSchedule(
@@ -1027,15 +1298,16 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
             Calendar.getInstance(),
             prefs.allowExtendedLockDuration,
           )
-      if (
-        isEditingActive &&
-          prefs.hasDeactivationPassword &&
-          prefs.requirePasswordToDisableActiveSchedule
-      ) {
-        if (!repo.verifyDeactivationPassword(password.orEmpty())) {
-          onResult("Incorrect deactivation password.")
-          return@launch
-        }
+      val required =
+        AccountabilityLockPolicy.requiredPasswordForScheduleEdit(
+          prefs = prefs,
+          existingSchedule = existing,
+          isCurrentlyActive = isEditingActive,
+        )
+      val error = verifyRequiredPassword(required, password)
+      if (error != null) {
+        onResult(error)
+        return@launch
       }
       saveScheduleInternal(schedule, copyCurrentAllowlist)
       onResult(null)
@@ -1163,7 +1435,34 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun toggleScheduleEnabled(id: Long, enabled: Boolean) {
-    viewModelScope.launch { toggleScheduleInternal(id, enabled) }
+    viewModelScope.launch {
+      val existing = repo.getScheduleById(id) ?: return@launch
+      val prefs = repo.getPreferences()
+      val currentlyActive =
+        LockEvaluator.isScheduleActiveAt(
+          existing,
+          Calendar.getInstance(),
+          prefs.allowExtendedLockDuration,
+        )
+      val required =
+        AccountabilityLockPolicy.requiredPasswordForScheduleToggle(
+          prefs = prefs,
+          schedule = existing,
+          newEnabled = enabled,
+          isCurrentlyActive = currentlyActive,
+        )
+      if (required != RequiredPasswordKind.NONE) {
+        _messages.tryEmit(
+          if (required == RequiredPasswordKind.ACCOUNTABILITY) {
+            "Accountability password required to turn off this schedule."
+          } else {
+            "Deactivation password required to turn off an active schedule."
+          }
+        )
+        return@launch
+      }
+      toggleScheduleInternal(id, enabled)
+    }
   }
 
   fun verifyAndToggleSchedule(
@@ -1174,28 +1473,30 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   ) {
     viewModelScope.launch {
       val prefs = repo.getPreferences()
-      if (enabled && schedule.isMultiDay && !prefs.allowExtendedLockDuration) {
+      val existing = repo.getScheduleById(schedule.id) ?: schedule
+      if (enabled && existing.isMultiDay && !prefs.allowExtendedLockDuration) {
         onResult("Enable multi-day locks in Advanced Settings first.")
         return@launch
       }
       val currentlyActive =
         LockEvaluator.isScheduleActiveAt(
-          schedule,
+          existing,
           Calendar.getInstance(),
           prefs.allowExtendedLockDuration,
         )
-      if (
-        !enabled &&
-          currentlyActive &&
-          prefs.hasDeactivationPassword &&
-          prefs.requirePasswordToDisableActiveSchedule
-      ) {
-        if (!repo.verifyDeactivationPassword(password.orEmpty())) {
-          onResult("Incorrect deactivation password.")
-          return@launch
-        }
+      val required =
+        AccountabilityLockPolicy.requiredPasswordForScheduleToggle(
+          prefs = prefs,
+          schedule = existing,
+          newEnabled = enabled,
+          isCurrentlyActive = currentlyActive,
+        )
+      val error = verifyRequiredPassword(required, password)
+      if (error != null) {
+        onResult(error)
+        return@launch
       }
-      toggleScheduleInternal(schedule.id, enabled)
+      toggleScheduleInternal(existing.id, enabled)
       onResult(null)
     }
   }
@@ -1286,7 +1587,18 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun deleteSchedule(id: Long) {
-    viewModelScope.launch { deleteScheduleInternal(id) }
+    viewModelScope.launch {
+      val existing = repo.getScheduleById(id) ?: return@launch
+      val prefs = repo.getPreferences()
+      if (
+        AccountabilityLockPolicy.requiredPasswordForScheduleDelete(prefs, existing) ==
+          RequiredPasswordKind.ACCOUNTABILITY
+      ) {
+        _messages.tryEmit("Accountability password required to delete this schedule.")
+        return@launch
+      }
+      deleteScheduleInternal(id)
+    }
   }
 
   fun verifyAndDeleteSchedule(
@@ -1307,7 +1619,13 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         onResult("Turn off an active schedule before deleting it.")
         return@launch
       }
-      deleteScheduleInternal(schedule.id)
+      val required = AccountabilityLockPolicy.requiredPasswordForScheduleDelete(prefs, existing)
+      val error = verifyRequiredPassword(required, password)
+      if (error != null) {
+        onResult(error)
+        return@launch
+      }
+      deleteScheduleInternal(existing.id)
       onResult(null)
     }
   }
@@ -1458,6 +1776,20 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       repo.resetUsageTracking()
       refreshUsageStats(usageRangeDaysFlow.value)
       _messages.tryEmit("Screen time tracking reset.")
+    }
+  }
+
+  fun setStatsAppIncluded(packageName: String, included: Boolean) {
+    viewModelScope.launch {
+      repo.setStatsAppExcluded(packageName = packageName, excluded = !included)
+      refreshUsageStats(usageRangeDaysFlow.value)
+    }
+  }
+
+  fun resetStatsExcludedApps() {
+    viewModelScope.launch {
+      repo.setStatsExcludedPackages(emptySet())
+      refreshUsageStats(usageRangeDaysFlow.value)
     }
   }
 
@@ -1828,10 +2160,31 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun importBackupFromUri(context: Context, uri: Uri) {
+    verifyAndImportBackupFromUri(context = context, uri = uri, password = null) { err ->
+      if (err != null) _messages.tryEmit(err)
+    }
+  }
+
+  fun verifyAndImportBackupFromUri(
+    context: Context,
+    uri: Uri,
+    password: String?,
+    onResult: (String?) -> Unit,
+  ) {
     viewModelScope.launch {
       if (isAnyLockCurrentlyActive()) {
-        _messages.tryEmit("End any active lock or schedule before importing a backup.")
+        val msg = "End any active lock or schedule before importing a backup."
+        _messages.tryEmit(msg)
+        onResult(msg)
         return@launch
+      }
+      val prefs = repo.getPreferences()
+      if (AccountabilityLockPolicy.requiresAccountabilityForBackupImport(prefs)) {
+        val error = verifyRequiredPassword(RequiredPasswordKind.ACCOUNTABILITY, password)
+        if (error != null) {
+          onResult(error)
+          return@launch
+        }
       }
       val result =
         withContext(Dispatchers.IO) {
@@ -1867,9 +2220,12 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
           _messages.tryEmit(
             "Imported ${restored.schedules.size} schedules, ${restored.drawerFolders.size} folders & settings."
           )
+          onResult(null)
         }
         .onFailure { err ->
-          _messages.tryEmit("Import failed: ${err.message ?: "Invalid backup file"}")
+          val msg = "Import failed: ${err.message ?: "Invalid backup file"}"
+          _messages.tryEmit(msg)
+          onResult(msg)
         }
     }
   }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,6 +35,10 @@ import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -45,10 +50,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,11 +98,24 @@ fun StatsScreen(
   onSelectUsageRange: (Int) -> Unit,
   onSetUsageBaselineWindowDays: (Int) -> Unit = {},
   onResetUsageTracking: () -> Unit = {},
+  onOpenStatsAppFilter: () -> Unit = {},
+  scrollResetToken: Int = 0,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   var chartDays by remember { mutableIntStateOf(7) }
   var showAllApps by remember { mutableStateOf(false) }
+  val listState = rememberLazyListState()
+  var lastAppliedResetToken by rememberSaveable { mutableIntStateOf(scrollResetToken) }
+
+  LaunchedEffect(scrollResetToken) {
+    if (scrollResetToken != lastAppliedResetToken) {
+      lastAppliedResetToken = scrollResetToken
+      if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+        listState.scrollToItem(0)
+      }
+    }
+  }
 
   val summary =
     remember(uiState.lockDayStats, uiState.schedules, chartDays) {
@@ -122,8 +142,11 @@ fun StatsScreen(
     else if (totalLockedMinutes == 0) "0m"
     else formatDurationCompact(totalLockedMinutes)
 
+  val excludedStatsCount = uiState.preferences.statsExcludedPackages.size
+
   Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
+      state = listState,
       modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
       contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -480,23 +503,107 @@ fun StatsScreen(
                 SingleLineFitText(text = "Grant Usage Access")
               }
             } else {
-              // Range selector
-              FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+              // Range selector + compact app exclusion filter button
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
               ) {
-                listOf(1 to "Today", 7 to "7 Days", 30 to "30 Days").forEach { (days, label) ->
-                  FilterChip(
-                    selected = report.selectedRangeDays == days,
-                    onClick = { onSelectUsageRange(days) },
-                    label = { SingleLineFitText(text = label) },
-                    colors =
-                      FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                      ),
-                    modifier = Modifier.testTag("usage_range_${days}d"),
-                  )
+                FlowRow(
+                  modifier = Modifier.weight(1f),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  listOf(1 to "Today", 7 to "7 Days", 30 to "30 Days").forEach { (days, label) ->
+                    FilterChip(
+                      selected = report.selectedRangeDays == days,
+                      onClick = { onSelectUsageRange(days) },
+                      label = { SingleLineFitText(text = label) },
+                      colors =
+                        FilterChipDefaults.filterChipColors(
+                          selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                          selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                      modifier = Modifier.testTag("usage_range_${days}d"),
+                    )
+                  }
+                }
+                IconButton(
+                  onClick = onOpenStatsAppFilter,
+                  modifier = Modifier.testTag("stats_filter_apps_button"),
+                ) {
+                  BadgedBox(
+                    badge = {
+                      if (excludedStatsCount > 0) {
+                        Badge(
+                          containerColor = MaterialTheme.colorScheme.primary,
+                          contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ) {
+                          Text(
+                            text = if (excludedStatsCount > 99) "99+" else "$excludedStatsCount",
+                            style = MaterialTheme.typography.labelSmall,
+                          )
+                        }
+                      }
+                    }
+                  ) {
+                    Surface(
+                      shape = RoundedCornerShape(10.dp),
+                      color =
+                        if (excludedStatsCount > 0) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                      border =
+                        BorderStroke(
+                          width = 1.dp,
+                          color =
+                            if (excludedStatsCount > 0)
+                              MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            else MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                      modifier = Modifier.size(34.dp),
+                    ) {
+                      Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                          imageVector = Icons.Filled.Tune,
+                          contentDescription = "Choose tracked apps",
+                          tint =
+                            if (excludedStatsCount > 0)
+                              MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                          modifier = Modifier.size(18.dp),
+                        )
+                      }
+                    }
+                  }
+                }
+              }
+
+              if (excludedStatsCount > 0) {
+                Surface(
+                  onClick = onOpenStatsAppFilter,
+                  shape = RoundedCornerShape(10.dp),
+                  color = MaterialTheme.colorScheme.surfaceContainerLow,
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                  modifier = Modifier.testTag("stats_excluded_summary_chip"),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.VisibilityOff,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                      modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                      text =
+                        "$excludedStatsCount ${if (excludedStatsCount == 1) "app" else "apps"} excluded • Tap to manage",
+                      style = MaterialTheme.typography.labelMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
                 }
               }
 
@@ -508,11 +615,27 @@ fun StatsScreen(
 
               // Donut chart + Top Apps Percentage List
               if (report.appShares.isEmpty()) {
-                Text(
-                  text = "No foreground app usage recorded for this window yet.",
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                  Text(
+                    text =
+                      if (excludedStatsCount > 0) {
+                        "No foreground usage recorded for included apps in this window."
+                      } else {
+                        "No foreground app usage recorded for this window yet."
+                      },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                  if (excludedStatsCount > 0) {
+                    TextButton(
+                      onClick = onOpenStatsAppFilter,
+                      contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                      modifier = Modifier.testTag("stats_empty_manage_excluded_button"),
+                    ) {
+                      SingleLineFitText(text = "Manage Tracked Apps")
+                    }
+                  }
+                }
               } else {
                 val topSlices = report.appShares.take(5)
                 val otherPct =

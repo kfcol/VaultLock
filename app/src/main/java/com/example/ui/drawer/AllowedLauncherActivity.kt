@@ -12,7 +12,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -70,9 +73,12 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -82,15 +88,20 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.VaultLockApp
 import com.example.data.AllowlistScope
 import com.example.data.InstalledAppInfo
+import com.example.data.ScheduleEntity
 import com.example.data.VaultLockPreferences
+import com.example.domain.AccountabilityAttemptLimiter
+import com.example.domain.AccountabilityLockPolicy
 import com.example.domain.ActiveLockState
 import com.example.domain.DrawerFolderSection
 import com.example.domain.DrawerOrganizer
 import com.example.domain.DrawerTopItem
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
 import com.example.domain.LockEvaluator
+import com.example.domain.RequiredPasswordKind
 import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import com.example.domain.formatRemainingMillis
+import java.util.Calendar
 import com.example.service.LockSessionForegroundService
 import com.example.service.ScreenLockController
 import com.example.service.VaultLockAccessibilityService
@@ -355,7 +366,17 @@ private fun AllowedDrawerContent(
       allDrawerConfigs.filter { it.appListId == activeProfileListId }.associateBy { it.packageName }
     }
 
-  val hasPassword = preferences.hasDeactivationPassword
+  var enabledSchedules by remember { mutableStateOf<List<ScheduleEntity>>(emptyList()) }
+  var activeScheduleIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+  val requiredDeactivateKind =
+    remember(preferences, enabledSchedules, activeScheduleIds) {
+      AccountabilityLockPolicy.requiredPasswordForActiveDeactivation(
+        prefs = preferences,
+        schedules = enabledSchedules,
+        activeScheduleIds = activeScheduleIds,
+      )
+    }
+  val canPasswordDeactivate = requiredDeactivateKind != RequiredPasswordKind.NONE
   val allowEmergencyAndKeyboards = preferences.allowEmergencyAndKeyboards
   val sortMode =
     remember(allAppLists, activeProfileListId, preferences.drawerSortMode) {
@@ -373,6 +394,14 @@ private fun AllowedDrawerContent(
       val schedules = app.repository.getEnabledSchedules()
       val appLists = app.repository.getAppLists()
       val prefs = app.repository.getPreferences()
+      val cal = Calendar.getInstance().apply { timeInMillis = now }
+      enabledSchedules = schedules
+      activeScheduleIds =
+        schedules
+          .asSequence()
+          .filter { LockEvaluator.isScheduleActiveAt(it, cal, prefs.allowExtendedLockDuration) }
+          .map { it.id }
+          .toSet()
       val evaluated =
         LockEvaluator.evaluateActiveLock(
           lockSession = session,
@@ -437,16 +466,16 @@ private fun AllowedDrawerContent(
     }
   }
 
-  LaunchedEffect(autoOpenDeactivateDialog, hasPassword, activeState.isAnyLockActive) {
+  LaunchedEffect(autoOpenDeactivateDialog, canPasswordDeactivate, activeState.isAnyLockActive) {
     if (autoOpenDeactivateDialog) {
-      if (hasPassword && activeState.isAnyLockActive) {
+      if (canPasswordDeactivate && activeState.isAnyLockActive) {
         deactivateError = null
         showDeactivateDialog = true
         onConsumedAutoDeactivate()
-      } else if (!hasPassword && activeState.isAnyLockActive) {
+      } else if (!canPasswordDeactivate && activeState.isAnyLockActive) {
         Toast.makeText(
           app,
-          "Set a Deactivation Password in Allagí Settings to unlock from the drawer",
+          "Set a Deactivation or Accountability Password in Allagí Settings to unlock from the drawer",
           Toast.LENGTH_LONG,
         ).show()
         onConsumedAutoDeactivate()
@@ -548,6 +577,40 @@ private fun AllowedDrawerContent(
     }
 
   val gridState = rememberLazyGridState()
+  val density = LocalDensity.current.density
+  val measuredRowHeights = remember { HashMap<Int, Int>() }
+  LaunchedEffect(
+    openedFolderId,
+    activeState.isBlocklistMode,
+    activeState.isLockNowActive,
+    allowEmergencyAndKeyboards,
+    canPasswordDeactivate,
+    preferences.floatingDrawerButtonEnabled,
+    trimmedQuery,
+  ) {
+    measuredRowHeights.clear()
+    recordVisibleGridRowHeights(gridState, measuredRowHeights)
+  }
+  LaunchedEffect(gridState) {
+    var lastViewportWidth = -1
+    snapshotFlow {
+      val info = gridState.layoutInfo
+      info.viewportSize.width to info.visibleItemsInfo.map { it.row to it.size.height }
+    }.collect { (viewportWidth, items) ->
+      if (lastViewportWidth != -1 && viewportWidth != lastViewportWidth) {
+        measuredRowHeights.clear()
+      }
+      lastViewportWidth = viewportWidth
+      val frameMaxByRow = HashMap<Int, Int>()
+      for ((row, height) in items) {
+        if (row >= 0 && height > 0) {
+          val prev = frameMaxByRow[row] ?: 0
+          if (height > prev) frameMaxByRow[row] = height
+        }
+      }
+      measuredRowHeights.putAll(frameMaxByRow)
+    }
+  }
   val showBackToTop by remember {
     derivedStateOf {
       gridState.firstVisibleItemIndex >= 2 ||
@@ -708,7 +771,7 @@ private fun AllowedDrawerContent(
             }
           }
 
-          if (activeState.isAnyLockActive && hasPassword) {
+          if (activeState.isAnyLockActive && canPasswordDeactivate) {
             item(
               span = { GridItemSpan(maxLineSpan) },
               key = "drawer_deactivate_all",
@@ -730,7 +793,13 @@ private fun AllowedDrawerContent(
               ) {
                 Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.size(8.dp))
-                SingleLineFitText("Deactivate Active Locks")
+                SingleLineFitText(
+                  if (requiredDeactivateKind == RequiredPasswordKind.ACCOUNTABILITY) {
+                    "Deactivate Active Locks (Accountability)"
+                  } else {
+                    "Deactivate Active Locks"
+                  }
+                )
               }
             }
           }
@@ -1147,7 +1216,15 @@ private fun AllowedDrawerContent(
 
           BackToTopButton(
             visible = showBackToTop,
-            onClick = { scope.launch { gridState.animateScrollToItem(0) } },
+            onClick = {
+              scope.launch {
+                smoothScrollGridToTop(
+                  gridState = gridState,
+                  measuredRowHeights = measuredRowHeights,
+                  density = density,
+                )
+              }
+            },
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 4.dp, bottom = 10.dp),
           )
         }
@@ -1156,12 +1233,18 @@ private fun AllowedDrawerContent(
   }
 
   if (showDeactivateDialog) {
+    val isAcc = requiredDeactivateKind == RequiredPasswordKind.ACCOUNTABILITY
     VerifyPasswordDialog(
       title = "Deactivate Active Locks",
       subtitle =
-        "Enter your deactivation password to turn off the current lock session and any currently active schedules. Upcoming schedules stay enabled.",
+        if (isAcc) {
+          "Accountability Lock requires your Accountability Password to turn off the current lock session and any currently active schedules. Upcoming schedules stay enabled."
+        } else {
+          "Enter your deactivation password to turn off the current lock session and any currently active schedules. Upcoming schedules stay enabled."
+        },
       confirmLabel = "Deactivate Active",
       isDestructive = true,
+      isAccountabilityPassword = isAcc,
       errorMessage = deactivateError,
       isVerifying = isVerifying,
       onDismiss = {
@@ -1171,16 +1254,48 @@ private fun AllowedDrawerContent(
       onConfirm = { candidate ->
         scope.launch {
           isVerifying = true
-          val valid = app.repository.verifyDeactivationPassword(candidate)
-          if (!valid) {
-            deactivateError = "Incorrect deactivation password."
+          // Re-evaluate fresh state before accepting so a schedule that just started is honored
+          val freshPrefs = app.repository.getPreferences()
+          val freshSchedules = app.repository.getEnabledSchedules()
+          val freshCal = Calendar.getInstance()
+          val freshActiveIds =
+            freshSchedules
+              .asSequence()
+              .filter {
+                LockEvaluator.isScheduleActiveAt(it, freshCal, freshPrefs.allowExtendedLockDuration)
+              }
+              .map { it.id }
+              .toSet()
+          val freshKind =
+            AccountabilityLockPolicy.requiredPasswordForActiveDeactivation(
+              prefs = freshPrefs,
+              schedules = freshSchedules,
+              activeScheduleIds = freshActiveIds,
+            )
+          val verifyError: String? =
+            when (freshKind) {
+              RequiredPasswordKind.ACCOUNTABILITY ->
+                app.repository.verifyAccountabilityPasswordWithCooldown(candidate)
+              RequiredPasswordKind.DEACTIVATION -> {
+                if (app.repository.verifyDeactivationPassword(candidate)) null
+                else "Incorrect deactivation password."
+              }
+              RequiredPasswordKind.NONE -> null
+            }
+          if (verifyError != null) {
+            deactivateError = verifyError
             isVerifying = false
             return@launch
           }
           ScreenLockController.setDeferredScheduleLockPending(false)
           val result =
             app.repository.deactivateCurrentlyActiveLocksAndSchedules(
-              endReason = "Deactivated Active with Password"
+              endReason =
+                if (freshKind == RequiredPasswordKind.ACCOUNTABILITY) {
+                  "Deactivated Active with Accountability Password"
+                } else {
+                  "Deactivated Active with Password"
+                }
             )
           result.deactivatedScheduleIds.forEach { ScreenLockController.cancelScheduleAlarm(app, it) }
           ScreenLockController.syncScheduleAlarms(
@@ -1393,4 +1508,127 @@ private fun DrawerStatusSubtitle(
     maxLines = 1,
     overflow = TextOverflow.Ellipsis,
   )
+}
+
+private fun recordVisibleGridRowHeights(
+  gridState: LazyGridState,
+  measuredRowHeights: MutableMap<Int, Int>,
+) {
+  val frameMaxByRow = HashMap<Int, Int>()
+  for (item in gridState.layoutInfo.visibleItemsInfo) {
+    val row = item.row
+    val height = item.size.height
+    if (row >= 0 && height > 0) {
+      val prev = frameMaxByRow[row] ?: 0
+      if (height > prev) frameMaxByRow[row] = height
+    }
+  }
+  measuredRowHeights.putAll(frameMaxByRow)
+}
+
+private fun computeRemainingDistanceToTopPx(
+  gridState: LazyGridState,
+  measuredRowHeights: Map<Int, Int>,
+): Float {
+  if (gridState.firstVisibleItemIndex == 0) {
+    return gridState.firstVisibleItemScrollOffset.coerceAtLeast(0).toFloat()
+  }
+  val info = gridState.layoutInfo
+  val visible = info.visibleItemsInfo
+  if (visible.isEmpty()) return 0f
+
+  val item0 = visible.firstOrNull { it.index == 0 }
+  if (item0 != null) {
+    return (-item0.offset.y).coerceAtLeast(0).toFloat()
+  }
+
+  val topVisible = visible.filter { it.row >= 0 }.minByOrNull { it.row } ?: return 0f
+  val spacing = info.mainAxisItemSpacing
+  val fallbackRowHeight =
+    visible.asSequence().map { it.size.height }.filter { it > 0 }.maxOrNull() ?: 160
+
+  var distancePx = (-topVisible.offset.y).coerceAtLeast(0).toFloat()
+  for (row in 0 until topVisible.row) {
+    val h = measuredRowHeights[row] ?: fallbackRowHeight
+    distancePx += h + spacing
+  }
+  return distancePx
+}
+
+/**
+ * Scrolls a mixed-span [LazyVerticalGrid] smoothly to `(0, 0)` in one continuous eased motion.
+ * Standard [LazyGridState.animateScrollToItem] divides full-width header rows by the grid's column
+ * count when estimating distance, causing it to decelerate, pause near the top controls, and start
+ * a second animation. Tracking measured row heights and dynamically locking onto item 0 once it
+ * enters the viewport eliminates that mid-scroll stall.
+ */
+private suspend fun smoothScrollGridToTop(
+  gridState: LazyGridState,
+  measuredRowHeights: MutableMap<Int, Int>,
+  density: Float,
+) {
+  if (gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0) return
+
+  recordVisibleGridRowHeights(gridState, measuredRowHeights)
+  val initialDistancePx = computeRemainingDistanceToTopPx(gridState, measuredRowHeights)
+  if (initialDistancePx <= 0f) {
+    gridState.scrollToItem(0)
+    return
+  }
+
+  val safeDensity = density.coerceAtLeast(0.5f)
+  val distanceDp = initialDistancePx / safeDensity
+  val durationMs = (280f + distanceDp * 0.16f).toLong().coerceIn(320L, 650L)
+  val durationNanos = durationMs * 1_000_000L
+
+  gridState.scroll(MutatePriority.Default) {
+    var startNanos = -1L
+    var previousEased = 0f
+
+    while (true) {
+      var done = false
+      withFrameNanos { frameNanos ->
+        if (startNanos < 0L) startNanos = frameNanos
+        val elapsedNanos = (frameNanos - startNanos).coerceAtLeast(0L)
+        val rawT = (elapsedNanos.toFloat() / durationNanos.toFloat()).coerceIn(0f, 1f)
+        val eased = FastOutSlowInEasing.transform(rawT)
+
+        recordVisibleGridRowHeights(gridState, measuredRowHeights)
+        val remainingPx = computeRemainingDistanceToTopPx(gridState, measuredRowHeights)
+
+        if (remainingPx <= 0f) {
+          done = true
+          return@withFrameNanos
+        }
+
+        if (rawT >= 1f) {
+          // Consume any sub-pixel remainder on the final frame.
+          scrollBy(-(remainingPx + 1f))
+          done = true
+          return@withFrameNanos
+        }
+
+        val remainingEased = (1f - previousEased).coerceAtLeast(1e-4f)
+        val stepFraction = ((eased - previousEased) / remainingEased).coerceIn(0f, 1f)
+        val stepPx = remainingPx * stepFraction
+        previousEased = eased
+
+        if (stepPx > 0f) {
+          val consumed = scrollBy(-stepPx)
+          if (consumed == 0f && stepPx >= 1f) {
+            done = true
+          }
+        }
+
+        if (gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0) {
+          done = true
+        }
+      }
+      if (done) break
+    }
+  }
+
+  if (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0) {
+    gridState.animateScrollToItem(0)
+  }
 }

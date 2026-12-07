@@ -61,12 +61,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,10 +87,13 @@ import com.example.domain.LockEvaluator
 import com.example.domain.MAX_SCHEDULE_EXTRA_DAYS
 import com.example.domain.Weekday
 import com.example.domain.formatDurationCompact
+import com.example.domain.AccountabilityLockPolicy
+import com.example.domain.RequiredPasswordKind
 import com.example.domain.formatDurationHuman
 import com.example.domain.formatMinutesAsTime
 import com.example.domain.resolveIs24Hour
 import com.example.ui.VaultLockUiState
+import com.example.ui.components.AccountabilityWarningDialog
 import com.example.ui.components.AppListEditorDialog
 import com.example.ui.components.AppListPickerDialog
 import com.example.ui.components.BackToTopButton
@@ -106,17 +111,36 @@ private sealed interface PendingFirstScheduleAction {
 }
 
 private sealed interface SchedulePasswordGate {
-  data class ToggleOff(val schedule: ScheduleEntity) : SchedulePasswordGate
-  data class SaveEdit(val updated: ScheduleEntity) : SchedulePasswordGate
+  val isAccountability: Boolean
+
+  data class ToggleOff(
+    val schedule: ScheduleEntity,
+    override val isAccountability: Boolean,
+    val protectedBySchedule: Boolean,
+  ) : SchedulePasswordGate
+
+  data class SaveEdit(
+    val updated: ScheduleEntity,
+    override val isAccountability: Boolean,
+    val protectedBySchedule: Boolean,
+  ) : SchedulePasswordGate
+
+  data class DeleteSchedule(
+    val schedule: ScheduleEntity,
+    override val isAccountability: Boolean,
+  ) : SchedulePasswordGate
+
   data class UpdateList(
     val listId: Long,
     val name: String,
     val isBlocklistMode: Boolean,
     val packages: Set<String>,
     val setAsDefault: Boolean,
+    override val isAccountability: Boolean,
+    val protectedBySchedule: Boolean,
   ) : SchedulePasswordGate
 
-  data object DeactivateAll : SchedulePasswordGate
+  data class DeactivateAll(override val isAccountability: Boolean) : SchedulePasswordGate
 }
 
 private data class ResolvedScheduleListInfo(
@@ -151,6 +175,7 @@ fun SchedulesScreen(
   onOpenSetup: () -> Unit,
   onOpenAdvancedSettings: () -> Unit,
   onOpenDrawerOrganizer: (Long) -> Unit = {},
+  scrollResetToken: Int = 0,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -159,6 +184,7 @@ fun SchedulesScreen(
   var showEditor by remember { mutableStateOf(false) }
   var showEnableMultiDayDialog by remember { mutableStateOf(false) }
   var activeScheduleBlockedDelete by remember { mutableStateOf<ScheduleEntity?>(null) }
+  var pendingDeleteSchedule by remember { mutableStateOf<ScheduleEntity?>(null) }
 
   val hasPassword = uiState.preferences.hasDeactivationPassword
   val requiresPasswordForActiveSchedule =
@@ -206,6 +232,19 @@ fun SchedulesScreen(
   ) { innerPadding ->
     val scheduleListState = rememberLazyListState()
     val scheduleScope = rememberCoroutineScope()
+    var lastAppliedResetToken by rememberSaveable { mutableIntStateOf(scrollResetToken) }
+
+    LaunchedEffect(scrollResetToken) {
+      if (scrollResetToken != lastAppliedResetToken) {
+        lastAppliedResetToken = scrollResetToken
+        if (
+          scheduleListState.firstVisibleItemIndex != 0 ||
+            scheduleListState.firstVisibleItemScrollOffset != 0
+        ) {
+          scheduleListState.scrollToItem(0)
+        }
+      }
+    }
     val showBackToTop by remember(uiState.schedules.size) {
       derivedStateOf {
         uiState.schedules.size >= 5 &&
@@ -284,12 +323,23 @@ fun SchedulesScreen(
           }
         }
 
-        if (uiState.activeLockState.isAnyLockActive && hasPassword) {
+        val deactivateBannerKind =
+          if (uiState.activeLockState.isAnyLockActive) {
+            AccountabilityLockPolicy.requiredPasswordForActiveDeactivation(
+              prefs = uiState.preferences,
+              schedules = uiState.schedules,
+              activeScheduleIds = uiState.activeScheduleIds,
+            )
+          } else {
+            RequiredPasswordKind.NONE
+          }
+        if (deactivateBannerKind != RequiredPasswordKind.NONE) {
+          val isAccDeactivate = deactivateBannerKind == RequiredPasswordKind.ACCOUNTABILITY
           item(contentType = "deactivate_banner") {
             OutlinedButton(
               onClick = {
                 passwordError = null
-                passwordGate = SchedulePasswordGate.DeactivateAll
+                passwordGate = SchedulePasswordGate.DeactivateAll(isAccDeactivate)
               },
               colors =
                 ButtonDefaults.outlinedButtonColors(
@@ -302,7 +352,11 @@ fun SchedulesScreen(
             ) {
               Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(Modifier.size(8.dp))
-              SingleLineFitText(text = "Deactivate Active Locks (Password)")
+              SingleLineFitText(
+                text =
+                  if (isAccDeactivate) "Deactivate Active Locks (Accountability)"
+                  else "Deactivate Active Locks (Password)"
+              )
             }
           }
         }
@@ -350,10 +404,13 @@ fun SchedulesScreen(
             val isActiveNow =
               !isMultiDayDisabled && uiState.activeScheduleIds.contains(schedule.id)
             val resolvedInfo = resolveScheduleListInfo(schedule, uiState)
+            val isAccountabilityProtected =
+              AccountabilityLockPolicy.isScheduleProtected(uiState.preferences, schedule)
             ScheduleCard(
               schedule = schedule,
               isActiveNow = isActiveNow,
               isMultiDayDisabled = isMultiDayDisabled,
+              isAccountabilityProtected = isAccountabilityProtected,
               resolvedListInfo = resolvedInfo,
               is24Hour = is24Hour,
               onClick = {
@@ -367,25 +424,43 @@ fun SchedulesScreen(
               onToggle = { enabled ->
                 if (isMultiDayDisabled) {
                   showEnableMultiDayDialog = true
-                } else if (!enabled && isActiveNow && requiresPasswordForActiveSchedule) {
-                  passwordError = null
-                  passwordGate = SchedulePasswordGate.ToggleOff(schedule)
-                } else if (enabled &&
-                  uiState.preferences.warnZeroAllowedApps &&
-                  resolvedInfo.appCount == 0
-                ) {
-                  pendingZeroWarningAction = PendingFirstScheduleAction.Enable(schedule.id)
-                } else if (enabled && !uiState.preferences.hasConfirmedFirstLockWarning) {
-                  pendingFirstLockAction = PendingFirstScheduleAction.Enable(schedule.id)
                 } else {
-                  onToggleSchedule(schedule.id, enabled)
+                  val toggleKind =
+                    AccountabilityLockPolicy.requiredPasswordForScheduleToggle(
+                      prefs = uiState.preferences,
+                      schedule = schedule,
+                      newEnabled = enabled,
+                      isCurrentlyActive = isActiveNow,
+                    )
+                  when {
+                    toggleKind != RequiredPasswordKind.NONE -> {
+                      passwordError = null
+                      passwordGate =
+                        SchedulePasswordGate.ToggleOff(
+                          schedule = schedule,
+                          isAccountability = toggleKind == RequiredPasswordKind.ACCOUNTABILITY,
+                          protectedBySchedule = isAccountabilityProtected,
+                        )
+                    }
+                    enabled &&
+                      uiState.preferences.warnZeroAllowedApps &&
+                      resolvedInfo.appCount == 0 -> {
+                      pendingZeroWarningAction = PendingFirstScheduleAction.Enable(schedule.id)
+                    }
+                    enabled && !uiState.preferences.hasConfirmedFirstLockWarning -> {
+                      pendingFirstLockAction = PendingFirstScheduleAction.Enable(schedule.id)
+                    }
+                    else -> {
+                      onToggleSchedule(schedule.id, enabled)
+                    }
+                  }
                 }
               },
               onDelete = {
                 if (isActiveNow) {
                   activeScheduleBlockedDelete = schedule
                 } else {
-                  onDeleteSchedule(schedule.id)
+                  pendingDeleteSchedule = schedule
                 }
               },
               modifier = Modifier.animateItem(),
@@ -450,10 +525,104 @@ fun SchedulesScreen(
     )
   }
 
+  val deleteTarget = pendingDeleteSchedule
+  if (deleteTarget != null) {
+    val scheduleName = deleteTarget.label.ifBlank { "Schedule" }
+    val windowLabel =
+      "${formatMinutesAsTime(deleteTarget.startMinutes, is24Hour)} → ${formatMinutesAsTime(deleteTarget.endMinutes, is24Hour)}"
+    val summaryDetail =
+      if (deleteTarget.isMultiDay) {
+        "$windowLabel • ${formatDurationCompact(LockEvaluator.totalDurationMinutes(deleteTarget))}"
+      } else {
+        windowLabel
+      }
+    AlertDialog(
+      onDismissRequest = { pendingDeleteSchedule = null },
+      modifier = Modifier.testTag("confirm_delete_schedule_dialog"),
+      icon = {
+        Icon(
+          imageVector = Icons.Filled.DeleteOutline,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.error,
+        )
+      },
+      title = { Text("Delete \"$scheduleName\"?") },
+      text = {
+        val requiresAccDelete =
+          AccountabilityLockPolicy.requiredPasswordForScheduleDelete(
+            uiState.preferences,
+            deleteTarget,
+          ) == RequiredPasswordKind.ACCOUNTABILITY
+        Text(
+          if (requiresAccDelete) {
+            "This will permanently delete \"$scheduleName\" ($summaryDetail) and cancel any upcoming alarms for it. Your Accountability Password will be required."
+          } else {
+            "This will permanently delete \"$scheduleName\" ($summaryDetail) and cancel any upcoming alarms for it."
+          }
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            pendingDeleteSchedule = null
+            val isTargetMultiDayDisabled =
+              deleteTarget.isMultiDay && !uiState.preferences.allowExtendedLockDuration
+            val becameActive =
+              !isTargetMultiDayDisabled && uiState.activeScheduleIds.contains(deleteTarget.id)
+            val deleteKind =
+              AccountabilityLockPolicy.requiredPasswordForScheduleDelete(
+                uiState.preferences,
+                deleteTarget,
+              )
+            when {
+              becameActive -> activeScheduleBlockedDelete = deleteTarget
+              deleteKind != RequiredPasswordKind.NONE -> {
+                passwordError = null
+                passwordGate =
+                  SchedulePasswordGate.DeleteSchedule(
+                    schedule = deleteTarget,
+                    isAccountability = deleteKind == RequiredPasswordKind.ACCOUNTABILITY,
+                  )
+              }
+              else -> onDeleteSchedule(deleteTarget.id)
+            }
+          },
+          colors =
+            ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.error,
+              contentColor = MaterialTheme.colorScheme.onError,
+            ),
+          modifier = Modifier.testTag("confirm_delete_schedule_button"),
+        ) {
+          Text("Delete")
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { pendingDeleteSchedule = null },
+          modifier = Modifier.testTag("cancel_delete_schedule_button"),
+        ) {
+          Text("Cancel")
+        }
+      },
+    )
+  }
+
   if (showEditor && editingSchedule != null) {
     val currentInitial = editingSchedule!!
     val isEditingActive =
       currentInitial.id != 0L && uiState.activeScheduleIds.contains(currentInitial.id)
+    val editKind =
+      AccountabilityLockPolicy.requiredPasswordForScheduleEdit(
+        prefs = uiState.preferences,
+        existingSchedule = currentInitial.takeIf { it.id != 0L },
+        isCurrentlyActive = isEditingActive,
+      )
+    val isProtectedExisting =
+      currentInitial.id != 0L &&
+        AccountabilityLockPolicy.isScheduleProtected(uiState.preferences, currentInitial)
+    val showAccountabilityOption =
+      AccountabilityLockPolicy.isScheduleLockActive(uiState.preferences)
 
     ScheduleEditorDialog(
       initial = currentInitial,
@@ -472,15 +641,65 @@ fun SchedulesScreen(
       hasUsageAccess = uiState.systemStatus.isUsageAccessGranted,
       allowExtendedLockDuration = uiState.preferences.allowExtendedLockDuration,
       is24Hour = is24Hour,
-      requiresPasswordToSave = isEditingActive && requiresPasswordForActiveSchedule,
+      requiresPasswordToSave = editKind != RequiredPasswordKind.NONE,
+      savePasswordNotice =
+        when {
+          isProtectedExisting ->
+            "Protected by Accountability Lock — saving edits requires your Accountability Password."
+          editKind == RequiredPasswordKind.ACCOUNTABILITY ->
+            "This schedule is currently active — saving edits requires your Accountability Password."
+          editKind == RequiredPasswordKind.DEACTIVATION ->
+            "This schedule is currently active — saving edits will require your deactivation password."
+          else -> null
+        },
+      showAccountabilityLockOption = showAccountabilityOption,
+      blockDeactivationForSchedules = uiState.preferences.blockDeactivationPasswordForSchedules,
+      onCheckListRequiresPassword = { listId ->
+        AccountabilityLockPolicy.requiredPasswordForAppListMutation(
+          prefs = uiState.preferences,
+          listId = listId,
+          schedules = uiState.schedules,
+          activeState = uiState.activeLockState,
+          activeScheduleIds = uiState.activeScheduleIds,
+        ) != RequiredPasswordKind.NONE
+      },
       onOpenSettings = onOpenAdvancedSettings,
       onOpenDrawerOrganizer = { listId ->
         showEditor = false
         onOpenDrawerOrganizer(listId)
       },
       onCreateAppList = onCreateAppList,
-      onRequestListUpdate = { listId, name, isBlocklistMode, packages, setAsDefault, needsPassword ->
-        if (needsPassword) {
+      onRequestListUpdate = { listId, name, isBlocklistMode, packages, setAsDefault, _ ->
+        val listKind =
+          AccountabilityLockPolicy.requiredPasswordForAppListMutation(
+            prefs = uiState.preferences,
+            listId = listId,
+            schedules = uiState.schedules,
+            activeState = uiState.activeLockState,
+            activeScheduleIds = uiState.activeScheduleIds,
+          )
+        val defaultChangeKind =
+          if (setAsDefault != (uiState.defaultAppList?.id == listId)) {
+            AccountabilityLockPolicy.requiredPasswordForSetDefaultAppList(
+              prefs = uiState.preferences,
+              schedules = uiState.schedules,
+              activeState = uiState.activeLockState,
+              activeScheduleIds = uiState.activeScheduleIds,
+            )
+          } else {
+            RequiredPasswordKind.NONE
+          }
+        val effectiveKind =
+          when {
+            listKind == RequiredPasswordKind.ACCOUNTABILITY ||
+              defaultChangeKind == RequiredPasswordKind.ACCOUNTABILITY ->
+              RequiredPasswordKind.ACCOUNTABILITY
+            listKind == RequiredPasswordKind.DEACTIVATION ||
+              defaultChangeKind == RequiredPasswordKind.DEACTIVATION ->
+              RequiredPasswordKind.DEACTIVATION
+            else -> RequiredPasswordKind.NONE
+          }
+        if (effectiveKind != RequiredPasswordKind.NONE) {
           passwordError = null
           passwordGate =
             SchedulePasswordGate.UpdateList(
@@ -489,6 +708,13 @@ fun SchedulesScreen(
               isBlocklistMode = isBlocklistMode,
               packages = packages,
               setAsDefault = setAsDefault,
+              isAccountability = effectiveKind == RequiredPasswordKind.ACCOUNTABILITY,
+              protectedBySchedule =
+                AccountabilityLockPolicy.isAppListProtectedBySchedule(
+                  prefs = uiState.preferences,
+                  listId = listId,
+                  schedules = uiState.schedules,
+                ) || defaultChangeKind == RequiredPasswordKind.ACCOUNTABILITY,
             )
         } else {
           onVerifyAndUpdateAppList(
@@ -504,10 +730,15 @@ fun SchedulesScreen(
       onDismiss = { showEditor = false },
       onSave = { updated ->
         val resolvedInfo = resolveScheduleListInfo(updated, uiState)
-        if (isEditingActive && requiresPasswordForActiveSchedule) {
+        if (editKind != RequiredPasswordKind.NONE) {
           showEditor = false
           passwordError = null
-          passwordGate = SchedulePasswordGate.SaveEdit(updated)
+          passwordGate =
+            SchedulePasswordGate.SaveEdit(
+              updated = updated,
+              isAccountability = editKind == RequiredPasswordKind.ACCOUNTABILITY,
+              protectedBySchedule = isProtectedExisting,
+            )
         } else if (updated.enabled &&
           uiState.preferences.warnZeroAllowedApps &&
           resolvedInfo.appCount == 0
@@ -527,30 +758,52 @@ fun SchedulesScreen(
 
   val gate = passwordGate
   if (gate != null) {
+    val isAcc = gate.isAccountability
+    val pwdPhrase = if (isAcc) "Accountability Password" else "deactivation password"
     val (title, subtitle, confirmLabel) =
       when (gate) {
         is SchedulePasswordGate.ToggleOff ->
           Triple(
-            "Turn Off Active Schedule",
-            "\"${gate.schedule.label.ifBlank { "Schedule" }}\" is currently active. Enter your deactivation password to turn it off.",
+            if (gate.protectedBySchedule) "Turn Off Protected Schedule"
+            else "Turn Off Active Schedule",
+            if (gate.protectedBySchedule) {
+              "\"${gate.schedule.label.ifBlank { "Schedule" }}\" is protected by Accountability Lock. Enter your Accountability Password to turn it off."
+            } else {
+              "\"${gate.schedule.label.ifBlank { "Schedule" }}\" is currently active. Enter your $pwdPhrase to turn it off."
+            },
             "Turn Off",
           )
         is SchedulePasswordGate.SaveEdit ->
           Triple(
-            "Modify Active Schedule",
-            "\"${gate.updated.label.ifBlank { "Schedule" }}\" is currently active. Enter your deactivation password to save changes.",
+            if (gate.protectedBySchedule) "Modify Protected Schedule"
+            else "Modify Active Schedule",
+            if (gate.protectedBySchedule) {
+              "\"${gate.updated.label.ifBlank { "Schedule" }}\" is protected by Accountability Lock. Enter your Accountability Password to save changes."
+            } else {
+              "\"${gate.updated.label.ifBlank { "Schedule" }}\" is currently active. Enter your $pwdPhrase to save changes."
+            },
             "Save Changes",
+          )
+        is SchedulePasswordGate.DeleteSchedule ->
+          Triple(
+            "Delete Protected Schedule",
+            "\"${gate.schedule.label.ifBlank { "Schedule" }}\" is protected by Accountability Lock. Enter your Accountability Password to permanently delete it.",
+            "Delete Schedule",
           )
         is SchedulePasswordGate.UpdateList ->
           Triple(
-            "Modify Active List",
-            "\"${gate.name}\" is currently enforcing an active lock. Enter your deactivation password to save changes.",
+            if (gate.protectedBySchedule) "Modify Protected List" else "Modify Active List",
+            if (gate.protectedBySchedule) {
+              "\"${gate.name}\" is used by an enabled Accountability Lock schedule. Enter your Accountability Password to save changes."
+            } else {
+              "\"${gate.name}\" is currently enforcing an active lock. Enter your $pwdPhrase to save changes."
+            },
             "Save List",
           )
-        SchedulePasswordGate.DeactivateAll ->
+        is SchedulePasswordGate.DeactivateAll ->
           Triple(
             "Deactivate Active Locks",
-            "Enter your deactivation password to stop the current Lock Now session and any currently active schedules. Upcoming schedules stay enabled.",
+            "Enter your $pwdPhrase to stop the current Lock Now session and any currently active schedules. Upcoming schedules stay enabled.",
             "Deactivate Active",
           )
       }
@@ -560,6 +813,7 @@ fun SchedulesScreen(
       subtitle = subtitle,
       confirmLabel = confirmLabel,
       isDestructive = true,
+      isAccountabilityPassword = isAcc,
       errorMessage = passwordError,
       isVerifying = isVerifying,
       onDismiss = {
@@ -582,6 +836,8 @@ fun SchedulesScreen(
             onVerifyAndToggleSchedule(gate.schedule, false, candidate, callback)
           is SchedulePasswordGate.SaveEdit ->
             onVerifyAndSaveSchedule(gate.updated, candidate, false, callback)
+          is SchedulePasswordGate.DeleteSchedule ->
+            onVerifyAndDeleteSchedule(gate.schedule, candidate, callback)
           is SchedulePasswordGate.UpdateList ->
             onVerifyAndUpdateAppList(
               gate.listId,
@@ -592,7 +848,7 @@ fun SchedulesScreen(
               candidate,
               callback,
             )
-          SchedulePasswordGate.DeactivateAll -> onVerifyAndDeactivateAll(candidate, callback)
+          is SchedulePasswordGate.DeactivateAll -> onVerifyAndDeactivateAll(candidate, callback)
         }
       },
     )
@@ -674,6 +930,7 @@ private fun ScheduleCard(
   schedule: ScheduleEntity,
   isActiveNow: Boolean,
   isMultiDayDisabled: Boolean,
+  isAccountabilityProtected: Boolean,
   resolvedListInfo: ResolvedScheduleListInfo,
   is24Hour: Boolean,
   onClick: () -> Unit,
@@ -687,6 +944,7 @@ private fun ScheduleCard(
         when {
           isMultiDayDisabled -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
           isActiveNow -> MaterialTheme.colorScheme.tertiary
+          isAccountabilityProtected -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
           else -> MaterialTheme.colorScheme.outlineVariant
         },
       animationSpec = tween(220),
@@ -768,6 +1026,15 @@ private fun ScheduleCard(
                 dotColor =
                   if (resolvedListInfo.isBlocklistMode) MaterialTheme.colorScheme.error
                   else MaterialTheme.colorScheme.secondary,
+              )
+            }
+            if (isAccountabilityProtected) {
+              StatusPill(
+                text = "ACCOUNTABILITY",
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                dotColor = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("schedule_accountability_pill_${schedule.id}"),
               )
             }
           }
@@ -1013,6 +1280,10 @@ private fun ScheduleEditorDialog(
   allowExtendedLockDuration: Boolean,
   is24Hour: Boolean,
   requiresPasswordToSave: Boolean,
+  savePasswordNotice: String? = null,
+  showAccountabilityLockOption: Boolean = false,
+  blockDeactivationForSchedules: Boolean = true,
+  onCheckListRequiresPassword: (Long) -> Boolean = { false },
   onOpenSettings: () -> Unit,
   onOpenDrawerOrganizer: (Long) -> Unit,
   onCreateAppList: (String, Boolean, Set<String>, Boolean, (Long) -> Unit) -> Unit,
@@ -1031,6 +1302,9 @@ private fun ScheduleEditorDialog(
     )
   }
   var lockAtStart by remember(initial.id) { mutableStateOf(initial.lockAtStart) }
+  var requireAccountabilityPassword by
+    remember(initial.id) { mutableStateOf(initial.requireAccountabilityPassword) }
+  var showEnableScheduleAccWarning by remember { mutableStateOf(false) }
   var reminderMinutesBefore by remember(initial.id) {
     mutableIntStateOf(initial.reminderMinutesBefore.coerceIn(0, 120))
   }
@@ -1072,9 +1346,11 @@ private fun ScheduleEditorDialog(
       ) {
         if (requiresPasswordToSave) {
           Text(
-            text = "This schedule is currently active — saving edits will require your deactivation password.",
+            text =
+              savePasswordNotice
+                ?: "This schedule is currently active — saving edits will require your deactivation password.",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.tertiary,
+            color = MaterialTheme.colorScheme.error,
           )
         }
 
@@ -1468,6 +1744,58 @@ private fun ScheduleEditorDialog(
           }
           Switch(checked = lockAtStart, onCheckedChange = { lockAtStart = it })
         }
+
+        if (showAccountabilityLockOption) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color =
+              if (requireAccountabilityPassword) {
+                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+              } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+              },
+            border =
+              BorderStroke(
+                1.dp,
+                if (requireAccountabilityPassword) {
+                  MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                } else {
+                  MaterialTheme.colorScheme.outlineVariant
+                },
+              ),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(12.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                Text(
+                  text = "Accountability Lock",
+                  style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                  text =
+                    "Require your Accountability Password anytime to turn off, edit, or delete this schedule (and its linked app list).",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Switch(
+                checked = requireAccountabilityPassword,
+                onCheckedChange = { checked ->
+                  if (checked) {
+                    showEnableScheduleAccWarning = true
+                  } else {
+                    requireAccountabilityPassword = false
+                  }
+                },
+                modifier = Modifier.testTag("schedule_accountability_switch"),
+              )
+            }
+          }
+        }
       }
     },
     confirmButton = {
@@ -1487,6 +1815,7 @@ private fun ScheduleEditorDialog(
               useCustomAllowlist = if (selectedListId != null) false else initial.useCustomAllowlist,
               isBlocklistMode = resolvedList?.isBlocklistMode ?: initial.isBlocklistMode,
               appListId = selectedListId,
+              requireAccountabilityPassword = requireAccountabilityPassword,
             )
           )
         },
@@ -1499,6 +1828,40 @@ private fun ScheduleEditorDialog(
       TextButton(onClick = onDismiss) { Text("Cancel") }
     },
   )
+
+  if (showEnableScheduleAccWarning) {
+    AccountabilityWarningDialog(
+      title = "Protect Schedule with Accountability Lock?",
+      intro =
+        "Once saved with Accountability Lock enabled, this schedule is strictly locked at all times:",
+      bulletPoints =
+        buildList {
+          add(
+            "Turning off, editing, or deleting this schedule will require your Accountability Password anytime — even when the schedule is not currently running."
+          )
+          add(
+            "The app list used by this schedule (or changing the Default List if inherited) will also require your Accountability Password to edit or delete while this schedule is enabled."
+          )
+          if (blockDeactivationForSchedules) {
+            add(
+              "While this schedule is running, your regular Deactivation Password will not stop it — the Accountability Password is required instead."
+            )
+          }
+          add(
+            "Note: exported JSON backups never include this Accountability Lock tag."
+          )
+        },
+      checkboxLabel =
+        "I understand this schedule cannot be turned off, edited, or deleted without the Accountability Password.",
+      confirmLabel = "Enable on Schedule",
+      testTagPrefix = "schedule_acc_warning",
+      onDismiss = { showEnableScheduleAccWarning = false },
+      onConfirm = {
+        showEnableScheduleAccWarning = false
+        requireAccountabilityPassword = true
+      },
+    )
+  }
 
   if (showListPicker) {
     AppListPickerDialog(
@@ -1557,6 +1920,7 @@ private fun ScheduleEditorDialog(
   val targetEditList = editingList
   if (targetEditList != null) {
     val isEnforcing = activeEnforcingListId == targetEditList.id
+    val needsPwd = (isEnforcing && hasDeactivationPassword) || onCheckListRequiresPassword(targetEditList.id)
     val initialPkgs =
       allowedPackagesByScope[AllowlistScope.listScopeKey(targetEditList.id)].orEmpty()
     AppListEditorDialog(
@@ -1567,7 +1931,7 @@ private fun ScheduleEditorDialog(
       installedApps = installedApps,
       alwaysAllowedPackages = alwaysAllowedPackages,
       guardAndroidSettings = guardAndroidSettings,
-      requiresPasswordToSave = isEnforcing && hasDeactivationPassword,
+      requiresPasswordToSave = needsPwd,
       usageMillisByPackage = usageMillisByPackage,
       drawerAppConfigs = drawerAppConfigs,
       hasUsageAccess = hasUsageAccess,
@@ -1584,7 +1948,7 @@ private fun ScheduleEditorDialog(
           isBlocklistMode,
           packages,
           setAsDefault,
-          isEnforcing && hasDeactivationPassword,
+          needsPwd,
         )
       },
     )

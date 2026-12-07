@@ -90,6 +90,11 @@ object BackupManager {
         val presetsArr = JSONArray()
         data.preferences.customDurationPresets.forEach { presetsArr.put(it) }
         put("customDurationPresets", presetsArr)
+        val excludedStatsArr = JSONArray()
+        UserPreferencesRepository.sanitizePackageSet(data.preferences.statsExcludedPackages)
+          .sorted()
+          .forEach { excludedStatsArr.put(it) }
+        put("statsExcludedPackages", excludedStatsArr)
       }
     root.put("preferences", prefsObj)
 
@@ -216,6 +221,18 @@ object BackupManager {
         }
         UserPreferencesRepository.sanitizePresets(rawList)
       }
+    val excludedStatsJson = prefsObj.optJSONArray("statsExcludedPackages")
+    val parsedExcludedStats =
+      if (excludedStatsJson == null) {
+        emptySet()
+      } else {
+        val rawPkgs = ArrayList<String>(excludedStatsJson.length())
+        for (i in 0 until excludedStatsJson.length()) {
+          val pkg = excludedStatsJson.optString(i, "")
+          if (pkg.isNotBlank()) rawPkgs.add(pkg)
+        }
+        UserPreferencesRepository.sanitizePackageSet(rawPkgs)
+      }
 
     val prefs =
       VaultLockPreferences(
@@ -290,6 +307,7 @@ object BackupManager {
         usageBaselineWindowDays = prefsObj.optInt("usageBaselineWindowDays", 14).coerceIn(1, 30),
         usageTrackingResetAtMillis =
           prefsObj.optLong("usageTrackingResetAtMillis", 0L).coerceAtLeast(0L),
+        statsExcludedPackages = parsedExcludedStats,
       )
 
     val appListsArr = root.optJSONArray("appLists") ?: JSONArray()
@@ -333,6 +351,8 @@ object BackupManager {
           enabledSinceMillis = obj.optLong("enabledSinceMillis", 0L).coerceAtLeast(0L),
           appListId = appListId,
           extraDays = obj.optInt("extraDays", 0).coerceIn(0, MAX_SCHEDULE_EXTRA_DAYS),
+          // Accountability Lock passwords, settings, and per-schedule tags are intentionally never exported or imported.
+          requireAccountabilityPassword = false,
         )
       }
 

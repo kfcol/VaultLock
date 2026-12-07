@@ -544,11 +544,13 @@ class LockEvaluatorTest {
   }
 
   @Test
-  fun changelogCatalogIncludesUpdate17AsLatestAndDefaultsMatchRequirements() {
-    val latest = com.example.domain.ChangelogCatalog.entries.first()
-    assertEquals("Update 17", latest.versionLabel)
+  fun changelogCatalogIncludesLatestVersionAndDefaultsMatchRequirements() {
+    val entries = com.example.domain.ChangelogCatalog.entries
+    val latest = entries.first()
+    assertEquals("v2.0.0", latest.versionLabel)
     assertTrue(latest.isLatest)
     assertTrue(latest.highlights.isNotEmpty())
+    assertTrue(entries.any { it.versionLabel == "Update 17" && !it.isLatest })
     assertEquals(
       0,
       ScheduleEntity(

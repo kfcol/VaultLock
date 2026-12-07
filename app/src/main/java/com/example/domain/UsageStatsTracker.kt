@@ -133,7 +133,7 @@ object UsageStatsTracker {
       val now = System.currentTimeMillis()
       val pm = context.packageManager
       val launchers = resolveLauncherPackages(pm)
-      val excluded = SYSTEM_NOISE_PACKAGES + context.packageName
+      val excluded = SYSTEM_NOISE_PACKAGES
       computeRangeUsageResult(
         usm = usm,
         pm = pm,
@@ -171,7 +171,7 @@ object UsageStatsTracker {
       val now = System.currentTimeMillis()
       val pm = context.packageManager
       val launchers = resolveLauncherPackages(pm)
-      val excluded = SYSTEM_NOISE_PACKAGES + context.packageName
+      val excluded = SYSTEM_NOISE_PACKAGES + preferences.statsExcludedPackages
 
       val rangeResult =
         computeRangeUsageResult(

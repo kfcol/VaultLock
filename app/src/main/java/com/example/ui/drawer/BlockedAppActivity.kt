@@ -52,12 +52,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.VaultLockApp
+import com.example.data.ScheduleEntity
 import com.example.data.VaultLockPreferences
+import com.example.domain.AccountabilityAttemptLimiter
+import com.example.domain.AccountabilityLockPolicy
 import com.example.domain.ActiveLockState
 import com.example.domain.LockEvaluator
+import com.example.domain.RequiredPasswordKind
 import com.example.domain.formatRemainingMillis
 import com.example.domain.formatTimestampAsTime
 import com.example.domain.resolveIs24Hour
+import java.util.Calendar
 import com.example.service.LockSessionForegroundService
 import com.example.service.ScreenLockController
 import com.example.service.VaultLockAccessibilityService
@@ -170,6 +175,8 @@ private fun BlockedAppPopupContent(
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   var activeState by remember { mutableStateOf(ActiveLockState()) }
+  var enabledSchedules by remember { mutableStateOf<List<ScheduleEntity>>(emptyList()) }
+  var activeScheduleIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
   var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
   var hasEvaluatedOnce by remember { mutableStateOf(false) }
 
@@ -187,6 +194,14 @@ private fun BlockedAppPopupContent(
       val schedules = app.repository.getEnabledSchedules()
       val appLists = app.repository.getAppLists()
       val prefs = app.repository.getPreferences()
+      val cal = Calendar.getInstance().apply { timeInMillis = now }
+      enabledSchedules = schedules
+      activeScheduleIds =
+        schedules
+          .asSequence()
+          .filter { LockEvaluator.isScheduleActiveAt(it, cal, prefs.allowExtendedLockDuration) }
+          .map { it.id }
+          .toSet()
       val evaluated =
         LockEvaluator.evaluateActiveLock(
           lockSession = session,
@@ -392,7 +407,21 @@ private fun BlockedAppPopupContent(
           )
         }
 
-        if (preferences.hasDeactivationPassword) {
+        val requiredDeactivateKind =
+          AccountabilityLockPolicy.requiredPasswordForActiveDeactivation(
+            prefs = preferences,
+            schedules = enabledSchedules,
+            activeScheduleIds = activeScheduleIds,
+          )
+        val allowUnprotectedHold =
+          AccountabilityLockPolicy.canUseUnprotectedBlockedPopupDeactivate(
+            prefs = preferences,
+            schedules = enabledSchedules,
+            activeScheduleIds = activeScheduleIds,
+          )
+
+        if (requiredDeactivateKind != RequiredPasswordKind.NONE) {
+          val isAcc = requiredDeactivateKind == RequiredPasswordKind.ACCOUNTABILITY
           OutlinedButton(
             onClick = {
               passwordError = null
@@ -407,16 +436,46 @@ private fun BlockedAppPopupContent(
           ) {
             Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            SingleLineFitText(text = "Deactivate Active Locks (Password)")
+            SingleLineFitText(
+              text =
+                if (isAcc) "Deactivate Active Locks (Accountability)"
+                else "Deactivate Active Locks (Password)"
+            )
           }
-        } else if (preferences.allowUnprotectedBlockedPopupDeactivate) {
+        } else if (hasEvaluatedOnce && allowUnprotectedHold) {
           HoldToActionButton(
             idleText = "Hold 2.5s to Deactivate Active",
             holdingText = "Keep holding to deactivate...",
             onCompleted = {
               scope.launch {
-                deactivateActiveNow(app, preferences)
-                onDeactivatedAll()
+                val freshPrefs = app.repository.getPreferences()
+                val freshSchedules = app.repository.getEnabledSchedules()
+                val freshCal = Calendar.getInstance()
+                val freshActiveIds =
+                  freshSchedules
+                    .asSequence()
+                    .filter {
+                      LockEvaluator.isScheduleActiveAt(
+                        it,
+                        freshCal,
+                        freshPrefs.allowExtendedLockDuration,
+                      )
+                    }
+                    .map { it.id }
+                    .toSet()
+                if (
+                  AccountabilityLockPolicy.canUseUnprotectedBlockedPopupDeactivate(
+                    prefs = freshPrefs,
+                    schedules = freshSchedules,
+                    activeScheduleIds = freshActiveIds,
+                  )
+                ) {
+                  deactivateActiveNow(app, freshPrefs, "Deactivated Active")
+                  onDeactivatedAll()
+                } else {
+                  passwordError = null
+                  showDeactivateDialog = true
+                }
               }
             },
             modifier = Modifier.testTag("blocked_app_hold_deactivate_button"),
@@ -427,12 +486,24 @@ private fun BlockedAppPopupContent(
   }
 
   if (showDeactivateDialog) {
+    val dialogKind =
+      AccountabilityLockPolicy.requiredPasswordForActiveDeactivation(
+        prefs = preferences,
+        schedules = enabledSchedules,
+        activeScheduleIds = activeScheduleIds,
+      )
+    val isAcc = dialogKind == RequiredPasswordKind.ACCOUNTABILITY
     VerifyPasswordDialog(
       title = "Deactivate Active Locks",
       subtitle =
-        "Enter your deactivation password to stop currently active blocks or schedules. Upcoming schedules remain enabled.",
+        if (isAcc) {
+          "Accountability Lock requires your Accountability Password to stop currently active blocks or schedules. Upcoming schedules remain enabled."
+        } else {
+          "Enter your deactivation password to stop currently active blocks or schedules. Upcoming schedules remain enabled."
+        },
       confirmLabel = "Deactivate Active",
       isDestructive = true,
+      isAccountabilityPassword = isAcc,
       errorMessage = passwordError,
       isVerifying = isVerifying,
       onDismiss = {
@@ -442,12 +513,45 @@ private fun BlockedAppPopupContent(
       onConfirm = { candidate ->
         isVerifying = true
         scope.launch {
-          val ok = app.repository.verifyDeactivationPassword(candidate)
-          if (!ok) {
+          val freshPrefs = app.repository.getPreferences()
+          val freshSchedules = app.repository.getEnabledSchedules()
+          val freshCal = Calendar.getInstance()
+          val freshActiveIds =
+            freshSchedules
+              .asSequence()
+              .filter {
+                LockEvaluator.isScheduleActiveAt(it, freshCal, freshPrefs.allowExtendedLockDuration)
+              }
+              .map { it.id }
+              .toSet()
+          val freshKind =
+            AccountabilityLockPolicy.requiredPasswordForActiveDeactivation(
+              prefs = freshPrefs,
+              schedules = freshSchedules,
+              activeScheduleIds = freshActiveIds,
+            )
+          val verifyError: String? =
+            when (freshKind) {
+              RequiredPasswordKind.ACCOUNTABILITY ->
+                app.repository.verifyAccountabilityPasswordWithCooldown(candidate)
+              RequiredPasswordKind.DEACTIVATION -> {
+                if (app.repository.verifyDeactivationPassword(candidate)) null
+                else "Incorrect deactivation password."
+              }
+              RequiredPasswordKind.NONE -> null
+            }
+          if (verifyError != null) {
             isVerifying = false
-            passwordError = "Incorrect deactivation password."
+            passwordError = verifyError
           } else {
-            deactivateActiveNow(app, preferences)
+            val endReason =
+              when (freshKind) {
+                RequiredPasswordKind.ACCOUNTABILITY ->
+                  "Deactivated Active with Accountability Password"
+                RequiredPasswordKind.DEACTIVATION -> "Deactivated Active with Password"
+                RequiredPasswordKind.NONE -> "Deactivated Active"
+              }
+            deactivateActiveNow(app, freshPrefs, endReason)
             isVerifying = false
             showDeactivateDialog = false
             onDeactivatedAll()
@@ -461,13 +565,14 @@ private fun BlockedAppPopupContent(
 private suspend fun deactivateActiveNow(
   app: VaultLockApp,
   preferences: VaultLockPreferences,
+  endReason: String =
+    if (preferences.hasDeactivationPassword) "Deactivated Active with Password"
+    else "Deactivated Active",
 ) {
   ScreenLockController.setDeferredScheduleLockPending(false)
   val result =
     app.repository.deactivateCurrentlyActiveLocksAndSchedules(
-      endReason =
-        if (preferences.hasDeactivationPassword) "Deactivated Active with Password"
-        else "Deactivated Active"
+      endReason = endReason
     )
   result.deactivatedScheduleIds.forEach {
     ScreenLockController.cancelScheduleAlarm(app, it)

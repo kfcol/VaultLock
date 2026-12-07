@@ -65,6 +65,7 @@ class BackupManagerTest {
             timeFormatPreference = TimeFormatPreference.H24,
             usageBaselineWindowDays = 7,
             usageTrackingResetAtMillis = 1_794_500_000_000L,
+            statsExcludedPackages = setOf("com.aistudio.vaultlock.kpxwrm", "com.example.chess"),
           ),
         appLists =
           listOf(
@@ -178,6 +179,10 @@ class BackupManagerTest {
     assertEquals(TimeFormatPreference.H24, parsed.preferences.timeFormatPreference)
     assertEquals(7, parsed.preferences.usageBaselineWindowDays)
     assertEquals(1_794_500_000_000L, parsed.preferences.usageTrackingResetAtMillis)
+    assertEquals(
+      setOf("com.aistudio.vaultlock.kpxwrm", "com.example.chess"),
+      parsed.preferences.statsExcludedPackages,
+    )
 
     assertEquals(2, parsed.appLists.size)
     assertEquals("Essentials", parsed.appLists[0].name)
@@ -239,8 +244,85 @@ class BackupManagerTest {
     assertEquals(TimeFormatPreference.SYSTEM, v2Result.preferences.timeFormatPreference)
     assertEquals(14, v2Result.preferences.usageBaselineWindowDays)
     assertEquals(0L, v2Result.preferences.usageTrackingResetAtMillis)
+    assertTrue(v2Result.preferences.statsExcludedPackages.isEmpty())
 
     assertTrue(BackupManager.parseFromJson("{not-json").isFailure)
     assertTrue(BackupManager.parseFromJson("""{"backupVersion": 999}""").isFailure)
+  }
+
+  @Test
+  fun `backups never export accountability lock settings passwords or per-schedule tags and strip them on import`() {
+    val withAccountability =
+      VaultLockBackupData(
+        exportedAtMillis = 1_796_000_000_000L,
+        preferences =
+          VaultLockPreferences(
+            hasDeactivationPassword = true,
+            accountabilityLockEnabled = true,
+            hasAccountabilityPassword = true,
+            appAccountabilityLockEnabled = false,
+            scheduleAccountabilityLockEnabled = true,
+            pauseDeactivationPasswordForAppLock = true,
+            blockDeactivationPasswordForSchedules = true,
+          ),
+        schedules =
+          listOf(
+            ScheduleEntity(
+              id = 9L,
+              label = "Strict Bedtime",
+              daysMask = Weekday.ALL_DAYS_MASK,
+              startMinutes = 22 * 60,
+              endMinutes = 6 * 60,
+              enabled = true,
+              requireAccountabilityPassword = true,
+            )
+          ),
+        allowedApps = emptyList(),
+        drawerFolders = emptyList(),
+        drawerAppConfigs = emptyList(),
+      )
+
+    val exportedJson = BackupManager.serializeToJson(withAccountability)
+    assertFalse(exportedJson.contains("accountability", ignoreCase = true))
+    assertFalse(exportedJson.contains("pbkdf2", ignoreCase = true))
+    assertFalse(exportedJson.contains("requireAccountabilityPassword"))
+
+    val parsedFromExport = BackupManager.parseFromJson(exportedJson).getOrThrow()
+    assertFalse(parsedFromExport.preferences.accountabilityLockEnabled)
+    assertFalse(parsedFromExport.preferences.hasAccountabilityPassword)
+    assertFalse(parsedFromExport.preferences.appAccountabilityLockEnabled)
+    assertFalse(parsedFromExport.preferences.scheduleAccountabilityLockEnabled)
+    assertEquals(1, parsedFromExport.schedules.size)
+    assertFalse(parsedFromExport.schedules[0].requireAccountabilityPassword)
+
+    // Even if a raw JSON file injects requireAccountabilityPassword = true, import resets it to false
+    val tamperedJson =
+      """
+      {
+        "backupVersion": ${VaultLockBackupData.CURRENT_BACKUP_VERSION},
+        "exportedAtMillis": 1796000000000,
+        "preferences": {
+          "accountabilityLockEnabled": true,
+          "hasAccountabilityPassword": true,
+          "appAccountabilityLockEnabled": true,
+          "scheduleAccountabilityLockEnabled": true
+        },
+        "schedules": [
+          {
+            "id": 9,
+            "label": "Tampered",
+            "daysMask": 127,
+            "startMinutes": 60,
+            "endMinutes": 120,
+            "enabled": true,
+            "requireAccountabilityPassword": true
+          }
+        ]
+      }
+      """.trimIndent()
+    val parsedTampered = BackupManager.parseFromJson(tamperedJson).getOrThrow()
+    assertFalse(parsedTampered.preferences.accountabilityLockEnabled)
+    assertFalse(parsedTampered.preferences.hasAccountabilityPassword)
+    assertFalse(parsedTampered.schedules[0].requireAccountabilityPassword)
   }
 }

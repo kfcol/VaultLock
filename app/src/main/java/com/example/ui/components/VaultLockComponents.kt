@@ -376,6 +376,9 @@ fun VerifyPasswordDialog(
   subtitle: String,
   confirmLabel: String = "Confirm",
   isDestructive: Boolean = false,
+  isAccountabilityPassword: Boolean = false,
+  passwordLabel: String =
+    if (isAccountabilityPassword) "Accountability Password" else "Deactivation Password",
   errorMessage: String?,
   isVerifying: Boolean = false,
   onDismiss: () -> Unit,
@@ -390,12 +393,24 @@ fun VerifyPasswordDialog(
       Icon(
         imageVector = Icons.Filled.Lock,
         contentDescription = null,
-        tint = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+        tint =
+          when {
+            isDestructive || isAccountabilityPassword -> MaterialTheme.colorScheme.error
+            else -> MaterialTheme.colorScheme.primary
+          },
       )
     },
     title = { Text(title, style = MaterialTheme.typography.titleLarge) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (isAccountabilityPassword) {
+          StatusPill(
+            text = "ACCOUNTABILITY LOCK",
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            dotColor = MaterialTheme.colorScheme.error,
+          )
+        }
         Text(
           text = subtitle,
           style = MaterialTheme.typography.bodyMedium,
@@ -404,7 +419,7 @@ fun VerifyPasswordDialog(
         OutlinedTextField(
           value = password,
           onValueChange = { password = it },
-          label = { Text("Deactivation Password") },
+          label = { Text(passwordLabel) },
           singleLine = true,
           isError = errorMessage != null,
           visualTransformation =

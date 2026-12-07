@@ -9,7 +9,9 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.AccountabilityPasswordHelper
 import com.example.domain.AppThemeOption
 import com.example.domain.CustomThemePalette
 import com.example.domain.DEFAULT_LOCK_DURATION_PRESETS
@@ -114,7 +116,35 @@ data class VaultLockPreferences(
   val timeFormatPreference: TimeFormatPreference = TimeFormatPreference.SYSTEM,
   val usageBaselineWindowDays: Int = 14,
   val usageTrackingResetAtMillis: Long = 0L,
-)
+  val statsExcludedPackages: Set<String> = emptySet(),
+  val accountabilityLockEnabled: Boolean = false,
+  val hasAccountabilityPassword: Boolean = false,
+  val appAccountabilityLockEnabled: Boolean = false,
+  val pauseDeactivationPasswordForAppLock: Boolean = true,
+  val scheduleAccountabilityLockEnabled: Boolean = false,
+  val blockDeactivationPasswordForSchedules: Boolean = true,
+  val accountabilityCooldownEnabled: Boolean = true,
+  val accountabilityCooldownFreeAttempts: Int =
+    com.example.domain.AccountabilityCooldownConfig.DEFAULT_FREE_ATTEMPTS,
+  val accountabilityCooldownTier1Seconds: Int =
+    com.example.domain.AccountabilityCooldownConfig.DEFAULT_TIER1_SECONDS,
+  val accountabilityCooldownTier2Seconds: Int =
+    com.example.domain.AccountabilityCooldownConfig.DEFAULT_TIER2_SECONDS,
+  val accountabilityCooldownMaxSeconds: Int =
+    com.example.domain.AccountabilityCooldownConfig.DEFAULT_MAX_SECONDS,
+  val accountabilityFailedAttempts: Int = 0,
+  val accountabilityLockedUntilMillis: Long = 0L,
+) {
+  val accountabilityCooldownConfig: com.example.domain.AccountabilityCooldownConfig
+    get() =
+      com.example.domain.AccountabilityCooldownConfig(
+        enabled = accountabilityCooldownEnabled,
+        freeAttempts = accountabilityCooldownFreeAttempts,
+        tier1Seconds = accountabilityCooldownTier1Seconds,
+        tier2Seconds = accountabilityCooldownTier2Seconds,
+        maxSeconds = accountabilityCooldownMaxSeconds,
+      ).sanitized()
+}
 
 class UserPreferencesRepository(private val context: Context) {
 
@@ -157,6 +187,29 @@ class UserPreferencesRepository(private val context: Context) {
     val TIME_FORMAT_PREFERENCE = stringPreferencesKey("time_format_preference")
     val USAGE_BASELINE_WINDOW_DAYS = intPreferencesKey("usage_baseline_window_days")
     val USAGE_TRACKING_RESET_AT_MILLIS = longPreferencesKey("usage_tracking_reset_at_millis")
+    val STATS_EXCLUDED_PACKAGES = stringSetPreferencesKey("stats_excluded_packages")
+    val ACCOUNTABILITY_LOCK_ENABLED = booleanPreferencesKey("accountability_lock_enabled")
+    val ACCOUNTABILITY_PASSWORD_SALT = stringPreferencesKey("accountability_password_salt")
+    val ACCOUNTABILITY_PASSWORD_HASH = stringPreferencesKey("accountability_password_hash")
+    val APP_ACCOUNTABILITY_LOCK_ENABLED = booleanPreferencesKey("app_accountability_lock_enabled")
+    val PAUSE_DEACTIVATION_PASSWORD_FOR_APP_LOCK =
+      booleanPreferencesKey("pause_deactivation_password_for_app_lock")
+    val SCHEDULE_ACCOUNTABILITY_LOCK_ENABLED =
+      booleanPreferencesKey("schedule_accountability_lock_enabled")
+    val BLOCK_DEACTIVATION_PASSWORD_FOR_SCHEDULES =
+      booleanPreferencesKey("block_deactivation_password_for_schedules")
+    val ACCOUNTABILITY_COOLDOWN_ENABLED = booleanPreferencesKey("accountability_cooldown_enabled")
+    val ACCOUNTABILITY_COOLDOWN_FREE_ATTEMPTS =
+      intPreferencesKey("accountability_cooldown_free_attempts")
+    val ACCOUNTABILITY_COOLDOWN_TIER1_SECONDS =
+      intPreferencesKey("accountability_cooldown_tier1_seconds")
+    val ACCOUNTABILITY_COOLDOWN_TIER2_SECONDS =
+      intPreferencesKey("accountability_cooldown_tier2_seconds")
+    val ACCOUNTABILITY_COOLDOWN_MAX_SECONDS =
+      intPreferencesKey("accountability_cooldown_max_seconds")
+    val ACCOUNTABILITY_FAILED_ATTEMPTS = intPreferencesKey("accountability_failed_attempts")
+    val ACCOUNTABILITY_LOCKED_UNTIL_MILLIS =
+      longPreferencesKey("accountability_locked_until_millis")
   }
 
   val preferencesFlow: Flow<VaultLockPreferences> =
@@ -173,6 +226,16 @@ class UserPreferencesRepository(private val context: Context) {
       val legacyAccessMode = DrawerAccessMode.fromStorageKey(prefs[Keys.DRAWER_ACCESS_MODE])
       val floatingEnabled =
         prefs[Keys.FLOATING_DRAWER_BUTTON_ENABLED] ?: legacyAccessMode.showsFloatingButton
+      val accHash = prefs[Keys.ACCOUNTABILITY_PASSWORD_HASH].orEmpty()
+      val accSalt = prefs[Keys.ACCOUNTABILITY_PASSWORD_SALT].orEmpty()
+      val hasAccPassword = accHash.isNotBlank() && accSalt.isNotBlank()
+      val accMasterEnabled = prefs[Keys.ACCOUNTABILITY_LOCK_ENABLED] ?: false
+      val rawAppAcc = (prefs[Keys.APP_ACCOUNTABILITY_LOCK_ENABLED] ?: false) && accMasterEnabled && hasAccPassword
+      val rawSchedAcc =
+        (prefs[Keys.SCHEDULE_ACCOUNTABILITY_LOCK_ENABLED] ?: false) &&
+          accMasterEnabled &&
+          hasAccPassword &&
+          !rawAppAcc
       VaultLockPreferences(
         separateAllowlists = prefs[Keys.SEPARATE_ALLOWLISTS] ?: false,
         preferDeviceAdminLock = prefs[Keys.PREFER_DEVICE_ADMIN_LOCK] ?: false,
@@ -213,6 +276,48 @@ class UserPreferencesRepository(private val context: Context) {
         usageBaselineWindowDays = (prefs[Keys.USAGE_BASELINE_WINDOW_DAYS] ?: 14).coerceIn(1, 30),
         usageTrackingResetAtMillis =
           (prefs[Keys.USAGE_TRACKING_RESET_AT_MILLIS] ?: 0L).coerceAtLeast(0L),
+        statsExcludedPackages = sanitizePackageSet(prefs[Keys.STATS_EXCLUDED_PACKAGES].orEmpty()),
+        accountabilityLockEnabled = accMasterEnabled,
+        hasAccountabilityPassword = hasAccPassword,
+        appAccountabilityLockEnabled = rawAppAcc,
+        pauseDeactivationPasswordForAppLock =
+          prefs[Keys.PAUSE_DEACTIVATION_PASSWORD_FOR_APP_LOCK] ?: true,
+        scheduleAccountabilityLockEnabled = rawSchedAcc,
+        blockDeactivationPasswordForSchedules =
+          prefs[Keys.BLOCK_DEACTIVATION_PASSWORD_FOR_SCHEDULES] ?: true,
+        accountabilityCooldownEnabled = prefs[Keys.ACCOUNTABILITY_COOLDOWN_ENABLED] ?: true,
+        accountabilityCooldownFreeAttempts =
+          (prefs[Keys.ACCOUNTABILITY_COOLDOWN_FREE_ATTEMPTS]
+              ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_FREE_ATTEMPTS)
+            .coerceIn(
+              com.example.domain.AccountabilityCooldownConfig.MIN_FREE_ATTEMPTS,
+              com.example.domain.AccountabilityCooldownConfig.MAX_FREE_ATTEMPTS,
+            ),
+        accountabilityCooldownTier1Seconds =
+          (prefs[Keys.ACCOUNTABILITY_COOLDOWN_TIER1_SECONDS]
+              ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_TIER1_SECONDS)
+            .coerceIn(
+              com.example.domain.AccountabilityCooldownConfig.MIN_DELAY_SECONDS,
+              com.example.domain.AccountabilityCooldownConfig.MAX_ALLOWED_SECONDS,
+            ),
+        accountabilityCooldownTier2Seconds =
+          (prefs[Keys.ACCOUNTABILITY_COOLDOWN_TIER2_SECONDS]
+              ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_TIER2_SECONDS)
+            .coerceIn(
+              com.example.domain.AccountabilityCooldownConfig.MIN_DELAY_SECONDS,
+              com.example.domain.AccountabilityCooldownConfig.MAX_ALLOWED_SECONDS,
+            ),
+        accountabilityCooldownMaxSeconds =
+          (prefs[Keys.ACCOUNTABILITY_COOLDOWN_MAX_SECONDS]
+              ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_MAX_SECONDS)
+            .coerceIn(
+              com.example.domain.AccountabilityCooldownConfig.MIN_DELAY_SECONDS,
+              com.example.domain.AccountabilityCooldownConfig.MAX_ALLOWED_SECONDS,
+            ),
+        accountabilityFailedAttempts =
+          (prefs[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] ?: 0).coerceAtLeast(0),
+        accountabilityLockedUntilMillis =
+          (prefs[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] ?: 0L).coerceAtLeast(0L),
       )
     }
 
@@ -380,6 +485,31 @@ class UserPreferencesRepository(private val context: Context) {
     }
   }
 
+  suspend fun setStatsExcludedPackages(packages: Set<String>) {
+    val sanitized = sanitizePackageSet(packages)
+    context.vaultLockDataStore.edit {
+      if (sanitized.isEmpty()) {
+        it.remove(Keys.STATS_EXCLUDED_PACKAGES)
+      } else {
+        it[Keys.STATS_EXCLUDED_PACKAGES] = sanitized
+      }
+    }
+  }
+
+  suspend fun setStatsAppExcluded(packageName: String, excluded: Boolean) {
+    val cleanPkg = packageName.trim()
+    if (cleanPkg.isEmpty()) return
+    context.vaultLockDataStore.edit { prefs ->
+      val updated = sanitizePackageSet(prefs[Keys.STATS_EXCLUDED_PACKAGES].orEmpty()).toMutableSet()
+      if (excluded) updated.add(cleanPkg) else updated.remove(cleanPkg)
+      if (updated.isEmpty()) {
+        prefs.remove(Keys.STATS_EXCLUDED_PACKAGES)
+      } else {
+        prefs[Keys.STATS_EXCLUDED_PACKAGES] = updated
+      }
+    }
+  }
+
   suspend fun markUpgradeOnboardingPreserved(
     markTutorialSeen: Boolean = true,
     markEnforcementConfigured: Boolean = true,
@@ -448,6 +578,12 @@ class UserPreferencesRepository(private val context: Context) {
       prefs[Keys.USAGE_BASELINE_WINDOW_DAYS] = restored.usageBaselineWindowDays.coerceIn(1, 30)
       prefs[Keys.USAGE_TRACKING_RESET_AT_MILLIS] =
         restored.usageTrackingResetAtMillis.coerceAtLeast(0L)
+      val sanitizedExcludedStats = sanitizePackageSet(restored.statsExcludedPackages)
+      if (sanitizedExcludedStats.isEmpty()) {
+        prefs.remove(Keys.STATS_EXCLUDED_PACKAGES)
+      } else {
+        prefs[Keys.STATS_EXCLUDED_PACKAGES] = sanitizedExcludedStats
+      }
       prefs[Keys.HAS_SEEN_TUTORIAL_PROMPT] = true
       prefs[Keys.HAS_CONFIGURED_INITIAL_ENFORCEMENT] = true
       prefs[Keys.HAS_CONFIRMED_FIRST_LOCK_WARNING] = true
@@ -485,6 +621,202 @@ class UserPreferencesRepository(private val context: Context) {
     }
   }
 
+  suspend fun setAccountabilityLockEnabled(enabled: Boolean) {
+    context.vaultLockDataStore.edit { prefs ->
+      prefs[Keys.ACCOUNTABILITY_LOCK_ENABLED] = enabled
+      if (!enabled) {
+        prefs[Keys.APP_ACCOUNTABILITY_LOCK_ENABLED] = false
+        prefs[Keys.SCHEDULE_ACCOUNTABILITY_LOCK_ENABLED] = false
+      }
+    }
+  }
+
+  suspend fun setAppAccountabilityLockEnabled(enabled: Boolean) {
+    context.vaultLockDataStore.edit { prefs ->
+      val hasPwd =
+        !prefs[Keys.ACCOUNTABILITY_PASSWORD_SALT].isNullOrBlank() &&
+          !prefs[Keys.ACCOUNTABILITY_PASSWORD_HASH].isNullOrBlank()
+      val masterOn = prefs[Keys.ACCOUNTABILITY_LOCK_ENABLED] == true
+      if (enabled && masterOn && hasPwd) {
+        prefs[Keys.APP_ACCOUNTABILITY_LOCK_ENABLED] = true
+        prefs[Keys.SCHEDULE_ACCOUNTABILITY_LOCK_ENABLED] = false
+      } else {
+        prefs[Keys.APP_ACCOUNTABILITY_LOCK_ENABLED] = false
+      }
+    }
+  }
+
+  suspend fun setScheduleAccountabilityLockEnabled(enabled: Boolean) {
+    context.vaultLockDataStore.edit { prefs ->
+      val hasPwd =
+        !prefs[Keys.ACCOUNTABILITY_PASSWORD_SALT].isNullOrBlank() &&
+          !prefs[Keys.ACCOUNTABILITY_PASSWORD_HASH].isNullOrBlank()
+      val masterOn = prefs[Keys.ACCOUNTABILITY_LOCK_ENABLED] == true
+      if (enabled && masterOn && hasPwd) {
+        prefs[Keys.SCHEDULE_ACCOUNTABILITY_LOCK_ENABLED] = true
+        prefs[Keys.APP_ACCOUNTABILITY_LOCK_ENABLED] = false
+      } else {
+        prefs[Keys.SCHEDULE_ACCOUNTABILITY_LOCK_ENABLED] = false
+      }
+    }
+  }
+
+  suspend fun setPauseDeactivationPasswordForAppLock(enabled: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.PAUSE_DEACTIVATION_PASSWORD_FOR_APP_LOCK] = enabled }
+  }
+
+  suspend fun setBlockDeactivationPasswordForSchedules(enabled: Boolean) {
+    context.vaultLockDataStore.edit {
+      it[Keys.BLOCK_DEACTIVATION_PASSWORD_FOR_SCHEDULES] = enabled
+    }
+  }
+
+  suspend fun setAccountabilityPassword(password: String) {
+    val (salt, hash) =
+      withContext(Dispatchers.Default) { AccountabilityPasswordHelper.hashPassword(password) }
+    context.vaultLockDataStore.edit {
+      it[Keys.ACCOUNTABILITY_PASSWORD_SALT] = salt
+      it[Keys.ACCOUNTABILITY_PASSWORD_HASH] = hash
+      it[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] = 0
+      it[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] = 0L
+    }
+    com.example.domain.AccountabilityAttemptLimiter.recordSuccess()
+  }
+
+  suspend fun clearAccountabilityPassword() {
+    context.vaultLockDataStore.edit {
+      it.remove(Keys.ACCOUNTABILITY_PASSWORD_SALT)
+      it.remove(Keys.ACCOUNTABILITY_PASSWORD_HASH)
+      it[Keys.APP_ACCOUNTABILITY_LOCK_ENABLED] = false
+      it[Keys.SCHEDULE_ACCOUNTABILITY_LOCK_ENABLED] = false
+      it[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] = 0
+      it[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] = 0L
+    }
+    com.example.domain.AccountabilityAttemptLimiter.recordSuccess()
+  }
+
+  suspend fun setAccountabilityCooldownConfig(
+    config: com.example.domain.AccountabilityCooldownConfig
+  ) {
+    val safe = config.sanitized()
+    context.vaultLockDataStore.edit {
+      it[Keys.ACCOUNTABILITY_COOLDOWN_ENABLED] = safe.enabled
+      it[Keys.ACCOUNTABILITY_COOLDOWN_FREE_ATTEMPTS] = safe.freeAttempts
+      it[Keys.ACCOUNTABILITY_COOLDOWN_TIER1_SECONDS] = safe.tier1Seconds
+      it[Keys.ACCOUNTABILITY_COOLDOWN_TIER2_SECONDS] = safe.tier2Seconds
+      it[Keys.ACCOUNTABILITY_COOLDOWN_MAX_SECONDS] = safe.maxSeconds
+      if (!safe.enabled) {
+        it[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] = 0
+        it[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] = 0L
+      } else {
+        // Clamp any active cooldown to the new max so lowering max takes effect immediately.
+        val existingUntil = it[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] ?: 0L
+        val maxAllowedUntil = System.currentTimeMillis() + safe.maxSeconds * 1000L
+        if (existingUntil > maxAllowedUntil) {
+          it[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] = maxAllowedUntil
+        }
+      }
+    }
+    if (!safe.enabled) {
+      com.example.domain.AccountabilityAttemptLimiter.recordSuccess()
+    }
+  }
+
+  suspend fun verifyAccountabilityPassword(candidate: String): Boolean {
+    val prefs = context.vaultLockDataStore.data.first()
+    val salt = prefs[Keys.ACCOUNTABILITY_PASSWORD_SALT].orEmpty()
+    val hash = prefs[Keys.ACCOUNTABILITY_PASSWORD_HASH].orEmpty()
+    if (salt.isBlank() || hash.isBlank()) return false
+    return withContext(Dispatchers.Default) {
+      AccountabilityPasswordHelper.verifyPassword(candidate, salt, hash)
+    }
+  }
+
+  /**
+   * Verifies the Accountability Password while enforcing persisted, repeating-cap cooldown delays
+   * with a clock-jump safety clamp. Returns `null` on success or a user-facing error message.
+   */
+  suspend fun verifyAccountabilityPasswordWithCooldown(
+    candidate: String,
+    nowMillis: Long = System.currentTimeMillis(),
+  ): String? {
+    val raw = context.vaultLockDataStore.data.first()
+    val config =
+      com.example.domain.AccountabilityCooldownConfig(
+        enabled = raw[Keys.ACCOUNTABILITY_COOLDOWN_ENABLED] ?: true,
+        freeAttempts =
+          raw[Keys.ACCOUNTABILITY_COOLDOWN_FREE_ATTEMPTS]
+            ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_FREE_ATTEMPTS,
+        tier1Seconds =
+          raw[Keys.ACCOUNTABILITY_COOLDOWN_TIER1_SECONDS]
+            ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_TIER1_SECONDS,
+        tier2Seconds =
+          raw[Keys.ACCOUNTABILITY_COOLDOWN_TIER2_SECONDS]
+            ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_TIER2_SECONDS,
+        maxSeconds =
+          raw[Keys.ACCOUNTABILITY_COOLDOWN_MAX_SECONDS]
+            ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_MAX_SECONDS,
+      ).sanitized()
+    val persistedState =
+      com.example.domain.AccountabilityCooldownState(
+        consecutiveFailures = (raw[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] ?: 0).coerceAtLeast(0),
+        lockedUntilMillis = (raw[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] ?: 0L).coerceAtLeast(0L),
+      )
+    com.example.domain.AccountabilityAttemptLimiter.syncFromPersisted(persistedState)
+
+    val remaining =
+      com.example.domain.AccountabilityAttemptLimiter.computeRemainingSeconds(
+        lockedUntilMillis = persistedState.lockedUntilMillis,
+        config = config,
+        nowMillis = nowMillis,
+      )
+    if (remaining > 0) {
+      val label =
+        com.example.domain.AccountabilityCooldownConfig.formatCooldownDuration(remaining)
+      return "Too many incorrect attempts. Try again in $label."
+    }
+
+    val salt = raw[Keys.ACCOUNTABILITY_PASSWORD_SALT].orEmpty()
+    val hash = raw[Keys.ACCOUNTABILITY_PASSWORD_HASH].orEmpty()
+    val matched =
+      if (salt.isBlank() || hash.isBlank()) {
+        false
+      } else {
+        withContext(Dispatchers.Default) {
+          AccountabilityPasswordHelper.verifyPassword(candidate, salt, hash)
+        }
+      }
+
+    if (matched) {
+      context.vaultLockDataStore.edit {
+        it[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] = 0
+        it[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] = 0L
+      }
+      com.example.domain.AccountabilityAttemptLimiter.recordSuccess()
+      return null
+    }
+
+    val (nextState, cooldownSeconds) =
+      com.example.domain.AccountabilityAttemptLimiter.applyFailure(
+        currentState = persistedState,
+        config = config,
+        nowMillis = nowMillis,
+      )
+    context.vaultLockDataStore.edit {
+      it[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] = nextState.consecutiveFailures
+      it[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] = nextState.lockedUntilMillis
+    }
+    com.example.domain.AccountabilityAttemptLimiter.syncFromPersisted(nextState)
+
+    return if (cooldownSeconds > 0) {
+      val label =
+        com.example.domain.AccountabilityCooldownConfig.formatCooldownDuration(cooldownSeconds)
+      "Incorrect accountability password. Try again in $label."
+    } else {
+      "Incorrect accountability password."
+    }
+  }
+
   companion object {
     fun sanitizePresets(presets: List<Int>): List<Int> =
       presets
@@ -498,5 +830,8 @@ class UserPreferencesRepository(private val context: Context) {
       if (raw.isBlank()) return emptyList()
       return sanitizePresets(raw.split(",").mapNotNull { it.trim().toIntOrNull() })
     }
+
+    fun sanitizePackageSet(packages: Iterable<String>): Set<String> =
+      packages.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
   }
 }

@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Change Log &amp; Versioning — Allagí Wiki</title>
+  <meta name="description" content="Complete release history for Allagí from Update 1 through v2.0.0 and explanation of Semantic Versioning (0.0.0).">
+  <link rel="stylesheet" href="styles.css">
+  <script src="wiki.js" defer></script>
+</head>
+<body>
+  <header id="wiki-header" class="wiki-header"></header>
+
+  <div class="wiki-shell">
+    <aside id="wiki-sidebar" class="wiki-sidebar" aria-label="Wiki navigation"></aside>
+
+    <main class="wiki-content">
+      <section class="hero-card">
+        <span class="hero-eyebrow">Reference • Release History</span>
+        <h1>Change Log &amp; Versioning</h1>
+        <p class="lead">
+          Full history of every Allagí release from the original rebrand through <strong>v2.0.0</strong> (Build 8),
+          plus how version numbers are assigned going forward.
+        </p>
+      </section>
+
+      <h2 id="versioning">Semantic Versioning (0.0.0)</h2>
+      <p>
+        Starting with <strong>v2.0.0</strong> (marked by the introduction of Accountability Lock), Allagí follows
+        standard <strong>Semantic Versioning</strong> in the <code>MAJOR.MINOR.PATCH</code> format:
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Position</th>
+              <th>Example</th>
+              <th>When It Increases</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>1st — MAJOR</strong></td>
+              <td><code>2.0.0</code> → <code>3.0.0</code></td>
+              <td>Big milestone releases, major new systems (like Accountability Lock in v2.0.0), or breaking changes.</td>
+            </tr>
+            <tr>
+              <td><strong>2nd — MINOR</strong></td>
+              <td><code>2.0.0</code> → <code>2.1.0</code></td>
+              <td>Smaller new features, settings additions, or noticeable improvements that remain backwards-compatible.</td>
+            </tr>
+            <tr>
+              <td><strong>3rd — PATCH</strong></td>
+              <td><code>2.0.0</code> → <code>2.0.1</code></td>
+              <td>Small bug fixes, copy tweaks, visual polish, and performance patches.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        Earlier prototype iterations (<em>Update 1</em> through <em>Update 17</em>) represent the 1.x development era
+        leading up to <strong>v2.0.0</strong>.
+      </p>
+
+      <h2 id="releases">Release History</h2>
+
+      <article class="release-card latest">
+        <div class="release-meta">
+          <span class="pill pill-blue">v2.0.0</span>
+          <span class="pill pill-green">Latest • Build 8</span>
+          <span class="release-date">Dec 6, 2026</span>
+        </div>
+        <h3>Accountability Lock, Custom Themes, Swipe Navigation &amp; Stats Filtering</h3>
+        <ul>
+          <li>Added <strong>Accountability Lock</strong> (off by default as a compact toggle card in Advanced Settings that opens a dedicated password-gated screen — no dropdown) with full-disclosure checkbox warnings, a separate one-way salted PBKDF2-hashed password, and customizable wrong-attempt cooldowns (default 15s / 30s / 60s, persisted across restarts) capped at a repeating maximum delay (hard 5-minute ceiling).</li>
+          <li>Choose between mutually exclusive <strong>App Accountability Lock</strong> (locks the entire app and all of Advanced Settings whenever opened) or <strong>Schedule Accountability Lock</strong> (protects tagged schedules and their linked app lists anytime to turn off, edit, or delete), with default-on toggles to pause/override the regular Deactivation Password.</li>
+          <li>Under Schedule Accountability Lock, Advanced Settings stays open for safe preferences while the dedicated Accountability Lock page and any bypassable toggle (Multi-Day off, Guard Settings off, Face Unlock off, Auto-Lock off, Wait-until-close on, Emergency/Keyboards on) require the Accountability Password anytime. Device Setup and JSON backup imports require the password in both modes, and exported backups stay clean.</li>
+          <li>Added swipeable sideways navigation across all 5 main tabs (with bottom bar tap fallback) that automatically resets off-screen pages to the top when switching, plus Back-to-Top arrows in Cosmetics and Advanced Settings and collapsible Notification Drawer &amp; App Theme sections.</li>
+          <li>Included Allagí itself in Screen Time &amp; Apps stats with a new <strong>Tracked Apps</strong> filter screen to exclude specific apps (all included by default), event-accurate usage tracking, Red &amp; Black theme, 5-slot Custom Theme palette editor with starter presets, in-app Privacy Policy &amp; Legal screen, List Types help guide, schedule delete confirmation, and a fix for curved-corner text clipping in settings rows.</li>
+        </ul>
+      </article>
+
+      <article class="release-card">
+        <div class="release-meta">
+          <span class="pill">Update 17</span>
+          <span class="release-date">Dec 1, 2026</span>
+        </div>
+        <h3>UI Polish, Floating Button Controls &amp; Update Preservation</h3>
+        <ul>
+          <li>Floating Drawer Button is now off by default under Cosmetics (replacing the 3-way notification/both selector); drag it onto the bottom × target or toggle it inside the drawer to hide it temporarily until the next lock or schedule.</li>
+          <li>Hidden unprotected emergency deactivation from the blocked-app popup by default unless enabled in Advanced Settings.</li>
+          <li>Preserved schedule states, names, and settings reliably across updates (using TRUNCATE Room journaling and stable editor keys), and changed default schedule naming to "Schedule" with Windows-style numbering for any duplicate names.</li>
+          <li>Added direct Settings search scroll-and-highlight navigation, a single "Settings saved" confirmation when exiting modified settings, fixed Schedules &amp; Lists top spacing, shortened the Settings search hint, and updated the home subtitle to "True Software Lockout".</li>
+          <li>Added collapsible sections and in-place Add/Remove Apps inside Drawer Layout, added Edit Drawer Layout directly when creating or editing allowlists, reworked the Stats Screen Time tracker (round donut graph &amp; multi-interval UsageStats fallback for 7-day and 30-day totals, plus clickable lock-activity bars), and added Phone Setting / 12-Hour / 24-Hour Time Format options.</li>
+        </ul>
+      </article>
+
+      <article class="release-card">
+        <div class="release-meta">
+          <span class="pill">Update 16</span>
+          <span class="release-date">Dec 1, 2026</span>
+        </div>
+        <h3>Blocklist Floating Button Fix, Active Schedule Guard &amp; Popup Background Stop</h3>
+        <ul>
+          <li>Hid the floating Allowed Apps Drawer button during Specific App Blocking (blocklist) sessions so it only appears during allowlist locks.</li>
+          <li>Fixed the bug allowing active schedules to be deleted directly while running — schedules must now be turned off first before deleting.</li>
+          <li>Updated Fullscreen Popup blocking to navigate Home first before displaying the popup and retry silent background process termination so blocked apps do not stay running behind the popup.</li>
+        </ul>
+      </article>
+
+      <article class="release-card">
+        <div class="release-meta">
+          <span class="pill">Update 15</span>
+          <span class="release-date">Dec 1, 2026</span>
+        </div>
+        <h3>Silent Blocklist Kill, Floating Drawer Button &amp; Schedule Handover</h3>
+        <ul>
+          <li>Both Specific App Blocking actions (Fullscreen Popup and Return to Home Screen) now close the blocked app silently in the background, and Fullscreen Popup is excluded from Recent Apps.</li>
+          <li>Set pre-schedule reminders to Off by default when creating new schedules.</li>
+          <li>Fixed "Wait to lock until app closes" so opening deactivation or confirmation popups inside Allagí while an allowlist schedule activates no longer locks the screen prematurely.</li>
+          <li>Added a Drawer Access selector in Cosmetics featuring a draggable floating button overlay to open your Allowed Apps Drawer.</li>
+          <li>Improved Lock Now and Schedule concurrency so expiring Lock Now sessions seamlessly hand over to any overlapping active Schedule (including blocklist-to-allowlist transitions) with clear status feedback.</li>
+        </ul>
+      </article>
+
+      <article class="release-card">
+        <div class="release-meta">
+          <span class="pill">Update 14</span>
+          <span class="release-date">Nov 30, 2026</span>
+        </div>
+        <h3>Blocklist Popup Default &amp; Simple Home Return</h3>
+        <ul>
+          <li>Made Fullscreen Popup the default blocking behavior in Advanced Settings when a blocked app is opened.</li>
+          <li>Simplified the alternative Specific App Blocking option to simply Return to Home Screen.</li>
+        </ul>
+      </article>
+
+      <article class="release-card">
+        <div class="release-meta">
+          <span class="pill">Update 13</span>
+          <span class="release-date">Nov 30, 2026</span>
+        </div>
+        <h3>Silent Blocklist Mode, Multi-Day Schedules &amp; Biometric Fix</h3>
+        <ul>
+          <li>Changed Blocklist background blocking to quietly return Home without visibly opening Recent Apps.</li>
+          <li>Fixed Blocklist sessions forcing PIN-only unlock so Fingerprint and Face Unlock remain available while blocking specific apps.</li>
+          <li>Added multi-day schedule windows (+1d to +29d in Schedule Editor); turning Multi-Day Locks off reverts multi-day Quick Locks to 30m and pauses/grays out multi-day schedules with a tap prompt to re-enable.</li>
+        </ul>
+      </article>
+
+      <article class="release-card">
+        <div class="release-meta">
+          <span class="pill">Update 12</span>
+          <span class="release-date">Nov 29, 2026</span>
+        </div>
+        <h3>Drawer Stability, Active Schedule Password &amp; Per-List Layouts</h3>
+        <ul>
+          <li>Added a brief drawer-launch grace pause so opening allowed apps from the Notification Drawer never blinks or locks prematurely, plus faster app loading with a progress indicator.</li>
+          <li>Added "Require password to disable active schedules" (on by default in Advanced Settings) and fixed password prompts on active schedules from locking mid-entry.</li>
+          <li>Gave each Allowlist its own Notification Drawer layout profile with a "Preview Drawer" button, synced the Lock tab drawer test button to your selected list, and expanded app picker scrolling with an A–Z / Most Used sort toggle.</li>
+        </ul>
+      </article>
+
+      <article class="release-card">
+        <div class="release-meta">
+          <span class="pill">Update 11</span>
+          <span class="release-date">Nov 29, 2026</span>
+        </div>
+        <h3>Named Allowlists &amp; Blocklists, Default List &amp; Setup Rules</h3>
+        <ul>
+          <li>Reworked the Apps tab into the new Lists tab: view all your Allowlists (green outline) and Blocklists (red outline) on one screen, create new ones with the + button, toggle Allowlist vs. Blocklist, and star any list as your Default.</li>
+          <li>Schedules and Lock Now now let you pick any existing Allowlist/Blocklist or create a brand-new list directly while setting up a lock.</li>
+          <li>Replaced preset enforcement levels in initial setup with direct settings controls, fixed Face Unlock locking enforcement, and cleaned up legacy list toggles and tutorial steps.</li>
+        </ul>
+      </article>
+
+      <article class="release-card">
+        <div class="release-meta">
+          <span class="pill">Update 10</span>
+          <span class="release-date">Nov 28, 2026</span>
+        </div>
+        <h3>Seamless Updates &amp; Deferred Schedule Lock</h3>
+        <ul>
+          <li>Added "Wait to lock until app closes" in Advanced Settings (off by default) so activating a schedule whose window is already active keeps Allagí open until you leave or close it.</li>
+          <li>Preserved existing settings, lock stats, schedules, folders, and allowlists across app updates without triggering reconfiguration prompts.</li>
+          <li>Enforced consistent APK signing and incremented app <code>versionCode</code> so GitHub Actions updates install cleanly in place.</li>
+        </ul>
+      </article>
+
+      <article class="release-card">
+        <div class="release-meta">
+          <span class="pill">Update 9</span>
+          <span class="release-date">Nov 28, 2026</span>
+        </div>
+        <h3>Stats Tracker, Specific App Blocking &amp; Face Unlock Guard</h3>
+        <ul>
+          <li>Added the new Stats tab with daily lock streaks, weekly focus charts, unbroken schedule consistency milestones, real Usage Stats app breakdowns, and Before-vs-After daily usage comparisons.</li>
+          <li>Added Specific App Blocking (negative lock mode) to both Lock Now and Schedules so everything works except specifically blocked apps.</li>
+          <li>Upgraded Notification Drawer Layout with hidden folders, unified ordering of folders above/between/under apps, and moved drawer unhiding strictly into app Settings.</li>
+          <li>Reorganized Settings with dedicated Cosmetics (Drawer Layout, Themes, Widgets/Tile) and Advanced Settings sub-pages instead of inline dropdowns.</li>
+          <li>Added Disable Face Unlock while locked (via Device Admin), automatic persistence across phone shutdowns/reboots, and adaptive text &amp; button sizing across narrow and wide screens.</li>
+        </ul>
+      </article>
+
+      <article class="release-card">
+        <div class="release-meta">
+          <span class="pill">Update 8</span>
+          <span class="release-date">Nov 27, 2026</span>
+        </div>
+        <h3>Widgets, Quick Tile, Safety Warnings &amp; Backups</h3>
+        <ul>
+          <li>Added Android Quick Settings tile and 1×1 Compact &amp; 3×1 Bar Home Screen Widgets supporting either one-tap preset durations or a quick popup menu.</li>
+          <li>Added Zero Allowed Apps confirmation warning (with 'Do not show again' checkbox &amp; Settings toggle) that ignores pre-allowed exemptions and warns when Emergency Calls &amp; Keyboards is off.</li>
+          <li>Pre-Allowed Emergency Calls &amp; Keyboards is now ON by default and integrated into Advanced Settings.</li>
+          <li>Added Pre-Lock Countdown Delay (10s default), Extend Active Lock (+15m / +1h / +1d), Guard Android Settings toggle, Per-Schedule App Profiles, customizable Quick Lock Presets, clickable Advanced Settings shortcut in Custom duration, Warm Bedtime &amp; AMOLED themes, smooth transitions, and full JSON Backup &amp; Restore.</li>
+        </ul>
+      </article>
+
+      <article class="release-card">
+        <div class="release-meta">
+          <span class="pill">Update 7</span>
+          <span class="release-date">Nov 27, 2026</span>
+        </div>
+        <h3>Custom Duration Picker &amp; App Themes</h3>
+        <ul>
+          <li>Streamlined Lock Duration on the Lock screen to clean preset chips (5m, 10m, 15m, 30m, 45m, 1h, 2h, 8h) plus a dedicated Custom button for exact Hours and Minutes.</li>
+          <li>Enabling multi-day locks in Advanced Settings now unlocks Days directly inside the Custom duration picker.</li>
+          <li>Added an App Theme section in Settings with Default, Light, and Dark themes plus an Auto-switch Light / Dark toggle following system settings.</li>
+          <li>Changed Separate Lock Now &amp; Scheduled allowlists to default to Off on fresh installs.</li>
+        </ul>
+      </article>
+
+      <article class="release-card">
+        <div class="release-meta">
+          <span class="pill">Update 6</span>
+          <span class="release-date">Nov 27, 2026</span>
+        </div>
+        <h3>Advanced Settings, Multi-Day Locks &amp; Package Inspector</h3>
+        <ul>
+          <li>Added a collapsible Advanced Settings section housing Multi-Day Locks, Pre-Allowed Exemptions, and Enforcement Behavior.</li>
+          <li>Added an optional multi-day one-time lock setting (up to 30 days) beyond the default 24-hour safety cap.</li>
+          <li>Added a clickable package counter inside Pre-Allowed Exemptions to inspect the exact package names, categories, and install status of automatically exempted apps.</li>
+        </ul>
+      </article>
+
+      <article class="release-card">
+        <div class="release-meta">
+          <span class="pill">Update 5</span>
+          <span class="release-date">Nov 27, 2026</span>
+        </div>
+        <h3>Custom Duration Input, Smarter Setup &amp; Tutorial</h3>
+        <ul>
+          <li>Tap the large lock duration number (or fine-adjustment number) on the Lock screen to type any exact duration directly.</li>
+          <li>Scoped the Zero Pre-Allowed Apps notice so it appears only when Emergency Calls &amp; Keyboards is off, linking directly to that setting.</li>
+          <li>Removed the persistent Setup tab from bottom navigation while keeping completed Device Setup accessible inside Settings.</li>
+          <li>Added an optional welcome overview and step-by-step tutorial on first launch, with a Replay Tutorial button in Settings and Setup.</li>
+        </ul>
+      </article>
+
+      <article class="release-card">
+        <div class="release-meta">
+          <span class="pill">Update 4</span>
+          <span class="release-date">Nov 26, 2026</span>
+        </div>
+        <h3>Notification Drawer Customization</h3>
+        <ul>
+          <li>Rearrange display order of allowed apps in Settings → Notification Drawer Layout.</li>
+          <li>Added Auto-sort by most used alongside Custom Order and A–Z sorting.</li>
+          <li>Create, rename, reorder, and delete custom folders inside the notification drawer.</li>
+          <li>Hide infrequent apps from the main drawer list.</li>
+        </ul>
+      </article>
+
+      <article class="release-card">
+        <div class="release-meta">
+          <span class="pill">Update 3</span>
+          <span class="release-date">Nov 2026</span>
+        </div>
+        <h3>First-Lock Safety Review</h3>
+        <ul>
+          <li>Added a mandatory safety confirmation dialog the very first time you activate Lock Now or enable a schedule.</li>
+          <li>Summarizes allowlist size, pre-allowed exemption status, enforcement settings, and Deactivation Password state.</li>
+          <li>Requires checking the acknowledgment box before confirming to prevent accidental lockouts.</li>
+        </ul>
+      </article>
+
+      <article class="release-card">
+        <div class="release-meta">
+          <span class="pill">Update 2</span>
+          <span class="release-date">Nov 2026</span>
+        </div>
+        <h3>Zero Pre-Allowed Defaults &amp; Separate Setup Tab</h3>
+        <ul>
+          <li>Removed all pre-allowed system exceptions on fresh install so zero apps are bypassed automatically.</li>
+          <li>Added an optional "Allow Emergency Calls &amp; Keyboards" toggle in Settings.</li>
+          <li>Split initial permission Setup and App Settings into dedicated tabs.</li>
+        </ul>
+      </article>
+
+      <article class="release-card">
+        <div class="release-meta">
+          <span class="pill">Update 1</span>
+          <span class="release-date">Nov 2026</span>
+        </div>
+        <h3>Allagí Rebrand &amp; Deactivation Password</h3>
+        <ul>
+          <li>Renamed the app to Allagí with a cleaner minimalist electric-blue padlock launcher icon.</li>
+          <li>Added a Deactivation Password option to disable all active locks and schedules from the notification drawer or app.</li>
+          <li>Protected active locks and schedules from being turned off or having password settings altered without entering the password.</li>
+          <li>Improved menu smoothness and screen-unlock lock enforcement reliability.</li>
+        </ul>
+      </article>
+    </main>
+
+    <aside id="wiki-toc" class="wiki-toc" aria-label="Table of contents"></aside>
+  </div>
+</body>
+</html>

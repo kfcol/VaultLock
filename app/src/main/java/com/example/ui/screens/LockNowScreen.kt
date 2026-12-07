@@ -82,6 +82,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,6 +112,8 @@ import com.example.domain.formatRemainingMillis
 import com.example.domain.formatTimestampAsTime
 import com.example.domain.resolveIs24Hour
 import com.example.service.ScreenLockController
+import com.example.domain.AccountabilityLockPolicy
+import com.example.domain.RequiredPasswordKind
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.AppListEditorDialog
@@ -128,14 +131,18 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 
 private sealed interface LockScreenPasswordAction {
-  data object CancelLockNow : LockScreenPasswordAction
-  data object DeactivateAll : LockScreenPasswordAction
+  val isAccountability: Boolean
+
+  data class CancelLockNow(override val isAccountability: Boolean) : LockScreenPasswordAction
+  data class DeactivateAll(override val isAccountability: Boolean) : LockScreenPasswordAction
   data class UpdateList(
     val listId: Long,
     val name: String,
     val isBlocklistMode: Boolean,
     val packages: Set<String>,
     val setAsDefault: Boolean,
+    override val isAccountability: Boolean,
+    val protectedBySchedule: Boolean = false,
   ) : LockScreenPasswordAction
 }
 
@@ -177,6 +184,7 @@ fun LockNowScreen(
   onOpenAdvancedSettings: () -> Unit,
   onOpenDrawerOrganizer: (Long) -> Unit = {},
   onDismissNoPasswordNotice: () -> Unit,
+  scrollResetToken: Int = 0,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -218,6 +226,18 @@ fun LockNowScreen(
     }
   }
 
+  val scrollState = rememberScrollState()
+  var lastAppliedResetToken by rememberSaveable { mutableIntStateOf(scrollResetToken) }
+
+  LaunchedEffect(scrollResetToken) {
+    if (scrollResetToken != lastAppliedResetToken) {
+      lastAppliedResetToken = scrollResetToken
+      if (scrollState.value != 0) {
+        scrollState.scrollTo(0)
+      }
+    }
+  }
+
   Box(
     modifier = modifier.fillMaxSize(),
     contentAlignment = Alignment.TopCenter,
@@ -226,7 +246,7 @@ fun LockNowScreen(
       modifier =
         Modifier.widthIn(max = 600.dp)
           .fillMaxSize()
-          .verticalScroll(rememberScrollState())
+          .verticalScroll(scrollState)
           .padding(horizontal = 20.dp, vertical = 16.dp)
           .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
       verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -718,11 +738,14 @@ fun LockNowScreen(
                   }
                 }
 
-                if (hasPassword) {
+                val cancelLockKind =
+                  AccountabilityLockPolicy.requiredPasswordForCancelLockNow(uiState.preferences)
+                if (cancelLockKind != RequiredPasswordKind.NONE) {
+                  val isAccCancel = cancelLockKind == RequiredPasswordKind.ACCOUNTABILITY
                   OutlinedButton(
                     onClick = {
                       passwordError = null
-                      pendingPasswordAction = LockScreenPasswordAction.CancelLockNow
+                      pendingPasswordAction = LockScreenPasswordAction.CancelLockNow(isAccCancel)
                     },
                     colors =
                       ButtonDefaults.outlinedButtonColors(
@@ -735,7 +758,11 @@ fun LockNowScreen(
                   ) {
                     Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    SingleLineFitText(text = "Stop Lock Now (Password)")
+                    SingleLineFitText(
+                      text =
+                        if (isAccCancel) "Stop Lock Now (Accountability)"
+                        else "Stop Lock Now (Password)"
+                    )
                   }
                 } else {
                   HoldToActionButton(
@@ -805,11 +832,19 @@ fun LockNowScreen(
                     )
                   }
 
-                  if (hasPassword) {
+                  val deactivateAllKind =
+                    AccountabilityLockPolicy.requiredPasswordForActiveDeactivation(
+                      prefs = uiState.preferences,
+                      schedules = uiState.schedules,
+                      activeScheduleIds = uiState.activeScheduleIds,
+                    )
+                  if (deactivateAllKind != RequiredPasswordKind.NONE) {
+                    val isAccDeactivate = deactivateAllKind == RequiredPasswordKind.ACCOUNTABILITY
                     OutlinedButton(
                       onClick = {
                         passwordError = null
-                        pendingPasswordAction = LockScreenPasswordAction.DeactivateAll
+                        pendingPasswordAction =
+                          LockScreenPasswordAction.DeactivateAll(isAccDeactivate)
                       },
                       colors =
                         ButtonDefaults.outlinedButtonColors(
@@ -822,7 +857,11 @@ fun LockNowScreen(
                     ) {
                       Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                       Spacer(Modifier.width(8.dp))
-                      SingleLineFitText(text = "Deactivate Active Locks (Password)")
+                      SingleLineFitText(
+                        text =
+                          if (isAccDeactivate) "Deactivate Active Locks (Accountability)"
+                          else "Deactivate Active Locks (Password)"
+                      )
                     }
                   }
                 }
@@ -1222,24 +1261,34 @@ fun LockNowScreen(
 
   val activeAction = pendingPasswordAction
   if (activeAction != null) {
+    val isAcc = activeAction.isAccountability
+    val pwdPhrase = if (isAcc) "Accountability Password" else "deactivation password"
     val (title, subtitle, confirmLabel) =
       when (activeAction) {
-        LockScreenPasswordAction.CancelLockNow ->
+        is LockScreenPasswordAction.CancelLockNow ->
           Triple(
             "Stop Lock Now Session",
-            "Enter your deactivation password to end the current Lock Now session.",
+            if (isAcc) {
+              "Deactivation password is paused by App Accountability Lock. Enter your Accountability Password to end the current Lock Now session."
+            } else {
+              "Enter your deactivation password to end the current Lock Now session."
+            },
             "Stop Lock",
           )
-        LockScreenPasswordAction.DeactivateAll ->
+        is LockScreenPasswordAction.DeactivateAll ->
           Triple(
             "Deactivate Active Locks",
-            "Enter your deactivation password to turn off the current lock session and any currently active schedules. Upcoming schedules remain enabled.",
+            "Enter your $pwdPhrase to turn off the current lock session and any currently active schedules. Upcoming schedules remain enabled.",
             "Deactivate Active",
           )
         is LockScreenPasswordAction.UpdateList ->
           Triple(
-            "Modify Active List",
-            "\"${activeAction.name}\" is currently enforcing an active lock. Enter your deactivation password to save changes.",
+            if (activeAction.protectedBySchedule) "Modify Protected List" else "Modify Active List",
+            if (activeAction.protectedBySchedule) {
+              "\"${activeAction.name}\" is used by an enabled Accountability Lock schedule. Enter your Accountability Password to save changes."
+            } else {
+              "\"${activeAction.name}\" is currently enforcing an active lock. Enter your $pwdPhrase to save changes."
+            },
             "Save List",
           )
       }
@@ -1248,6 +1297,7 @@ fun LockNowScreen(
       subtitle = subtitle,
       confirmLabel = confirmLabel,
       isDestructive = true,
+      isAccountabilityPassword = isAcc,
       errorMessage = passwordError,
       isVerifying = isVerifying,
       onDismiss = {
@@ -1266,8 +1316,8 @@ fun LockNowScreen(
           }
         }
         when (activeAction) {
-          LockScreenPasswordAction.CancelLockNow -> onVerifyAndCancelLockNow(candidate, callback)
-          LockScreenPasswordAction.DeactivateAll -> onVerifyAndDeactivateAll(candidate, callback)
+          is LockScreenPasswordAction.CancelLockNow -> onVerifyAndCancelLockNow(candidate, callback)
+          is LockScreenPasswordAction.DeactivateAll -> onVerifyAndDeactivateAll(candidate, callback)
           is LockScreenPasswordAction.UpdateList ->
             onVerifyAndUpdateAppList(
               activeAction.listId,
@@ -1336,9 +1386,20 @@ fun LockNowScreen(
 
   val targetEditList = editingList
   if (targetEditList != null) {
-    val isEnforcing =
-      uiState.activeLockState.isAnyLockActive &&
-        uiState.activeLockState.activeListId == targetEditList.id
+    val listMutationKind =
+      AccountabilityLockPolicy.requiredPasswordForAppListMutation(
+        prefs = uiState.preferences,
+        listId = targetEditList.id,
+        schedules = uiState.schedules,
+        activeState = uiState.activeLockState,
+        activeScheduleIds = uiState.activeScheduleIds,
+      )
+    val isProtectedBySchedule =
+      AccountabilityLockPolicy.isAppListProtectedBySchedule(
+        prefs = uiState.preferences,
+        listId = targetEditList.id,
+        schedules = uiState.schedules,
+      )
     val initialPkgs =
       uiState.allowedPackagesByScope[AllowlistScope.listScopeKey(targetEditList.id)].orEmpty()
     AppListEditorDialog(
@@ -1349,7 +1410,7 @@ fun LockNowScreen(
       installedApps = uiState.installedApps,
       alwaysAllowedPackages = uiState.alwaysAllowedPackages,
       guardAndroidSettings = uiState.preferences.guardAndroidSettings,
-      requiresPasswordToSave = isEnforcing && hasPassword,
+      requiresPasswordToSave = listMutationKind != RequiredPasswordKind.NONE,
       usageMillisByPackage = uiState.appUsageMillisByPackage,
       drawerAppConfigs = uiState.drawerAppConfigs,
       hasUsageAccess = uiState.systemStatus.isUsageAccessGranted,
@@ -1357,7 +1418,28 @@ fun LockNowScreen(
       onDismiss = { editingList = null },
       onSave = { name, blocklistMode, packages, setAsDefault ->
         editingList = null
-        if (isEnforcing && hasPassword) {
+        val defaultChangeKind =
+          if (setAsDefault != (uiState.defaultAppList?.id == targetEditList.id)) {
+            AccountabilityLockPolicy.requiredPasswordForSetDefaultAppList(
+              prefs = uiState.preferences,
+              schedules = uiState.schedules,
+              activeState = uiState.activeLockState,
+              activeScheduleIds = uiState.activeScheduleIds,
+            )
+          } else {
+            RequiredPasswordKind.NONE
+          }
+        val effectiveKind =
+          when {
+            listMutationKind == RequiredPasswordKind.ACCOUNTABILITY ||
+              defaultChangeKind == RequiredPasswordKind.ACCOUNTABILITY ->
+              RequiredPasswordKind.ACCOUNTABILITY
+            listMutationKind == RequiredPasswordKind.DEACTIVATION ||
+              defaultChangeKind == RequiredPasswordKind.DEACTIVATION ->
+              RequiredPasswordKind.DEACTIVATION
+            else -> RequiredPasswordKind.NONE
+          }
+        if (effectiveKind != RequiredPasswordKind.NONE) {
           passwordError = null
           pendingPasswordAction =
             LockScreenPasswordAction.UpdateList(
@@ -1366,6 +1448,10 @@ fun LockNowScreen(
               isBlocklistMode = blocklistMode,
               packages = packages,
               setAsDefault = setAsDefault,
+              isAccountability = effectiveKind == RequiredPasswordKind.ACCOUNTABILITY,
+              protectedBySchedule =
+                isProtectedBySchedule ||
+                  defaultChangeKind == RequiredPasswordKind.ACCOUNTABILITY,
             )
         } else {
           onVerifyAndUpdateAppList(

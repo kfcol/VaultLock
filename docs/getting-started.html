@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Setup &amp; Permissions — Allagí Wiki</title>
+  <meta name="description" content="Step-by-step guide to enabling Accessibility Service, optional Device Admin, Usage Access, Notifications, Floating Overlay, and Battery Optimization for Allagí.">
+  <link rel="stylesheet" href="styles.css">
+  <script src="wiki.js" defer></script>
+</head>
+<body>
+  <header id="wiki-header" class="wiki-header"></header>
+
+  <div class="wiki-shell">
+    <aside id="wiki-sidebar" class="wiki-sidebar" aria-label="Wiki navigation"></aside>
+
+    <main class="wiki-content">
+      <section class="hero-card">
+        <span class="hero-eyebrow">Start Here • Setup Guide</span>
+        <h1>Setup &amp; Permissions</h1>
+        <p class="lead">
+          Allagí enforces real software lockouts strictly on your device — no root access, no cloud account,
+          and no external server. You can open <strong>Settings → Device Setup</strong> anytime to review or
+          complete permissions.
+        </p>
+      </section>
+
+      <div class="callout callout-info">
+        <div class="callout-title">Note on Accountability Lock</div>
+        <p>
+          If <strong>Accountability Lock</strong> is enabled, opening <strong>Device Setup</strong> requires
+          your Accountability Password and automatically re-locks the moment you exit the screen.
+        </p>
+      </div>
+
+      <h2 id="accessibility">Accessibility Service (Required)</h2>
+      <p>
+        <span class="pill pill-blue">Required</span>
+        Android requires an Accessibility Service so Allagí can detect which app is currently on screen,
+        enforce full-screen Allowlist locks, close Blocklisted apps, and optionally guard Android System Settings.
+      </p>
+      <ol>
+        <li>Open <strong>Allagí</strong> and tap the setup prompt on the <strong>Lock</strong> or <strong>Schedules</strong> tab (or go to <strong>Settings → Device Setup</strong>).</li>
+        <li>Tap <strong>Accessibility Service</strong> to open Android's system accessibility settings.</li>
+        <li>Select <strong>Installed apps</strong> / <strong>Downloaded apps</strong> → <strong>Allagí</strong>.</li>
+        <li>Toggle the service <strong>On</strong> and confirm Android's permission prompt.</li>
+      </ol>
+      <div class="callout callout-tip">
+        <div class="callout-title">Android 13+ "Restricted Setting" notice</div>
+        <p>
+          If you installed Allagí from an APK outside Google Play and Android grays out the Accessibility toggle,
+          open Android <strong>Settings → Apps → Allagí</strong>, tap the three-dot menu (<strong>⋮</strong>) in the
+          top-right corner, and choose <strong>Allow restricted settings</strong>. Return to Accessibility and toggle it on.
+        </p>
+      </div>
+
+      <h2 id="device-admin">Device Admin (Optional)</h2>
+      <p>
+        <span class="pill pill-green">Recommended</span>
+        Enabling Device Admin allows Allagí to lock your screen immediately using Android's
+        <code>DevicePolicyManager.lockNow()</code> API and powers the <strong>Disable Face Unlock while locked</strong>
+        enforcement option (requiring your PIN, pattern, or password during Allowlist locks).
+      </p>
+      <ul>
+        <li>Device Admin is <strong>not</strong> required for basic Blocklist (Specific App Blocking) sessions.</li>
+        <li>During Blocklist-only sessions, Allagí intentionally keeps Fingerprint and Face Unlock working normally.</li>
+        <li>To uninstall Allagí later, deactivate Device Admin first from <strong>Device Setup</strong> or Android's <em>Device admin apps</em> screen.</li>
+      </ul>
+
+      <h2 id="usage-access">Usage Access &amp; Screen Time</h2>
+      <p>
+        <span class="pill pill-amber">Optional</span>
+        Usage Access lets Allagí read Android's local <code>UsageStatsManager</code> events to power:
+      </p>
+      <ul>
+        <li><strong>Event-accurate Screen Time &amp; Apps</strong> breakdowns inside the <strong>Stats</strong> tab (including Allagí itself).</li>
+        <li><strong>Before-vs-After</strong> daily usage comparisons and 7-day / 30-day totals.</li>
+        <li><strong>Most Used</strong> sorting inside the Notification Drawer and app picker.</li>
+      </ul>
+      <p>
+        All usage stats remain 100% local on your phone and are never uploaded anywhere.
+      </p>
+
+      <h2 id="optional-permissions">Notifications, Overlay &amp; Battery</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Permission / Setting</th>
+              <th>What It Enables</th>
+              <th>Default / Recommendation</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Notifications</strong></td>
+              <td>Shows the ongoing lock status notification, lets you open the Allowed Apps Notification Drawer during Allowlist locks, and delivers optional pre-schedule reminders.</td>
+              <td><span class="pill pill-green">Recommended</span></td>
+            </tr>
+            <tr>
+              <td><strong>Display Over Other Apps</strong></td>
+              <td>Allows the optional draggable <strong>Floating Drawer Button</strong> overlay during Allowlist locks (and reliable popup presentation).</td>
+              <td>Only needed if you turn on the Floating Drawer Button in <em>Cosmetics</em>.</td>
+            </tr>
+            <tr>
+              <td><strong>Exact Alarms &amp; Reminders</strong></td>
+              <td>Triggers scheduled locks and end-of-lock releases at the exact minute configured.</td>
+              <td><span class="pill pill-green">Recommended</span></td>
+            </tr>
+            <tr>
+              <td><strong>Unrestricted Battery</strong></td>
+              <td>Stops Android / OEM battery savers from sleeping Allagí's Accessibility Service or delaying overnight schedules.</td>
+              <td><span class="pill pill-green">Recommended</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="first-lock">First-Lock Safety Review &amp; Tutorial</h2>
+      <p>
+        The very first time you start a <strong>Lock Now</strong> session or enable a <strong>Schedule</strong>,
+        Allagí displays a mandatory <strong>First-Lock Safety Review</strong> dialog summarizing:
+      </p>
+      <ul>
+        <li>How many apps are currently in your active Allowlist (plus a separate Zero Allowed Apps confirmation if empty).</li>
+        <li>Whether <strong>Pre-Allowed Emergency Calls &amp; Keyboards</strong> is enabled (<strong>On</strong> by default).</li>
+        <li>Your active enforcement rules and whether a <strong>Deactivation Password</strong> is configured.</li>
+      </ul>
+      <p>
+        Want to walk through the app overview again? Open <strong>Settings → Replay Tutorial</strong> at any time.
+      </p>
+
+      <div class="callout callout-warn">
+        <div class="callout-title">OEM battery management tips</div>
+        <p>
+          Devices from Samsung, OnePlus, Xiaomi, Oppo, and Vivo may aggressively stop background Accessibility
+          services. Set Allagí's battery mode to <strong>Unrestricted</strong> and disable "Pause app activity if unused"
+          in Android App Info for reliable overnight and multi-day schedules.
+        </p>
+      </div>
+    </main>
+
+    <aside id="wiki-toc" class="wiki-toc" aria-label="Table of contents"></aside>
+  </div>
+</body>
+</html>

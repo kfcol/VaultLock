@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Locks, Schedules &amp; Lists — Allagí Wiki</title>
+  <meta name="description" content="Complete guide to Lock Now, Multi-Day locks, Allowlists vs. Blocklists, recurring schedules, Notification Drawer, Floating Button, and Home Screen Widgets.">
+  <link rel="stylesheet" href="styles.css">
+  <script src="wiki.js" defer></script>
+</head>
+<body>
+  <header id="wiki-header" class="wiki-header"></header>
+
+  <div class="wiki-shell">
+    <aside id="wiki-sidebar" class="wiki-sidebar" aria-label="Wiki navigation"></aside>
+
+    <main class="wiki-content">
+      <section class="hero-card">
+        <span class="hero-eyebrow">Core Features • Lock Engine</span>
+        <h1>Locks, Schedules &amp; Lists</h1>
+        <p class="lead">
+          Allagí gives you two distinct ways to stay focused: full-screen <strong>Allowlist</strong> lockouts
+          and quiet <strong>Blocklist</strong> app blocking — available for both one-time <em>Lock Now</em>
+          sessions and recurring <em>Schedules</em>.
+        </p>
+      </section>
+
+      <h2 id="lock-now">Lock Now (One-Time Locks)</h2>
+      <p>
+        Start an immediate focus session from the <strong>Lock</strong> tab without creating a recurring schedule.
+      </p>
+      <ul>
+        <li><strong>Quick Duration Presets:</strong> Choose from preset chips (such as 5m, 10m, 15m, 30m, 45m, 1h, 2h, 8h — customizable in Settings).</li>
+        <li><strong>Custom Duration:</strong> Tap <strong>Custom</strong> (or tap the duration readout directly) to type an exact number of hours and minutes.</li>
+        <li><strong>Pre-Lock Countdown Delay:</strong> Configurable from <strong>0s to 30s</strong> (defaults to <strong>10s</strong>) so you have a brief window to cancel an accidental tap before the lock begins.</li>
+        <li><strong>Extend Active Lock:</strong> While a session is running, add extra time immediately with <strong>+15m</strong>, <strong>+1h</strong>, or <strong>+1d</strong> (if Multi-Day is enabled).</li>
+        <li><strong>List Selector &amp; Preview:</strong> Pick any existing Allowlist or Blocklist right on the Lock tab, create a new list inline, or preview the selected Allowlist's drawer layout before locking.</li>
+      </ul>
+
+      <h2 id="multi-day">Multi-Day Locks (Extended Duration)</h2>
+      <p>
+        By default, Allagí enforces a <strong>24-hour safety cap</strong> on both one-time locks and schedules.
+        To lock for longer periods:
+      </p>
+      <ol>
+        <li>Open <strong>Settings → Advanced Settings</strong>.</li>
+        <li>Toggle on <strong>Allow multi-day locks (over 24 hours)</strong>.</li>
+      </ol>
+      <ul>
+        <li>Unlocks <strong>Days</strong> directly inside the Lock Now <em>Custom</em> picker (up to <strong>30 days</strong>).</li>
+        <li>Unlocks multi-day schedule spans (<strong>+1d to +29d</strong>) inside the Schedule Editor.</li>
+        <li>Turning Multi-Day Locks back <strong>off</strong> safely reverts any multi-day Quick Lock selection to <strong>30m</strong> and pauses/grays out existing multi-day schedules (tapping one prompts you to re-enable multi-day support).</li>
+      </ul>
+
+      <h2 id="lists">Allowlists vs. Blocklists</h2>
+      <p>
+        Manage all named lists on the <strong>Lists</strong> tab. Tap <strong>+</strong> to create a new list,
+        switch its mode between Allowlist and Blocklist, or tap the <strong>star</strong> to set your <strong>Default</strong> list.
+        You can also open the in-app <strong>List Types</strong> help guide directly from the Lists screen.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Property</th>
+              <th><span class="pill pill-green">Allowlist</span> Full Lockout</th>
+              <th><span class="pill pill-red">Blocklist</span> Specific App Blocking</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Phone screen</strong></td>
+              <td>Locked down; screen locks automatically when you exit an allowed app.</td>
+              <td>Stays unlocked and usable normally.</td>
+            </tr>
+            <tr>
+              <td><strong>Which apps work</strong></td>
+              <td>Only apps you added to the list (plus Emergency Calls &amp; Keyboards if enabled).</td>
+              <td>Every app works <em>except</em> the apps listed as blocked.</td>
+            </tr>
+            <tr>
+              <td><strong>When a blocked app opens</strong></td>
+              <td>Screen immediately returns to lock state.</td>
+              <td>Navigates Home and silently closes the blocked app in the background; shows either a <strong>Fullscreen Popup</strong> (default, excluded from Recents) or simply <strong>Returns to Home Screen</strong>.</td>
+            </tr>
+            <tr>
+              <td><strong>Biometrics</strong></td>
+              <td>Optional <em>Disable Face Unlock while locked</em> (PIN/pattern required).</td>
+              <td>Fingerprint &amp; Face Unlock remain available normally.</td>
+            </tr>
+            <tr>
+              <td><strong>Floating Drawer Button</strong></td>
+              <td>Available if enabled in <em>Cosmetics</em>.</td>
+              <td>Automatically hidden (not needed since phone is unlocked).</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout callout-warn">
+        <div class="callout-title">Zero Allowed Apps safety check</div>
+        <p>
+          Starting an Allowlist lock with <strong>0</strong> chosen apps shows a confirmation warning (ignoring
+          pre-allowed exemptions) and calls out whether <em>Emergency Calls &amp; Keyboards</em> is off. You can
+          control this prompt via its "Do not show again" checkbox or in Advanced Settings.
+        </p>
+      </div>
+
+      <h2 id="schedules">Schedules &amp; Concurrent Handover</h2>
+      <p>
+        Create recurring focus windows on the <strong>Schedules</strong> tab (new schedules default to the name
+        <code>Schedule</code> with automatic numbering like <code>Schedule (2)</code> for duplicates).
+      </p>
+      <ul>
+        <li><strong>Days &amp; Spans:</strong> Pick any combination of weekdays, overnight windows, or multi-day spans (+1d to +29d when enabled).</li>
+        <li><strong>Per-Schedule App Profile:</strong> Link each schedule to a specific Allowlist/Blocklist, or leave it on <em>Default</em> so it inherits your starred list.</li>
+        <li><strong>Pre-Schedule Reminders:</strong> Off by default on new schedules; enable to receive a heads-up notification before a schedule starts.</li>
+        <li><strong>Wait to Lock Until App Closes:</strong> Optional toggle in <em>Advanced Settings</em> (off by default). When enabled, turning on a schedule whose window is already active keeps Allagí open until you leave or close it so you can finish adjusting settings.</li>
+        <li><strong>Active Schedule Protection:</strong> Active schedules cannot be deleted while running — turn them off first (confirming the delete dialog afterward). Disabling an active schedule requires your Deactivation Password if configured (or Accountability Password for tagged schedules).</li>
+        <li><strong>Lock Now ↔ Schedule Handover:</strong> When a <em>Lock Now</em> session expires while a <em>Schedule</em> is actively overlapping (even transitioning from a Blocklist to an Allowlist), Allagí seamlessly hands over enforcement without dropping coverage.</li>
+      </ul>
+
+      <h2 id="drawer">Notification Drawer &amp; Floating Button</h2>
+      <p>
+        During an <strong>Allowlist</strong> lockout, open your allowed apps without unlocking the entire phone:
+      </p>
+      <ul>
+        <li><strong>Ongoing Notification:</strong> Tap the Allagí lock notification to open your <strong>Allowed Apps Drawer</strong>. A brief launch grace pause prevents screen flicker when opening apps.</li>
+        <li><strong>Floating Drawer Button:</strong> <strong>Off by default</strong> under <strong>Settings → Cosmetics → Notification Drawer</strong>. When enabled, a draggable floating button appears during Allowlist locks. Drag it onto the bottom <strong>×</strong> target (or toggle it inside the drawer) to hide it temporarily until the next lock or schedule.</li>
+        <li><strong>Per-List Drawer Layouts:</strong> Every Allowlist maintains its own folders, ordering, and hidden apps. Tap <strong>Edit Drawer Layout</strong> inside an allowlist editor or <strong>Preview Drawer</strong> to test it before locking.</li>
+      </ul>
+
+      <h2 id="widgets">Home Screen Widgets &amp; Quick Tile</h2>
+      <p>
+        Start focus locks without opening the full app:
+      </p>
+      <ul>
+        <li><strong>Android Quick Settings Tile:</strong> Pull down your phone's notification shade, edit tiles, and add <strong>Allagí</strong>.</li>
+        <li><strong>1×1 Compact Widget:</strong> Single-icon launcher for your chosen preset duration or quick popup menu.</li>
+        <li><strong>3×1 Bar Widget:</strong> Wide status/action bar displaying lock state and quick-start presets.</li>
+      </ul>
+      <p>
+        Configure widget tap behavior (instant preset vs. popup menu) under <strong>Settings → Cosmetics</strong>.
+      </p>
+    </main>
+
+    <aside id="wiki-toc" class="wiki-toc" aria-label="Table of contents"></aside>
+  </div>
+</body>
+</html>

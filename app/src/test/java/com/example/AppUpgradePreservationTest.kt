@@ -91,6 +91,7 @@ class AppUpgradePreservationTest {
             VaultLockDatabase.MIGRATION_6_7,
             VaultLockDatabase.MIGRATION_7_8,
             VaultLockDatabase.MIGRATION_8_9,
+            VaultLockDatabase.MIGRATION_9_10,
           )
           .allowMainThreadQueries()
           .build()
@@ -112,6 +113,7 @@ class AppUpgradePreservationTest {
         assertEquals(0, schedules.first().extraDays)
         assertTrue(schedules.first().enabledSinceMillis > 0L)
         assertFalse(schedules.first().isBlocklistMode)
+        assertFalse(schedules.first().requireAccountabilityPassword)
         assertEquals(migratedList.id, schedules.first().appListId)
       } finally {
         migratedDb.close()
@@ -261,6 +263,7 @@ class AppUpgradePreservationTest {
             VaultLockDatabase.MIGRATION_6_7,
             VaultLockDatabase.MIGRATION_7_8,
             VaultLockDatabase.MIGRATION_8_9,
+            VaultLockDatabase.MIGRATION_9_10,
           )
           .allowMainThreadQueries()
           .build()

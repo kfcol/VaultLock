@@ -9,9 +9,14 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +26,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,6 +43,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Timer
@@ -58,10 +66,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,6 +93,7 @@ import com.example.domain.formatDurationHuman
 import com.example.service.VaultLockTileService
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AdaptiveButtonRow
+import com.example.ui.components.BackToTopButton
 import com.example.ui.components.CustomThemeEditorDialog
 import com.example.ui.components.PaletteMiniDots
 import com.example.ui.components.SingleLineFitText
@@ -99,6 +111,7 @@ import com.example.ui.theme.WarmBedtimeBg
 import com.example.ui.widget.CompactLockWidgetProvider
 import com.example.ui.widget.WideLockWidgetProvider
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -139,7 +152,16 @@ fun CosmeticsSettingsScreen(
   var showAddPresetDialog by remember { mutableStateOf(false) }
   var showCustomThemeEditor by remember { mutableStateOf(false) }
   var modifiedSettings by remember { mutableStateOf(false) }
+  var drawerSectionExpanded by rememberSaveable { mutableStateOf(true) }
+  var themeSectionExpanded by rememberSaveable { mutableStateOf(true) }
   val listState = rememberLazyListState()
+  val coroutineScope = rememberCoroutineScope()
+  val showBackToTop by remember {
+    derivedStateOf {
+      listState.firstVisibleItemIndex >= 2 ||
+        (listState.firstVisibleItemIndex >= 1 && listState.firstVisibleItemScrollOffset > 180)
+    }
+  }
   var highlightedId by remember { mutableStateOf<String?>(null) }
 
   val handleBack = {
@@ -162,6 +184,11 @@ fun CosmeticsSettingsScreen(
           "quick_lock_presets" -> 4
           else -> -1
         }
+      if (scrollTo == "drawer_layout" || scrollTo == "floating_drawer_button") {
+        drawerSectionExpanded = true
+      } else if (scrollTo == "app_theme") {
+        themeSectionExpanded = true
+      }
       if (cardIndex >= 0) {
         val scrollOffset = if (scrollTo == "floating_drawer_button") 160 else 0
         listState.animateScrollToItem(cardIndex, scrollOffset)
@@ -234,83 +261,124 @@ fun CosmeticsSettingsScreen(
         ) {
           Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
             Row(
-              modifier = Modifier.fillMaxWidth(),
+              modifier =
+                Modifier.fillMaxWidth()
+                  .defaultMinSize(minHeight = 48.dp)
+                  .clip(RoundedCornerShape(10.dp))
+                  .clickable { drawerSectionExpanded = !drawerSectionExpanded }
+                  .padding(horizontal = 4.dp, vertical = 4.dp)
+                  .testTag("cosmetics_drawer_section_toggle"),
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
               ) {
                 Icon(
                   imageVector = Icons.Filled.Tune,
                   contentDescription = null,
                   tint = MaterialTheme.colorScheme.primary,
                 )
-                Text(
-                  text = "Notification Drawer Layout",
-                  style = MaterialTheme.typography.titleMedium,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                  Text(
+                    text = "Notification Drawer Layout",
+                    style = MaterialTheme.typography.titleMedium,
+                  )
+                  if (!drawerSectionExpanded) {
+                    Text(
+                      text =
+                        "Sort: ${sortMode.displayLabel} • Floating button ${if (uiState.preferences.floatingDrawerButtonEnabled) "on" else "off"}",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
               }
 
-              StatusPill(
-                text =
-                  if (allowlistCount > 0) "$allowlistCount ${if (allowlistCount == 1) "PROFILE" else "PROFILES"}"
-                  else sortMode.displayLabel.uppercase(),
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-              )
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                StatusPill(
+                  text =
+                    if (allowlistCount > 0) "$allowlistCount ${if (allowlistCount == 1) "PROFILE" else "PROFILES"}"
+                    else sortMode.displayLabel.uppercase(),
+                  containerColor = MaterialTheme.colorScheme.primaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                Icon(
+                  imageVector =
+                    if (drawerSectionExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                  contentDescription =
+                    if (drawerSectionExpanded) "Collapse Notification Drawer Layout"
+                    else "Expand Notification Drawer Layout",
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
             }
 
-            SettingsToggleRow(
-              title = "Default sort by most used",
-              subtitle =
-                "Fallback ranking when no per-allowlist layout profile is active. Configure each allowlist individually below.",
-              checked = sortMode == DrawerSortMode.MOST_USED,
-              testTag = "settings_auto_sort_drawer_switch",
-              onCheckedChange = { enabled ->
-                modifiedSettings = true
-                onSetDrawerSortMode(if (enabled) DrawerSortMode.MOST_USED else DrawerSortMode.CUSTOM)
-              },
-            )
-
-            Text(
-              text =
-                "$allowlistCount allowlist ${if (allowlistCount == 1) "profile" else "profiles"} • $folderCount ${if (folderCount == 1) "folder" else "folders"} ($hiddenFolderCount hidden) • $hiddenAppCount hidden ${if (hiddenAppCount == 1) "app" else "apps"}",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            FilledTonalButton(
-              onClick = onOpenDrawerOrganizer,
-              shape = RoundedCornerShape(12.dp),
-              modifier = Modifier.fillMaxWidth().testTag("open_drawer_organizer_button"),
+            AnimatedVisibility(
+              visible = drawerSectionExpanded,
+              enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+              exit = shrinkVertically(tween(200)) + fadeOut(tween(140)),
             ) {
-              Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.size(8.dp))
-              SingleLineFitText(text = "Customize Per-Allowlist Layouts & Preview")
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                SettingsToggleRow(
+                  title = "Default sort by most used",
+                  subtitle =
+                    "Fallback ranking when no per-allowlist layout profile is active. Configure each allowlist individually below.",
+                  checked = sortMode == DrawerSortMode.MOST_USED,
+                  testTag = "settings_auto_sort_drawer_switch",
+                  onCheckedChange = { enabled ->
+                    modifiedSettings = true
+                    onSetDrawerSortMode(
+                      if (enabled) DrawerSortMode.MOST_USED else DrawerSortMode.CUSTOM
+                    )
+                  },
+                )
+
+                Text(
+                  text =
+                    "$allowlistCount allowlist ${if (allowlistCount == 1) "profile" else "profiles"} • $folderCount ${if (folderCount == 1) "folder" else "folders"} ($hiddenFolderCount hidden) • $hiddenAppCount hidden ${if (hiddenAppCount == 1) "app" else "apps"}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                FilledTonalButton(
+                  onClick = onOpenDrawerOrganizer,
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.fillMaxWidth().testTag("open_drawer_organizer_button"),
+                ) {
+                  Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(Modifier.size(8.dp))
+                  SingleLineFitText(text = "Customize Per-Allowlist Layouts & Preview")
+                }
+
+                HorizontalDivider(
+                  color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                )
+
+                SettingsToggleRow(
+                  title = "Floating Drawer Button",
+                  subtitle =
+                    "Off by default. Shows a draggable floating Allowed Apps button during allowlist locks (hidden on blocklists). Drag to × or use the drawer switch to hide temporarily until your next lock or schedule.",
+                  checked = uiState.preferences.floatingDrawerButtonEnabled,
+                  testTag = "toggle_floating_drawer_button",
+                  highlight = highlightedId == "floating_drawer_button",
+                  onCheckedChange = { enabled ->
+                    modifiedSettings = true
+                    onSetFloatingDrawerButtonEnabled(enabled)
+                  },
+                )
+              }
             }
-
-            HorizontalDivider(
-              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-            )
-
-            SettingsToggleRow(
-              title = "Floating Drawer Button",
-              subtitle =
-                "Off by default. Shows a draggable floating Allowed Apps button during allowlist locks (hidden on blocklists). Drag to × or use the drawer switch to hide temporarily until your next lock or schedule.",
-              checked = uiState.preferences.floatingDrawerButtonEnabled,
-              testTag = "toggle_floating_drawer_button",
-              highlight = highlightedId == "floating_drawer_button",
-              onCheckedChange = { enabled ->
-                modifiedSettings = true
-                onSetFloatingDrawerButtonEnabled(enabled)
-              },
-            )
           }
         }
       }
@@ -334,39 +402,79 @@ fun CosmeticsSettingsScreen(
         ) {
           Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
             Row(
-              modifier = Modifier.fillMaxWidth(),
+              modifier =
+                Modifier.fillMaxWidth()
+                  .defaultMinSize(minHeight = 48.dp)
+                  .clip(RoundedCornerShape(10.dp))
+                  .clickable { themeSectionExpanded = !themeSectionExpanded }
+                  .padding(horizontal = 4.dp, vertical = 4.dp)
+                  .testTag("cosmetics_theme_section_toggle"),
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
               ) {
                 Icon(
                   imageVector = Icons.Filled.Palette,
                   contentDescription = null,
                   tint = MaterialTheme.colorScheme.primary,
                 )
-                Text(
-                  text = "App Theme",
-                  style = MaterialTheme.typography.titleMedium,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                  Text(
+                    text = "App Theme",
+                    style = MaterialTheme.typography.titleMedium,
+                  )
+                  if (!themeSectionExpanded) {
+                    Text(
+                      text =
+                        if (followSystemTheme) {
+                          "Following system (${if (systemInDark) "Dark" else "Light"})"
+                        } else {
+                          "${appTheme.displayLabel} • ${appTheme.subtitle}"
+                        },
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
               }
 
-              StatusPill(
-                text =
-                  if (followSystemTheme) "AUTO (${if (systemInDark) "DARK" else "LIGHT"})"
-                  else appTheme.displayLabel.uppercase(),
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-              )
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                StatusPill(
+                  text =
+                    if (followSystemTheme) "AUTO (${if (systemInDark) "DARK" else "LIGHT"})"
+                    else appTheme.displayLabel.uppercase(),
+                  containerColor = MaterialTheme.colorScheme.primaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                Icon(
+                  imageVector =
+                    if (themeSectionExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                  contentDescription =
+                    if (themeSectionExpanded) "Collapse App Theme" else "Expand App Theme",
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
             }
 
-            SettingsToggleRow(
+            AnimatedVisibility(
+              visible = themeSectionExpanded,
+              enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+              exit = shrinkVertically(tween(200)) + fadeOut(tween(140)),
+            ) {
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                SettingsToggleRow(
               title = "Auto-switch Light / Dark",
               subtitle =
                 if (followSystemTheme) {
@@ -529,6 +637,8 @@ fun CosmeticsSettingsScreen(
                     SingleLineFitText(text = "Edit Colors")
                   }
                 }
+              }
+            }
               }
             }
           }
@@ -761,8 +871,14 @@ fun CosmeticsSettingsScreen(
         }
       }
 
-      item(key = "bottom_spacer", contentType = "bottom_spacer") { Spacer(Modifier.height(16.dp)) }
+      item(key = "bottom_spacer", contentType = "bottom_spacer") { Spacer(Modifier.height(52.dp)) }
     }
+
+    BackToTopButton(
+      visible = showBackToTop,
+      onClick = { coroutineScope.launch { listState.animateScrollToItem(0) } },
+      modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
+    )
   }
 
   if (showAddPresetDialog) {

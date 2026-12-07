@@ -81,8 +81,10 @@ import com.example.data.AppListEntity
 import com.example.data.DrawerFolderEntity
 import com.example.data.DrawerSortMode
 import com.example.data.InstalledAppInfo
+import com.example.domain.AccountabilityLockPolicy
 import com.example.domain.DrawerOrganizer
 import com.example.domain.DrawerTopItem
+import com.example.domain.RequiredPasswordKind
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.AppIconThumbnail
@@ -1323,9 +1325,20 @@ fun DrawerOrganizerScreen(
   }
 
   if (showEditListAppsDialog) {
-    val isEnforcing =
-      uiState.activeLockState.isAnyLockActive && uiState.activeLockState.activeListId == selectedList.id
-    val hasPassword = uiState.preferences.hasDeactivationPassword
+    val listKind =
+      AccountabilityLockPolicy.requiredPasswordForAppListMutation(
+        prefs = uiState.preferences,
+        listId = selectedList.id,
+        schedules = uiState.schedules,
+        activeState = uiState.activeLockState,
+        activeScheduleIds = uiState.activeScheduleIds,
+      )
+    val isProtectedBySchedule =
+      AccountabilityLockPolicy.isAppListProtectedBySchedule(
+        prefs = uiState.preferences,
+        listId = selectedList.id,
+        schedules = uiState.schedules,
+      )
     AppListEditorDialog(
       initialList = selectedList,
       initialPackages = allowedPackages,
@@ -1334,14 +1347,35 @@ fun DrawerOrganizerScreen(
       installedApps = uiState.installedApps,
       alwaysAllowedPackages = uiState.alwaysAllowedPackages,
       guardAndroidSettings = uiState.preferences.guardAndroidSettings,
-      requiresPasswordToSave = isEnforcing && hasPassword,
+      requiresPasswordToSave = listKind != RequiredPasswordKind.NONE,
       usageMillisByPackage = uiState.appUsageMillisByPackage,
       drawerAppConfigs = uiState.drawerAppConfigs,
       hasUsageAccess = uiState.systemStatus.isUsageAccessGranted,
       onDismiss = { showEditListAppsDialog = false },
       onSave = { name, isBlocklistMode, packages, setAsDefault ->
         showEditListAppsDialog = false
-        if (isEnforcing && hasPassword) {
+        val defaultChangeKind =
+          if (setAsDefault != (uiState.defaultAppList?.id == selectedList.id)) {
+            AccountabilityLockPolicy.requiredPasswordForSetDefaultAppList(
+              prefs = uiState.preferences,
+              schedules = uiState.schedules,
+              activeState = uiState.activeLockState,
+              activeScheduleIds = uiState.activeScheduleIds,
+            )
+          } else {
+            RequiredPasswordKind.NONE
+          }
+        val effectiveKind =
+          when {
+            listKind == RequiredPasswordKind.ACCOUNTABILITY ||
+              defaultChangeKind == RequiredPasswordKind.ACCOUNTABILITY ->
+              RequiredPasswordKind.ACCOUNTABILITY
+            listKind == RequiredPasswordKind.DEACTIVATION ||
+              defaultChangeKind == RequiredPasswordKind.DEACTIVATION ->
+              RequiredPasswordKind.DEACTIVATION
+            else -> RequiredPasswordKind.NONE
+          }
+        if (effectiveKind != RequiredPasswordKind.NONE) {
           passwordError = null
           pendingPasswordListSave =
             ListUpdatePayload(
@@ -1350,6 +1384,10 @@ fun DrawerOrganizerScreen(
               isBlocklistMode = isBlocklistMode,
               packages = packages,
               setAsDefault = setAsDefault,
+              isAccountability = effectiveKind == RequiredPasswordKind.ACCOUNTABILITY,
+              protectedBySchedule =
+                isProtectedBySchedule ||
+                  defaultChangeKind == RequiredPasswordKind.ACCOUNTABILITY,
             )
         } else {
           modifiedSettings = true
@@ -1368,12 +1406,19 @@ fun DrawerOrganizerScreen(
 
   val passwordPayload = pendingPasswordListSave
   if (passwordPayload != null) {
+    val isAcc = passwordPayload.isAccountability
+    val pwdPhrase = if (isAcc) "Accountability Password" else "deactivation password"
     VerifyPasswordDialog(
-      title = "Modify Active List",
+      title = if (passwordPayload.protectedBySchedule) "Modify Protected List" else "Modify Active List",
       subtitle =
-        "\"${passwordPayload.name}\" is currently enforcing an active lock. Enter your deactivation password to save changes.",
+        if (passwordPayload.protectedBySchedule) {
+          "\"${passwordPayload.name}\" is used by an enabled Accountability Lock schedule. Enter your Accountability Password to save changes."
+        } else {
+          "\"${passwordPayload.name}\" is currently enforcing an active lock. Enter your $pwdPhrase to save changes."
+        },
       confirmLabel = "Save List",
       isDestructive = true,
+      isAccountabilityPassword = isAcc,
       errorMessage = passwordError,
       isVerifying = isVerifying,
       onDismiss = {
@@ -1410,6 +1455,8 @@ private data class ListUpdatePayload(
   val isBlocklistMode: Boolean,
   val packages: Set<String>,
   val setAsDefault: Boolean,
+  val isAccountability: Boolean = false,
+  val protectedBySchedule: Boolean = false,
 )
 
 @Composable

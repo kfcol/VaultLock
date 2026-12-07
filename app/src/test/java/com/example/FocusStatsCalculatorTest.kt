@@ -513,4 +513,81 @@ class FocusStatsCalculatorTest {
     assertEquals(40 * 60_000L, agg.mergedTotalMillis)
     assertEquals(40 * 60_000L, agg.dailyTotalsMillis["2026-12-03"])
   }
+
+  @Test
+  fun `computeUsageFromEvents includes self app by default and omits user excluded packages`() {
+    val utc = java.util.TimeZone.getTimeZone("UTC")
+    val cal =
+      java.util.Calendar.getInstance(utc).apply {
+        set(2026, java.util.Calendar.DECEMBER, 6, 0, 0, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+      }
+    val dayStart = cal.timeInMillis
+    val dayEnd = dayStart + 24 * 60 * 60_000L
+    val selfPkg = "com.aistudio.vaultlock.kpxwrm"
+
+    val events =
+      listOf(
+        com.example.domain.UsageEventRecord(
+          packageName = selfPkg,
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_FOREGROUND,
+          timeStamp = dayStart + 5 * 60_000L,
+          className = "MainActivity",
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = selfPkg,
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_BACKGROUND,
+          timeStamp = dayStart + 15 * 60_000L,
+          className = "MainActivity",
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = selfPkg,
+          eventType = com.example.domain.UsageStatsTracker.EVENT_ACTIVITY_STOPPED,
+          timeStamp = dayStart + 15 * 60_000L,
+          className = "MainActivity",
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "com.chess",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_FOREGROUND,
+          timeStamp = dayStart + 15 * 60_000L,
+          className = "MainActivity",
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "com.chess",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_MOVE_TO_BACKGROUND,
+          timeStamp = dayStart + 35 * 60_000L,
+          className = "MainActivity",
+        ),
+        com.example.domain.UsageEventRecord(
+          packageName = "com.chess",
+          eventType = com.example.domain.UsageStatsTracker.EVENT_ACTIVITY_STOPPED,
+          timeStamp = dayStart + 35 * 60_000L,
+          className = "MainActivity",
+        ),
+      )
+
+    val allIncluded =
+      com.example.domain.UsageStatsTracker.computeUsageFromEvents(
+        events = events,
+        windowStart = dayStart,
+        windowEnd = dayEnd,
+        excludedPackages = setOf("android"),
+        timeZone = utc,
+      )
+    assertEquals(10 * 60_000L, allIncluded.packageUsageMillis[selfPkg])
+    assertEquals(20 * 60_000L, allIncluded.packageUsageMillis["com.chess"])
+    assertEquals(30 * 60_000L, allIncluded.mergedTotalMillis)
+
+    val chessExcluded =
+      com.example.domain.UsageStatsTracker.computeUsageFromEvents(
+        events = events,
+        windowStart = dayStart,
+        windowEnd = dayEnd,
+        excludedPackages = setOf("android", "com.chess"),
+        timeZone = utc,
+      )
+    assertEquals(10 * 60_000L, chessExcluded.packageUsageMillis[selfPkg])
+    assertEquals(null, chessExcluded.packageUsageMillis["com.chess"])
+    assertEquals(10 * 60_000L, chessExcluded.mergedTotalMillis)
+  }
 }

@@ -45,11 +45,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +62,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AllowlistScope
 import com.example.data.AppListEntity
+import com.example.domain.AccountabilityLockPolicy
+import com.example.domain.RequiredPasswordKind
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AppListEditorDialog
 import com.example.ui.components.BackToTopButton
@@ -70,15 +75,29 @@ import com.example.ui.components.VerifyPasswordDialog
 import kotlinx.coroutines.launch
 
 private sealed interface ListsPasswordGate {
+  val isAccountability: Boolean
+
   data class UpdateList(
     val listId: Long,
     val name: String,
     val isBlocklistMode: Boolean,
     val packages: Set<String>,
     val setAsDefault: Boolean,
+    override val isAccountability: Boolean,
+    val protectedBySchedule: Boolean,
   ) : ListsPasswordGate
 
-  data class DeleteList(val list: AppListEntity) : ListsPasswordGate
+  data class DeleteList(
+    val list: AppListEntity,
+    override val isAccountability: Boolean,
+    val protectedBySchedule: Boolean,
+  ) : ListsPasswordGate
+
+  data class SetDefaultList(
+    val listId: Long?,
+    val listName: String?,
+    override val isAccountability: Boolean,
+  ) : ListsPasswordGate
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -103,7 +122,12 @@ fun AllowlistScreen(
   ) -> Unit,
   onVerifyAndDeleteList: (listId: Long, password: String?, onResult: (String?) -> Unit) -> Unit,
   onSetDefaultList: (Long?) -> Unit,
+  onVerifyAndSetDefaultList: (Long?, String?, (String?) -> Unit) -> Unit = { id, _, cb ->
+    onSetDefaultList(id)
+    cb(null)
+  },
   onOpenDrawerOrganizer: (Long) -> Unit = {},
+  scrollResetToken: Int = 0,
   modifier: Modifier = Modifier,
 ) {
   var showCreateDialog by remember { mutableStateOf(false) }
@@ -137,6 +161,16 @@ fun AllowlistScreen(
   ) { innerPadding ->
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
+    var lastAppliedResetToken by rememberSaveable { mutableIntStateOf(scrollResetToken) }
+
+    LaunchedEffect(scrollResetToken) {
+      if (scrollResetToken != lastAppliedResetToken) {
+        lastAppliedResetToken = scrollResetToken
+        if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+          listState.scrollToItem(0)
+        }
+      }
+    }
     val showBackToTop by remember(uiState.appLists.size) {
       derivedStateOf {
         uiState.appLists.size >= 5 &&
@@ -331,6 +365,20 @@ fun AllowlistScreen(
                             dotColor = MaterialTheme.colorScheme.tertiary,
                           )
                         }
+                        if (
+                          AccountabilityLockPolicy.isAppListProtectedBySchedule(
+                            prefs = uiState.preferences,
+                            listId = list.id,
+                            schedules = uiState.schedules,
+                          )
+                        ) {
+                          StatusPill(
+                            text = "ACCOUNTABILITY",
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            dotColor = MaterialTheme.colorScheme.error,
+                          )
+                        }
                       }
                     }
                   }
@@ -373,9 +421,29 @@ fun AllowlistScreen(
                   horizontalArrangement = Arrangement.spacedBy(8.dp),
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
+                  val requestDefaultChange: (Long?, String?) -> Unit = { targetId, targetName ->
+                    val defaultKind =
+                      AccountabilityLockPolicy.requiredPasswordForSetDefaultAppList(
+                        prefs = uiState.preferences,
+                        schedules = uiState.schedules,
+                        activeState = uiState.activeLockState,
+                        activeScheduleIds = uiState.activeScheduleIds,
+                      )
+                    if (defaultKind != RequiredPasswordKind.NONE) {
+                      passwordError = null
+                      passwordGate =
+                        ListsPasswordGate.SetDefaultList(
+                          listId = targetId,
+                          listName = targetName,
+                          isAccountability = defaultKind == RequiredPasswordKind.ACCOUNTABILITY,
+                        )
+                    } else {
+                      onSetDefaultList(targetId)
+                    }
+                  }
                   if (isDefault) {
                     FilledTonalButton(
-                      onClick = { onSetDefaultList(null) },
+                      onClick = { requestDefaultChange(null, list.name) },
                       shape = RoundedCornerShape(12.dp),
                       modifier = Modifier.weight(1f).testTag("set_default_list_${list.id}"),
                     ) {
@@ -385,7 +453,7 @@ fun AllowlistScreen(
                     }
                   } else {
                     OutlinedButton(
-                      onClick = { onSetDefaultList(list.id) },
+                      onClick = { requestDefaultChange(list.id, list.name) },
                       shape = RoundedCornerShape(12.dp),
                       modifier = Modifier.weight(1f).testTag("set_default_list_${list.id}"),
                     ) {
@@ -458,8 +526,20 @@ fun AllowlistScreen(
 
   val targetEdit = editingList
   if (targetEdit != null) {
-    val isEnforcing =
-      uiState.activeLockState.isAnyLockActive && uiState.activeLockState.activeListId == targetEdit.id
+    val editKind =
+      AccountabilityLockPolicy.requiredPasswordForAppListMutation(
+        prefs = uiState.preferences,
+        listId = targetEdit.id,
+        schedules = uiState.schedules,
+        activeState = uiState.activeLockState,
+        activeScheduleIds = uiState.activeScheduleIds,
+      )
+    val isProtectedBySchedule =
+      AccountabilityLockPolicy.isAppListProtectedBySchedule(
+        prefs = uiState.preferences,
+        listId = targetEdit.id,
+        schedules = uiState.schedules,
+      )
     val initialPkgs =
       uiState.allowedPackagesByScope[AllowlistScope.listScopeKey(targetEdit.id)].orEmpty()
 
@@ -471,7 +551,7 @@ fun AllowlistScreen(
       installedApps = uiState.installedApps,
       alwaysAllowedPackages = uiState.alwaysAllowedPackages,
       guardAndroidSettings = uiState.preferences.guardAndroidSettings,
-      requiresPasswordToSave = isEnforcing && hasPassword,
+      requiresPasswordToSave = editKind != RequiredPasswordKind.NONE,
       usageMillisByPackage = uiState.appUsageMillisByPackage,
       drawerAppConfigs = uiState.drawerAppConfigs,
       hasUsageAccess = uiState.systemStatus.isUsageAccessGranted,
@@ -479,7 +559,28 @@ fun AllowlistScreen(
       onDismiss = { editingList = null },
       onSave = { name, isBlocklistMode, selectedPackages, setAsDefault ->
         editingList = null
-        if (isEnforcing && hasPassword) {
+        val defaultChangeKind =
+          if (setAsDefault != (uiState.defaultAppList?.id == targetEdit.id)) {
+            AccountabilityLockPolicy.requiredPasswordForSetDefaultAppList(
+              prefs = uiState.preferences,
+              schedules = uiState.schedules,
+              activeState = uiState.activeLockState,
+              activeScheduleIds = uiState.activeScheduleIds,
+            )
+          } else {
+            RequiredPasswordKind.NONE
+          }
+        val effectiveKind =
+          when {
+            editKind == RequiredPasswordKind.ACCOUNTABILITY ||
+              defaultChangeKind == RequiredPasswordKind.ACCOUNTABILITY ->
+              RequiredPasswordKind.ACCOUNTABILITY
+            editKind == RequiredPasswordKind.DEACTIVATION ||
+              defaultChangeKind == RequiredPasswordKind.DEACTIVATION ->
+              RequiredPasswordKind.DEACTIVATION
+            else -> RequiredPasswordKind.NONE
+          }
+        if (effectiveKind != RequiredPasswordKind.NONE) {
           passwordError = null
           passwordGate =
             ListsPasswordGate.UpdateList(
@@ -488,6 +589,10 @@ fun AllowlistScreen(
               isBlocklistMode = isBlocklistMode,
               packages = selectedPackages,
               setAsDefault = setAsDefault,
+              isAccountability = effectiveKind == RequiredPasswordKind.ACCOUNTABILITY,
+              protectedBySchedule =
+                isProtectedBySchedule ||
+                  defaultChangeKind == RequiredPasswordKind.ACCOUNTABILITY,
             )
         } else {
           onVerifyAndUpdateList(
@@ -506,8 +611,20 @@ fun AllowlistScreen(
   val deleteTarget = pendingDeleteConfirm
   if (deleteTarget != null) {
     val linkedScheduleCount = uiState.schedules.count { it.appListId == deleteTarget.id }
-    val isEnforcing =
-      uiState.activeLockState.isAnyLockActive && uiState.activeLockState.activeListId == deleteTarget.id
+    val deleteKind =
+      AccountabilityLockPolicy.requiredPasswordForAppListMutation(
+        prefs = uiState.preferences,
+        listId = deleteTarget.id,
+        schedules = uiState.schedules,
+        activeState = uiState.activeLockState,
+        activeScheduleIds = uiState.activeScheduleIds,
+      )
+    val isProtectedBySchedule =
+      AccountabilityLockPolicy.isAppListProtectedBySchedule(
+        prefs = uiState.preferences,
+        listId = deleteTarget.id,
+        schedules = uiState.schedules,
+      )
     AlertDialog(
       onDismissRequest = { pendingDeleteConfirm = null },
       title = { Text("Delete \"${deleteTarget.name}\"?") },
@@ -524,6 +641,9 @@ fun AllowlistScreen(
               if (uiState.defaultAppList?.id == deleteTarget.id) {
                 append(" Another remaining list (if any) will become your fallback.")
               }
+              if (isProtectedBySchedule) {
+                append(" Because an enabled Accountability Lock schedule uses this list, your Accountability Password is required.")
+              }
             }
         )
       },
@@ -531,9 +651,14 @@ fun AllowlistScreen(
         Button(
           onClick = {
             pendingDeleteConfirm = null
-            if (isEnforcing && hasPassword) {
+            if (deleteKind != RequiredPasswordKind.NONE) {
               passwordError = null
-              passwordGate = ListsPasswordGate.DeleteList(deleteTarget)
+              passwordGate =
+                ListsPasswordGate.DeleteList(
+                  list = deleteTarget,
+                  isAccountability = deleteKind == RequiredPasswordKind.ACCOUNTABILITY,
+                  protectedBySchedule = isProtectedBySchedule,
+                )
             } else {
               onVerifyAndDeleteList(deleteTarget.id, null) {}
             }
@@ -556,19 +681,39 @@ fun AllowlistScreen(
 
   val gate = passwordGate
   if (gate != null) {
+    val isAcc = gate.isAccountability
+    val pwdPhrase = if (isAcc) "Accountability Password" else "deactivation password"
     val (title, subtitle, confirmLabel) =
       when (gate) {
         is ListsPasswordGate.UpdateList ->
           Triple(
-            "Modify Active List",
-            "\"${gate.name}\" is currently enforcing an active lock. Enter your deactivation password to save changes.",
+            if (gate.protectedBySchedule) "Modify Protected List" else "Modify Active List",
+            if (gate.protectedBySchedule) {
+              "\"${gate.name}\" is used by an enabled Accountability Lock schedule. Enter your Accountability Password to save changes."
+            } else {
+              "\"${gate.name}\" is currently enforcing an active lock. Enter your $pwdPhrase to save changes."
+            },
             "Save List",
           )
         is ListsPasswordGate.DeleteList ->
           Triple(
-            "Delete Active List",
-            "\"${gate.list.name}\" is currently enforcing an active lock. Enter your deactivation password to delete it.",
+            if (gate.protectedBySchedule) "Delete Protected List" else "Delete Active List",
+            if (gate.protectedBySchedule) {
+              "\"${gate.list.name}\" is used by an enabled Accountability Lock schedule. Enter your Accountability Password to delete it."
+            } else {
+              "\"${gate.list.name}\" is currently enforcing an active lock. Enter your $pwdPhrase to delete it."
+            },
             "Delete",
+          )
+        is ListsPasswordGate.SetDefaultList ->
+          Triple(
+            if (gate.listId == null) "Clear Default List" else "Change Default List",
+            if (isAcc) {
+              "An enabled Accountability Lock schedule inherits your Default List. Enter your Accountability Password to update it."
+            } else {
+              "An active schedule inherits your Default List. Enter your deactivation password to update it."
+            },
+            if (gate.listId == null) "Clear Default" else "Set Default",
           )
       }
 
@@ -576,7 +721,8 @@ fun AllowlistScreen(
       title = title,
       subtitle = subtitle,
       confirmLabel = confirmLabel,
-      isDestructive = gate is ListsPasswordGate.DeleteList,
+      isDestructive = gate is ListsPasswordGate.DeleteList || gate is ListsPasswordGate.SetDefaultList,
+      isAccountabilityPassword = isAcc,
       errorMessage = passwordError,
       isVerifying = isVerifying,
       onDismiss = {
@@ -607,6 +753,8 @@ fun AllowlistScreen(
             )
           is ListsPasswordGate.DeleteList ->
             onVerifyAndDeleteList(gate.list.id, candidate, callback)
+          is ListsPasswordGate.SetDefaultList ->
+            onVerifyAndSetDefaultList(gate.listId, candidate, callback)
         }
       },
     )

@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Allagí Wiki — True Software Lockout for Android</title>
+  <meta name="description" content="Official documentation and user guide for Allagí, the 100% offline Android focus lockout app.">
+  <link rel="stylesheet" href="styles.css">
+  <script src="wiki.js" defer></script>
+</head>
+<body>
+  <header id="wiki-header" class="wiki-header"></header>
+
+  <div class="wiki-shell">
+    <aside id="wiki-sidebar" class="wiki-sidebar" aria-label="Wiki navigation"></aside>
+
+    <main class="wiki-content">
+      <section class="hero-card">
+        <span class="hero-eyebrow">Android Focus &amp; Lockout • v2.0.0</span>
+        <h1>Allagí — True Software Lockout</h1>
+        <p class="lead">
+          Allagí is a 100% offline Android application for locking down your phone during bedtime,
+          deep work, or study sessions — featuring strict screen lockouts (Allowlists), quiet app
+          blocking (Blocklists), recurring multi-day schedules, event-accurate screen time stats,
+          and high-strictness Accountability Lock.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="getting-started.html">Get Started →</a>
+          <a class="btn btn-secondary" href="accountability-lock.html">Accountability Lock Guide</a>
+          <a class="btn btn-secondary" href="changelog.html">What's New in v2.0.0</a>
+        </div>
+      </section>
+
+      <h2 id="explore">Explore the Wiki</h2>
+      <div class="card-grid">
+        <a class="wiki-card" href="getting-started.html">
+          <div class="wiki-card-title">
+            <span>Setup &amp; Permissions</span>
+            <span class="pill pill-blue">Start</span>
+          </div>
+          <p>Grant Accessibility, optional Device Admin, Usage Access, Notifications, and battery settings step by step.</p>
+        </a>
+
+        <a class="wiki-card" href="lock-modes.html">
+          <div class="wiki-card-title">
+            <span>Locks, Schedules &amp; Lists</span>
+            <span class="pill pill-green">Core</span>
+          </div>
+          <p>Learn the difference between Allowlists and Blocklists, multi-day locks, the Notification Drawer, and Widgets.</p>
+        </a>
+
+        <a class="wiki-card" href="accountability-lock.html">
+          <div class="wiki-card-title">
+            <span>Accountability Lock</span>
+            <span class="pill pill-red">v2.0.0</span>
+          </div>
+          <p>Separate salted PBKDF2 password, mutually exclusive App vs. Schedule modes, cooldown delays, and anti-bypass gates.</p>
+        </a>
+
+        <a class="wiki-card" href="customization-and-stats.html">
+          <div class="wiki-card-title">
+            <span>Themes, Stats &amp; Backups</span>
+            <span class="pill pill-amber">Polish</span>
+          </div>
+          <p>Custom 5-slot themes, per-list drawer folders, swipeable tabs, Screen Time filtering, and JSON backups.</p>
+        </a>
+
+        <a class="wiki-card" href="faq-and-privacy.html">
+          <div class="wiki-card-title">
+            <span>FAQ &amp; Privacy Policy</span>
+          </div>
+          <p>Answers on emergency calls, forgotten passwords, Face Unlock guard, and Allagí's zero-tracking offline model.</p>
+        </a>
+
+        <a class="wiki-card" href="changelog.html">
+          <div class="wiki-card-title">
+            <span>Change Log &amp; Versioning</span>
+          </div>
+          <p>Full release notes from Update 1 through v2.0.0 plus how Allagí assigns 0.0.0 version numbers.</p>
+        </a>
+      </div>
+
+      <h2 id="at-a-glance">How Allagí Works at a Glance</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Area</th>
+              <th>What It Does</th>
+              <th>Default State</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Allowlist (Full Lockout)</strong></td>
+              <td>Locks your phone screen and lets you open only chosen apps from the Notification Drawer or Floating Button.</td>
+              <td>Available via <strong>Lock</strong> &amp; <strong>Schedules</strong></td>
+            </tr>
+            <tr>
+              <td><strong>Blocklist (Specific Blocking)</strong></td>
+              <td>Keeps your phone unlocked normally while closing specifically blocked apps in the background.</td>
+              <td>Fullscreen Popup action</td>
+            </tr>
+            <tr>
+              <td><strong>Emergency &amp; Keyboards</strong></td>
+              <td>Pre-allows phone dialers, emergency calling, and enabled keyboards during strict locks.</td>
+              <td><span class="pill pill-green">On</span></td>
+            </tr>
+            <tr>
+              <td><strong>Deactivation Password</strong></td>
+              <td>Optional everyday code to stop active locks early and prevent casual toggles while a lock is running.</td>
+              <td>Off until configured</td>
+            </tr>
+            <tr>
+              <td><strong>Accountability Lock</strong></td>
+              <td>Separate partner-grade hashed password locking either the entire app or tagged schedules, plus Advanced Settings, Device Setup, and backup imports.</td>
+              <td>Off (full disclosure required)</td>
+            </tr>
+            <tr>
+              <td><strong>Data &amp; Privacy</strong></td>
+              <td>No accounts, no cloud sync, no ads, no analytics. Everything stays on your device.</td>
+              <td><span class="pill pill-blue">100% Offline</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="main-tabs">The Five Main Tabs</h2>
+      <p>
+        Allagí has five main screens that you can navigate by <strong>swiping sideways</strong> or tapping the
+        bottom bar (or side Navigation Rail on tablets/foldables). Whenever you switch to another tab, the previous
+        tab automatically resets back to the top so it always opens cleanly at its resting position.
+      </p>
+      <ul>
+        <li><strong>Lock</strong> — Start one-time <em>Lock Now</em> sessions, view active countdowns, extend active locks, and pick or preview your active app list.</li>
+        <li><strong>Schedules</strong> — Create recurring daily or multi-day lock windows with optional reminders and per-schedule Accountability Lock tags.</li>
+        <li><strong>Lists</strong> — Manage all named Allowlists (green badge) and Blocklists (red badge) in one place, and star a Default list.</li>
+        <li><strong>Stats</strong> — Track daily lock streaks, weekly focus charts, unbroken schedule milestones, and event-accurate Screen Time &amp; Apps usage (with an exclusion filter).</li>
+        <li><strong>Settings</strong> — Search any setting directly, open <em>Cosmetics</em>, <em>Advanced Settings</em>, <em>Backup &amp; Restore</em>, <em>Device Setup</em>, <em>Change Log</em>, <em>Tutorial</em>, and <em>Privacy &amp; Legal</em>.</li>
+      </ul>
+
+      <div class="callout callout-tip">
+        <div class="callout-title">Quick tip: Search this wiki anytime</div>
+        <p>Press <code>/</code> on your keyboard (or tap the search bar above) to jump straight to any setting, feature, or troubleshooting topic.</p>
+      </div>
+    </main>
+
+    <aside id="wiki-toc" class="wiki-toc" aria-label="Table of contents"></aside>
+  </div>
+</body>
+</html>
