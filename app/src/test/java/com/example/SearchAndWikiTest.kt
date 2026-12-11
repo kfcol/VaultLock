@@ -111,14 +111,32 @@ class SearchAndWikiTest {
     assertEquals(chapters.size, chapters.map { it.id }.toSet().size)
 
     val allSectionIds = mutableSetOf<String>()
+    val validPreferencesTargets =
+      setOf(
+        "quick_lock_presets",
+        "pre_lock_delay",
+        "warn_zero_allowed",
+        "extend_active_lock",
+        "strict_no_cancel",
+        "allowlist_enforcement_action",
+        "delay_schedule_lock_until_close",
+        "daily_launch_limits",
+        "auto_block_new_installs",
+        "app_open_biometric",
+        "haptic_feedback",
+        "lock_event_log_limit",
+        "time_format",
+      )
     val validCosmeticsTargets =
       setOf(
         "drawer_layout",
         "floating_drawer_button",
+        "drawer_header_options",
         "app_theme",
         "themed_app_icon",
         "quick_tile_widgets",
-        "quick_lock_presets",
+        "card_density",
+        "blocked_popup_customization",
       )
     val validDrawerTargets = setOf("drawer_profiles")
     val validAdvancedTargets =
@@ -129,18 +147,21 @@ class SearchAndWikiTest {
         "pre_allowed_exemptions",
         "face_unlock_guard",
         "guard_android_settings",
-        "pre_lock_delay",
-        "warn_zero_allowed",
         "schedule_auto_lock",
-        "delay_schedule_lock_until_close",
         "require_password_disable_active_schedule",
         "blocklist_block_action",
         "blocked_popup_early_deactivate",
-        "time_format",
+        "notification_mute",
+        "daily_budget_reset",
         "lock_engine",
+        "external_automation",
+        "content_filters",
+        "context_triggers",
+        "security_audit",
         "lock_event_log",
       )
-    val validAccountabilityTargets = setOf("password", "app_lock", "schedule_lock", "cooldown")
+    val validAccountabilityTargets =
+      setOf("password", "app_lock", "schedule_lock", "cooldown", "partner_nfc_qr")
     val validMainTabs = setOf("lock_now", "allowlist", "schedules", "stats", "settings")
 
     for (chapter in chapters) {
@@ -157,6 +178,13 @@ class SearchAndWikiTest {
         for (link in section.links) {
           assertTrue("Link label blank in ${section.id}", link.label.isNotBlank())
           when (val dest = link.destination) {
+            is WikiDestination.Preferences ->
+              if (dest.scrollTo != null) {
+                assertTrue(
+                  "Unknown Preferences scrollTo '${dest.scrollTo}' in ${section.id}",
+                  dest.scrollTo in validPreferencesTargets,
+                )
+              }
             is WikiDestination.Cosmetics ->
               if (dest.scrollTo != null) {
                 assertTrue(
@@ -191,6 +219,9 @@ class SearchAndWikiTest {
                 dest.routeKey in validMainTabs,
               )
             WikiDestination.Setup,
+            WikiDestination.ContentFilters,
+            WikiDestination.ContextTriggers,
+            WikiDestination.SecurityAudit,
             WikiDestination.LockEventLog,
             WikiDestination.StatsAppFilter,
             WikiDestination.Changelog,
@@ -206,7 +237,17 @@ class SearchAndWikiTest {
 
   @Test
   fun wikiSearchFindsKeyTopicsAcrossChapters() {
-    val keyQueries = listOf("PBKDF2", "cooldown", "restricted settings", "Onyx Blue")
+    val keyQueries =
+      listOf(
+        "PBKDF2",
+        "cooldown",
+        "restricted settings",
+        "Onyx Blue",
+        "Preferences",
+        "Notification Muting",
+        "NFC",
+        "Heat Map",
+      )
     for (query in keyQueries) {
       val hits =
         SearchMatchEngine.indexMatches(

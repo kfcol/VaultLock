@@ -1,15 +1,21 @@
 package com.example.domain
 
+import com.example.data.AllowlistEnforcementAction
 import com.example.data.AllowlistScope
 import com.example.data.AllowedAppEntity
 import com.example.data.AppFilterMode
 import com.example.data.AppListEntity
+import com.example.data.AppListMode
+import com.example.data.AutoBlockNewInstallsMode
 import com.example.data.BlocklistBlockAction
+import com.example.data.BudgetExceededAction
 import com.example.data.DrawerAccessMode
 import com.example.data.DrawerAppConfigEntity
 import com.example.data.DrawerFolderEntity
 import com.example.data.DrawerSortMode
+import com.example.data.HapticFeedbackMode
 import com.example.data.LockDayStatEntity
+import com.example.data.NotificationMuteMode
 import com.example.data.ScheduleEntity
 import com.example.data.TimeFormatPreference
 import com.example.data.UserPreferencesRepository
@@ -29,7 +35,7 @@ data class VaultLockBackupData(
   val appLists: List<AppListEntity> = emptyList(),
 ) {
   companion object {
-    const val CURRENT_BACKUP_VERSION = 4
+    const val CURRENT_BACKUP_VERSION = 5
   }
 }
 
@@ -110,6 +116,30 @@ object BackupManager {
         } else {
           put("customAppIconKey", JSONObject.NULL)
         }
+        put("allowlistEnforcementAction", data.preferences.allowlistEnforcementAction.storageKey)
+        put("extendActiveLockEnabled", data.preferences.extendActiveLockEnabled)
+        put("extendActiveLockRequireUnlocked", data.preferences.extendActiveLockRequireUnlocked)
+        put("strictNoCancelFeatureEnabled", data.preferences.strictNoCancelFeatureEnabled)
+        put("dailyLaunchLimitsFeatureEnabled", data.preferences.dailyLaunchLimitsFeatureEnabled)
+        put("autoBlockNewInstallsEnabled", data.preferences.autoBlockNewInstallsEnabled)
+        put("autoBlockNewInstallsMode", data.preferences.autoBlockNewInstallsMode.storageKey)
+        put("appOpenBiometricLockEnabled", data.preferences.appOpenBiometricLockEnabled)
+        put("appOpenBiometricTimeoutSeconds", data.preferences.appOpenBiometricTimeoutSeconds)
+        put("hapticFeedbackMode", data.preferences.hapticFeedbackMode.storageKey)
+        put("focusChimesEnabled", data.preferences.focusChimesEnabled)
+        put("lockEventLogLimit", data.preferences.lockEventLogLimit)
+        put("drawerShowClockBattery", data.preferences.drawerShowClockBattery)
+        put("drawerShowCountdown", data.preferences.drawerShowCountdown)
+        put("drawerShowTorchToggle", data.preferences.drawerShowTorchToggle)
+        put("drawerPinnedDialNumbers", data.preferences.drawerPinnedDialNumbers)
+        put("blockedPopupTitle", data.preferences.blockedPopupTitle)
+        put("blockedPopupMessage", data.preferences.blockedPopupMessage)
+        put("blockedPopupShowAttempts", data.preferences.blockedPopupShowAttempts)
+        put("cardDensityCompact", data.preferences.cardDensityCompact)
+        put("notificationMuteMode", data.preferences.notificationMuteMode.storageKey)
+        put("dailyBudgetResetHour", data.preferences.dailyBudgetResetHour)
+        put("externalAutomationEnabled", data.preferences.externalAutomationEnabled)
+        // Intentionally never export externalAutomationSecret or accountability NFC/QR secrets.
       }
     root.put("preferences", prefsObj)
 
@@ -122,6 +152,17 @@ object BackupManager {
           put("isBlocklistMode", list.isBlocklistMode)
           put("createdAtMillis", list.createdAtMillis)
           put("drawerSortMode", list.drawerSortMode)
+          put("sortOrder", list.sortOrder)
+          put("listMode", list.listMode)
+          put("dailyBudgetMinutes", list.dailyBudgetMinutes)
+          put("budgetAction", list.budgetAction)
+          put("dailyLaunchLimit", list.dailyLaunchLimit)
+          put("maxMinutesPerLaunch", list.maxMinutesPerLaunch)
+          put("pauseBeforeOpenSeconds", list.pauseBeforeOpenSeconds)
+          put("pauseDurationChoices", list.pauseDurationChoices)
+          put("pauseCustomMessage", list.pauseCustomMessage)
+          put("colorTagKey", list.colorTagKey ?: JSONObject.NULL)
+          put("iconTagKey", list.iconTagKey ?: JSONObject.NULL)
         }
       )
     }
@@ -143,11 +184,17 @@ object BackupManager {
           put("isBlocklistMode", s.isBlocklistMode)
           put("enabledSinceMillis", s.enabledSinceMillis)
           put("extraDays", s.extraDays)
+          put("sortOrder", s.sortOrder)
           if (s.appListId != null) {
             put("appListId", s.appListId)
           } else {
             put("appListId", JSONObject.NULL)
           }
+          put("startDateEpochDay", s.startDateEpochDay ?: JSONObject.NULL)
+          put("endDateEpochDay", s.endDateEpochDay ?: JSONObject.NULL)
+          put("allowlistActionOverride", s.allowlistActionOverride ?: JSONObject.NULL)
+          put("colorTagKey", s.colorTagKey ?: JSONObject.NULL)
+          put("iconTagKey", s.iconTagKey ?: JSONObject.NULL)
         }
       )
     }
@@ -335,6 +382,52 @@ object BackupManager {
         customAppIconKey =
           if (prefsObj.isNull("customAppIconKey") || !prefsObj.has("customAppIconKey")) null
           else UserPreferencesRepository.sanitizeCustomAppIconKey(prefsObj.optString("customAppIconKey")),
+        allowlistEnforcementAction =
+          AllowlistEnforcementAction.fromStorageKey(
+            if (prefsObj.has("allowlistEnforcementAction")) prefsObj.optString("allowlistEnforcementAction")
+            else null
+          ),
+        extendActiveLockEnabled = prefsObj.optBoolean("extendActiveLockEnabled", true),
+        extendActiveLockRequireUnlocked =
+          prefsObj.optBoolean("extendActiveLockRequireUnlocked", true),
+        strictNoCancelFeatureEnabled =
+          prefsObj.optBoolean("strictNoCancelFeatureEnabled", true),
+        dailyLaunchLimitsFeatureEnabled =
+          prefsObj.optBoolean("dailyLaunchLimitsFeatureEnabled", false),
+        autoBlockNewInstallsEnabled = prefsObj.optBoolean("autoBlockNewInstallsEnabled", false),
+        autoBlockNewInstallsMode =
+          AutoBlockNewInstallsMode.fromStorageKey(
+            if (prefsObj.has("autoBlockNewInstallsMode")) prefsObj.optString("autoBlockNewInstallsMode")
+            else null
+          ),
+        appOpenBiometricLockEnabled = prefsObj.optBoolean("appOpenBiometricLockEnabled", false),
+        appOpenBiometricTimeoutSeconds =
+          prefsObj.optInt("appOpenBiometricTimeoutSeconds", 30).coerceIn(0, 3600),
+        hapticFeedbackMode =
+          HapticFeedbackMode.fromStorageKey(
+            if (prefsObj.has("hapticFeedbackMode")) prefsObj.optString("hapticFeedbackMode")
+            else null
+          ),
+        focusChimesEnabled = prefsObj.optBoolean("focusChimesEnabled", false),
+        lockEventLogLimit =
+          UserPreferencesRepository.sanitizeLockEventLogLimit(
+            prefsObj.optInt("lockEventLogLimit", 10)
+          ),
+        drawerShowClockBattery = prefsObj.optBoolean("drawerShowClockBattery", true),
+        drawerShowCountdown = prefsObj.optBoolean("drawerShowCountdown", true),
+        drawerShowTorchToggle = prefsObj.optBoolean("drawerShowTorchToggle", true),
+        drawerPinnedDialNumbers = prefsObj.optString("drawerPinnedDialNumbers", ""),
+        blockedPopupTitle = prefsObj.optString("blockedPopupTitle", ""),
+        blockedPopupMessage = prefsObj.optString("blockedPopupMessage", ""),
+        blockedPopupShowAttempts = prefsObj.optBoolean("blockedPopupShowAttempts", true),
+        cardDensityCompact = prefsObj.optBoolean("cardDensityCompact", false),
+        notificationMuteMode =
+          NotificationMuteMode.fromStorageKey(
+            if (prefsObj.has("notificationMuteMode")) prefsObj.optString("notificationMuteMode")
+            else null
+          ),
+        dailyBudgetResetHour = prefsObj.optInt("dailyBudgetResetHour", 4).coerceIn(0, 23),
+        externalAutomationEnabled = prefsObj.optBoolean("externalAutomationEnabled", false),
       )
 
     val appListsArr = root.optJSONArray("appLists") ?: JSONArray()
@@ -342,6 +435,18 @@ object BackupManager {
       (0 until appListsArr.length()).map { i ->
         val obj = appListsArr.getJSONObject(i)
         val isBlock = obj.optBoolean("isBlocklistMode", false)
+        val parsedListMode =
+          if (obj.has("listMode")) {
+            AppListMode.fromStorageKey(obj.optString("listMode")).storageKey
+          } else {
+            if (isBlock) AppListMode.BLOCKLIST.storageKey else AppListMode.ALLOWLIST.storageKey
+          }
+        val parsedBudgetAction =
+          if (obj.has("budgetAction")) {
+            BudgetExceededAction.fromStorageKey(obj.optString("budgetAction")).storageKey
+          } else {
+            BudgetExceededAction.BLOCKLIST.storageKey
+          }
         AppListEntity(
           id = obj.optLong("id", 0L),
           name =
@@ -354,6 +459,22 @@ object BackupManager {
             DrawerSortMode.fromStorageKey(
               if (obj.has("drawerSortMode")) obj.optString("drawerSortMode") else null
             ).storageKey,
+          sortOrder = obj.optInt("sortOrder", i),
+          listMode = parsedListMode,
+          dailyBudgetMinutes = obj.optInt("dailyBudgetMinutes", 0).coerceAtLeast(0),
+          budgetAction = parsedBudgetAction,
+          dailyLaunchLimit = obj.optInt("dailyLaunchLimit", 0).coerceAtLeast(0),
+          maxMinutesPerLaunch = obj.optInt("maxMinutesPerLaunch", 0).coerceAtLeast(0),
+          pauseBeforeOpenSeconds = obj.optInt("pauseBeforeOpenSeconds", 10).coerceIn(3, 60),
+          pauseDurationChoices =
+            obj.optString("pauseDurationChoices", "5,15,30").trim().ifBlank { "5,15,30" },
+          pauseCustomMessage = obj.optString("pauseCustomMessage", "").trim(),
+          colorTagKey =
+            if (obj.isNull("colorTagKey") || !obj.has("colorTagKey")) null
+            else obj.optString("colorTagKey").takeIf { it.isNotBlank() },
+          iconTagKey =
+            if (obj.isNull("iconTagKey") || !obj.has("iconTagKey")) null
+            else obj.optString("iconTagKey").takeIf { it.isNotBlank() },
         )
       }
 
@@ -380,6 +501,22 @@ object BackupManager {
           extraDays = obj.optInt("extraDays", 0).coerceIn(0, MAX_SCHEDULE_EXTRA_DAYS),
           // Accountability Lock passwords, settings, and per-schedule tags are intentionally never exported or imported.
           requireAccountabilityPassword = false,
+          sortOrder = obj.optInt("sortOrder", i),
+          startDateEpochDay =
+            if (obj.isNull("startDateEpochDay") || !obj.has("startDateEpochDay")) null
+            else obj.optLong("startDateEpochDay"),
+          endDateEpochDay =
+            if (obj.isNull("endDateEpochDay") || !obj.has("endDateEpochDay")) null
+            else obj.optLong("endDateEpochDay"),
+          allowlistActionOverride =
+            if (obj.isNull("allowlistActionOverride") || !obj.has("allowlistActionOverride")) null
+            else obj.optString("allowlistActionOverride").takeIf { it.isNotBlank() },
+          colorTagKey =
+            if (obj.isNull("colorTagKey") || !obj.has("colorTagKey")) null
+            else obj.optString("colorTagKey").takeIf { it.isNotBlank() },
+          iconTagKey =
+            if (obj.isNull("iconTagKey") || !obj.has("iconTagKey")) null
+            else obj.optString("iconTagKey").takeIf { it.isNotBlank() },
         )
       }
 

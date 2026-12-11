@@ -32,12 +32,16 @@ import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DoNotDisturbOn
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsPaused
 import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -89,6 +93,16 @@ fun SetupScreen(
   var isVerifying by remember { mutableStateOf(false) }
 
   val notificationPermissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+      onRefreshStatus()
+    }
+
+  val locationPermissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+      onRefreshStatus()
+    }
+
+  val cameraPermissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
       onRefreshStatus()
     }
@@ -305,6 +319,95 @@ fun SetupScreen(
           testTag = "setup_security_button",
           onAction = {
             context.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+          },
+        )
+      }
+
+      // 8. Do Not Disturb Access (Notification Mute)
+      item(contentType = "permission_card") {
+        PermissionCard(
+          icon = Icons.Filled.DoNotDisturbOn,
+          title = "Do Not Disturb Access",
+          badge = if (status.hasDndPolicyAccess) "GRANTED" else "OPTIONAL",
+          isGranted = status.hasDndPolicyAccess,
+          description =
+            "Allows Allagí to toggle Do Not Disturb automatically during focus locks and restore it afterward.",
+          actionLabel = if (status.hasDndPolicyAccess) "Manage Access" else "Grant DND Access",
+          testTag = "setup_dnd_button",
+          onAction = {
+            runCatching {
+              context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            }
+          },
+        )
+      }
+
+      // 9. Notification Listener (Mute & Pop Up After)
+      item(contentType = "permission_card") {
+        PermissionCard(
+          icon = Icons.Filled.NotificationsPaused,
+          title = "Notification Listener (Mute & Pop Up)",
+          badge = if (status.isNotificationListenerEnabled) "ENABLED" else "OPTIONAL",
+          isGranted = status.isNotificationListenerEnabled,
+          description =
+            "Optional for \"Mute & Pop Up After\": uses Android's notification snooze API to hold incoming alerts and restore them natively when your timer ends.",
+          actionLabel =
+            if (status.isNotificationListenerEnabled) "Listener Settings" else "Enable Listener",
+          testTag = "setup_notification_listener_button",
+          onAction = {
+            runCatching {
+              context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }
+          },
+        )
+      }
+
+      // 10. Location (Wi-Fi SSID & Geofence Triggers)
+      item(contentType = "permission_card") {
+        PermissionCard(
+          icon = Icons.Filled.LocationOn,
+          title = "Location (Wi-Fi & Geofence Triggers)",
+          badge = if (status.hasLocationPermission) "GRANTED" else "OPTIONAL",
+          isGranted = status.hasLocationPermission,
+          description =
+            "Required by Android to read your connected Wi-Fi network name or GPS zone for Automated Context Triggers.",
+          actionLabel = if (status.hasLocationPermission) "Granted" else "Allow Location",
+          testTag = "setup_location_button",
+          onAction = {
+            if (!status.hasLocationPermission) {
+              locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+            } else {
+              val intent =
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                  data = Uri.parse("package:${context.packageName}")
+                }
+              runCatching { context.startActivity(intent) }
+            }
+          },
+        )
+      }
+
+      // 11. Camera (Partner & Trigger QR Scanner)
+      item(contentType = "permission_card") {
+        PermissionCard(
+          icon = Icons.Filled.CameraAlt,
+          title = "Camera (QR Code Scanner)",
+          badge = if (status.hasCameraPermission) "GRANTED" else "OPTIONAL",
+          isGranted = status.hasCameraPermission,
+          description =
+            "Lets you scan Partner Accountability QR keys or QR Context Triggers with your camera (or import from the Photo Picker without Camera).",
+          actionLabel = if (status.hasCameraPermission) "Granted" else "Allow Camera",
+          testTag = "setup_camera_button",
+          onAction = {
+            if (!status.hasCameraPermission) {
+              cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            } else {
+              val intent =
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                  data = Uri.parse("package:${context.packageName}")
+                }
+              runCatching { context.startActivity(intent) }
+            }
           },
         )
       }

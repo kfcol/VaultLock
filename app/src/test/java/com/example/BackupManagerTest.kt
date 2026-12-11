@@ -1,15 +1,19 @@
 package com.example
 
+import com.example.data.AllowlistEnforcementAction
 import com.example.data.AllowlistScope
 import com.example.data.AllowedAppEntity
 import com.example.data.AppFilterMode
 import com.example.data.AppListEntity
+import com.example.data.AutoBlockNewInstallsMode
 import com.example.data.BlocklistBlockAction
 import com.example.data.DrawerAccessMode
 import com.example.data.DrawerAppConfigEntity
 import com.example.data.DrawerFolderEntity
 import com.example.data.DrawerSortMode
+import com.example.data.HapticFeedbackMode
 import com.example.data.LockDayStatEntity
+import com.example.data.NotificationMuteMode
 import com.example.data.ScheduleEntity
 import com.example.data.TimeFormatPreference
 import com.example.data.VaultLockPreferences
@@ -70,6 +74,30 @@ class BackupManagerTest {
             statsChartDays = 14,
             themedAppIconEnabled = true,
             customAppIconKey = "black_white",
+            allowlistEnforcementAction = AllowlistEnforcementAction.LOCKED_POPUP_AND_DRAWER,
+            extendActiveLockEnabled = false,
+            extendActiveLockRequireUnlocked = false,
+            strictNoCancelFeatureEnabled = false,
+            dailyLaunchLimitsFeatureEnabled = true,
+            autoBlockNewInstallsEnabled = true,
+            autoBlockNewInstallsMode = AutoBlockNewInstallsMode.ADD_TO_BLOCKLIST,
+            appOpenBiometricLockEnabled = true,
+            appOpenBiometricTimeoutSeconds = 60,
+            hapticFeedbackMode = HapticFeedbackMode.STRONG,
+            focusChimesEnabled = true,
+            lockEventLogLimit = 50,
+            drawerShowClockBattery = false,
+            drawerShowCountdown = false,
+            drawerShowTorchToggle = true,
+            drawerPinnedDialNumbers = "911,555-0100",
+            blockedPopupTitle = "Stay Sharp",
+            blockedPopupMessage = "Keep going.",
+            blockedPopupShowAttempts = false,
+            cardDensityCompact = true,
+            notificationMuteMode = NotificationMuteMode.MUTE_AND_HOLD,
+            dailyBudgetResetHour = 5,
+            externalAutomationEnabled = true,
+            externalAutomationSecret = "should-never-export",
           ),
         appLists =
           listOf(
@@ -191,6 +219,37 @@ class BackupManagerTest {
     assertEquals(14, parsed.preferences.statsChartDays)
     assertTrue(parsed.preferences.themedAppIconEnabled)
     assertEquals("black_white", parsed.preferences.customAppIconKey)
+    assertEquals(
+      AllowlistEnforcementAction.LOCKED_POPUP_AND_DRAWER,
+      parsed.preferences.allowlistEnforcementAction,
+    )
+    assertFalse(parsed.preferences.extendActiveLockEnabled)
+    assertFalse(parsed.preferences.extendActiveLockRequireUnlocked)
+    assertFalse(parsed.preferences.strictNoCancelFeatureEnabled)
+    assertTrue(parsed.preferences.dailyLaunchLimitsFeatureEnabled)
+    assertTrue(parsed.preferences.autoBlockNewInstallsEnabled)
+    assertEquals(
+      AutoBlockNewInstallsMode.ADD_TO_BLOCKLIST,
+      parsed.preferences.autoBlockNewInstallsMode,
+    )
+    assertTrue(parsed.preferences.appOpenBiometricLockEnabled)
+    assertEquals(60, parsed.preferences.appOpenBiometricTimeoutSeconds)
+    assertEquals(HapticFeedbackMode.STRONG, parsed.preferences.hapticFeedbackMode)
+    assertTrue(parsed.preferences.focusChimesEnabled)
+    assertEquals(50, parsed.preferences.lockEventLogLimit)
+    assertFalse(parsed.preferences.drawerShowClockBattery)
+    assertFalse(parsed.preferences.drawerShowCountdown)
+    assertTrue(parsed.preferences.drawerShowTorchToggle)
+    assertEquals("911,555-0100", parsed.preferences.drawerPinnedDialNumbers)
+    assertEquals("Stay Sharp", parsed.preferences.blockedPopupTitle)
+    assertEquals("Keep going.", parsed.preferences.blockedPopupMessage)
+    assertFalse(parsed.preferences.blockedPopupShowAttempts)
+    assertTrue(parsed.preferences.cardDensityCompact)
+    assertEquals(NotificationMuteMode.MUTE_AND_HOLD, parsed.preferences.notificationMuteMode)
+    assertEquals(5, parsed.preferences.dailyBudgetResetHour)
+    assertTrue(parsed.preferences.externalAutomationEnabled)
+    assertEquals("", parsed.preferences.externalAutomationSecret)
+    assertFalse(json.contains("should-never-export"))
 
     assertEquals(2, parsed.appLists.size)
     assertEquals("Essentials", parsed.appLists[0].name)

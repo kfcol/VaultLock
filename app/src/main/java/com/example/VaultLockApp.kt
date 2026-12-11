@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import com.example.data.ExpansionStore
 import com.example.data.InstalledAppsRepository
 import com.example.data.UserPreferencesRepository
 import com.example.data.VaultLockDatabase
@@ -15,6 +16,7 @@ class VaultLockApp : Application() {
   val database: VaultLockDatabase by lazy { VaultLockDatabase.getInstance(this) }
   val preferencesRepository: UserPreferencesRepository by lazy { UserPreferencesRepository(this) }
   val installedAppsRepository: InstalledAppsRepository by lazy { InstalledAppsRepository(this) }
+  val expansionStore: ExpansionStore by lazy { ExpansionStore(this, preferencesRepository) }
   val repository: VaultLockRepository by lazy {
     VaultLockRepository(database.vaultLockDao(), preferencesRepository)
   }
@@ -53,6 +55,22 @@ class VaultLockApp : Application() {
             setShowBadge(false)
           }
       manager.createNotificationChannel(minimalChannel)
+
+      val releasedChannel =
+        NotificationChannel(
+            RELEASED_NOTIFICATIONS_CHANNEL_ID,
+            "Held Notifications Released",
+            NotificationManager.IMPORTANCE_DEFAULT,
+          )
+          .apply {
+            description = "Delivers notifications that were muted during an active lock or schedule"
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+          }
+      manager.createNotificationChannel(releasedChannel)
     }
+  }
+
+  companion object {
+    const val RELEASED_NOTIFICATIONS_CHANNEL_ID = "allagi_released_notifications"
   }
 }

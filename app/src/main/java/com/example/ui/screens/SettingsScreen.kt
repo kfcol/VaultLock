@@ -40,10 +40,13 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.NotificationsPaused
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SettingsSuggest
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -89,10 +92,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class SettingsSearchDestination {
+  PREFERENCES,
   COSMETICS,
   DRAWER_LAYOUT,
   ADVANCED,
   ACCOUNTABILITY,
+  CONTENT_FILTERS,
+  CONTEXT_TRIGGERS,
+  SECURITY_AUDIT,
   SETUP,
   BACKUP_SECTION,
   UPDATES_SECTION,
@@ -161,11 +168,11 @@ private val SETTINGS_SEARCH_INDEX =
     SettingsSearchEntry(
       id = "quick_lock_presets",
       title = "Quick Lock Presets",
-      locationLabel = "Cosmetics",
-      description = "Customize quick-select duration buttons on Lock & Quick Menu",
+      locationLabel = "Preferences",
+      description = "Customize quick-select duration buttons on Lock, Widgets & Quick Menu",
       keywords = "presets duration buttons quick lock custom minutes hours",
-      icon = Icons.Filled.Palette,
-      destination = SettingsSearchDestination.COSMETICS,
+      icon = Icons.Filled.Tune,
+      destination = SettingsSearchDestination.PREFERENCES,
     ),
     SettingsSearchEntry(
       id = "face_unlock_guard",
@@ -188,20 +195,92 @@ private val SETTINGS_SEARCH_INDEX =
     SettingsSearchEntry(
       id = "pre_lock_delay",
       title = "Pre-Lock Countdown Delay",
-      locationLabel = "Advanced Settings",
+      locationLabel = "Preferences",
       description = "Set grace countdown before Lock Now starts (0s–30s)",
       keywords = "delay grace countdown cancel seconds",
-      icon = Icons.Filled.SettingsSuggest,
-      destination = SettingsSearchDestination.ADVANCED,
+      icon = Icons.Filled.Tune,
+      destination = SettingsSearchDestination.PREFERENCES,
     ),
     SettingsSearchEntry(
       id = "warn_zero_allowed",
       title = "Warn on Zero Allowed Apps",
-      locationLabel = "Advanced Settings",
+      locationLabel = "Preferences",
       description = "Confirm before locking when 0 user-selected apps are set",
       keywords = "zero allowed warning popup dialog confirm",
-      icon = Icons.Filled.SettingsSuggest,
-      destination = SettingsSearchDestination.ADVANCED,
+      icon = Icons.Filled.Tune,
+      destination = SettingsSearchDestination.PREFERENCES,
+    ),
+    SettingsSearchEntry(
+      id = "extend_active_lock",
+      title = "Extend Active Lock & Phone Unlock Requirement",
+      locationLabel = "Preferences",
+      description = "Allow adding +15m/+30m/+1h to active locks and require phone unlocked by default",
+      keywords = "extend add time active lock unlocked keyguard security",
+      icon = Icons.Filled.Tune,
+      destination = SettingsSearchDestination.PREFERENCES,
+    ),
+    SettingsSearchEntry(
+      id = "strict_no_cancel",
+      title = "Strict No-Cancel Lock Option",
+      locationLabel = "Preferences",
+      description = "Show toggle on Lock Now so a session cannot be cancelled until finished",
+      keywords = "strict no cancel commitment lock timer irreversible",
+      icon = Icons.Filled.Tune,
+      destination = SettingsSearchDestination.PREFERENCES,
+    ),
+    SettingsSearchEntry(
+      id = "allowlist_enforcement_action",
+      title = "Default Action Outside Allowed Apps",
+      locationLabel = "Preferences",
+      description = "Choose Lock Phone Screen (default), Open Allowed Drawer, or Locked Popup + Drawer",
+      keywords = "allowlist action drawer redirect popup locked screen",
+      icon = Icons.Filled.Tune,
+      destination = SettingsSearchDestination.PREFERENCES,
+    ),
+    SettingsSearchEntry(
+      id = "daily_launch_limits",
+      title = "Daily App Launch Limits",
+      locationLabel = "Preferences",
+      description = "Off by default — enable per-list daily app open caps and session timers",
+      keywords = "daily launch limit opens count budget cap",
+      icon = Icons.Filled.Tune,
+      destination = SettingsSearchDestination.PREFERENCES,
+    ),
+    SettingsSearchEntry(
+      id = "auto_block_new_installs",
+      title = "Auto-Block Newly Installed Apps",
+      locationLabel = "Preferences",
+      description = "Off by default — quarantine or add new Play Store/APK installs mid-lock",
+      keywords = "new install play store apk quarantine auto block workaround",
+      icon = Icons.Filled.Tune,
+      destination = SettingsSearchDestination.PREFERENCES,
+    ),
+    SettingsSearchEntry(
+      id = "app_open_biometric",
+      title = "App-Open Biometric / Device PIN Lock",
+      locationLabel = "Preferences",
+      description = "Off by default — require fingerprint, face, or PIN when opening Allagí",
+      keywords = "biometric fingerprint face pin app lock privacy timeout",
+      icon = Icons.Filled.Tune,
+      destination = SettingsSearchDestination.PREFERENCES,
+    ),
+    SettingsSearchEntry(
+      id = "haptic_feedback",
+      title = "Haptic Feedback & Focus Chimes",
+      locationLabel = "Preferences",
+      description = "Configure vibration intensity and subtle focus start/end chimes",
+      keywords = "haptic vibration chime sound focus bells",
+      icon = Icons.Filled.Tune,
+      destination = SettingsSearchDestination.PREFERENCES,
+    ),
+    SettingsSearchEntry(
+      id = "lock_event_log_limit",
+      title = "Lock Event Log History Cap",
+      locationLabel = "Preferences",
+      description = "Rolling 10 sessions by default, or raise to 25 / 50 / 100 / Unlimited",
+      keywords = "event log cap rolling 10 history sessions retention",
+      icon = Icons.Filled.Tune,
+      destination = SettingsSearchDestination.PREFERENCES,
     ),
     SettingsSearchEntry(
       id = "schedule_auto_lock",
@@ -215,11 +294,11 @@ private val SETTINGS_SEARCH_INDEX =
     SettingsSearchEntry(
       id = "delay_schedule_lock_until_close",
       title = "Wait to Lock Until App Closes",
-      locationLabel = "Advanced Settings",
+      locationLabel = "Preferences",
       description = "Delay locking until you close Allagí when activating an active schedule",
       keywords = "delay schedule lock wait close exit app active defer",
-      icon = Icons.Filled.SettingsSuggest,
-      destination = SettingsSearchDestination.ADVANCED,
+      icon = Icons.Filled.Tune,
+      destination = SettingsSearchDestination.PREFERENCES,
     ),
     SettingsSearchEntry(
       id = "require_password_disable_active_schedule",
@@ -251,9 +330,27 @@ private val SETTINGS_SEARCH_INDEX =
     SettingsSearchEntry(
       id = "time_format",
       title = "Time Format (Phone / 12h / 24h Military)",
-      locationLabel = "Advanced Settings",
+      locationLabel = "Preferences",
       description = "Use your phone's default clock format, 12-hour AM/PM, or 24-hour Military time",
       keywords = "time format military 24 hour 12 hour am pm clock phone setting",
+      icon = Icons.Filled.Tune,
+      destination = SettingsSearchDestination.PREFERENCES,
+    ),
+    SettingsSearchEntry(
+      id = "notification_mute",
+      title = "Notification Muting & DND Sync",
+      locationLabel = "Advanced Settings",
+      description = "Sync Do Not Disturb or snooze notifications so they pop up natively when the lock ends",
+      keywords = "notification mute dnd do not disturb snooze silence popup after",
+      icon = Icons.Filled.NotificationsPaused,
+      destination = SettingsSearchDestination.ADVANCED,
+    ),
+    SettingsSearchEntry(
+      id = "daily_budget_reset",
+      title = "Daily App Budget Reset Hour",
+      locationLabel = "Advanced Settings",
+      description = "Set the clock hour when daily app time budgets and launch limits reset",
+      keywords = "daily budget reset hour midnight rollover time",
       icon = Icons.Filled.SettingsSuggest,
       destination = SettingsSearchDestination.ADVANCED,
     ),
@@ -267,11 +364,56 @@ private val SETTINGS_SEARCH_INDEX =
       destination = SettingsSearchDestination.ADVANCED,
     ),
     SettingsSearchEntry(
-      id = "lock_event_log",
-      title = "Lock Event Log (Last 10 Sessions)",
+      id = "external_automation",
+      title = "Tasker & External Intent Control",
       locationLabel = "Advanced Settings",
-      description = "Inspect exact timestamps and apps/actions that triggered every lock",
-      keywords = "lock event log history trigger forensic debug timestamps sessions",
+      description = "Allow Tasker or MacroDroid broadcasts with an optional shared secret",
+      keywords = "tasker macrodroid automation broadcast intent script",
+      icon = Icons.Filled.SettingsSuggest,
+      destination = SettingsSearchDestination.ADVANCED,
+    ),
+    SettingsSearchEntry(
+      id = "content_filters",
+      title = "Short-Form Feeds & Web Filters",
+      locationLabel = "Advanced Settings → Content Filters",
+      description = "Block YouTube Shorts, IG/FB Reels, TikTok, websites & keyword URLs offline",
+      keywords = "shorts reels tiktok spotlight feed website url domain keyword filter block",
+      icon = Icons.Filled.SettingsSuggest,
+      destination = SettingsSearchDestination.CONTENT_FILTERS,
+    ),
+    SettingsSearchEntry(
+      id = "context_triggers",
+      title = "Automated Context Triggers",
+      locationLabel = "Advanced Settings → Context Triggers",
+      description = "Trigger focus locks via Wi-Fi networks, GPS zones, NFC chips, QR codes & bedtime charging",
+      keywords = "wifi ssid gps geofence location nfc qr code charging bedtime trigger auto lock",
+      icon = Icons.Filled.SettingsSuggest,
+      destination = SettingsSearchDestination.CONTEXT_TRIGGERS,
+    ),
+    SettingsSearchEntry(
+      id = "security_audit",
+      title = "Security & Tamper Audit",
+      locationLabel = "Advanced Settings → Security Audit",
+      description = "Inspect failed password tries, clock jumps, quarantined new installs & guard checks",
+      keywords = "security audit tamper clock jump failed password quarantine diagnostics",
+      icon = Icons.Filled.Security,
+      destination = SettingsSearchDestination.SECURITY_AUDIT,
+    ),
+    SettingsSearchEntry(
+      id = "partner_nfc_qr",
+      title = "Partner NFC Chip & QR Code Binding",
+      locationLabel = "Accountability Lock",
+      description = "Bind an NFC tag or QR key so your accountability partner can unlock without typing",
+      keywords = "partner nfc qr code accountability unlock chip scan bind",
+      icon = Icons.Filled.AdminPanelSettings,
+      destination = SettingsSearchDestination.ACCOUNTABILITY,
+    ),
+    SettingsSearchEntry(
+      id = "lock_event_log",
+      title = "Lock Event Log & CSV Export",
+      locationLabel = "Advanced Settings",
+      description = "Inspect recent sessions, filter events & export Lock Event Log as CSV",
+      keywords = "lock event log history trigger forensic csv export sessions",
       icon = Icons.Filled.History,
       destination = SettingsSearchDestination.ADVANCED,
     ),
@@ -281,6 +423,15 @@ private val SETTINGS_SEARCH_INDEX =
       locationLabel = "Cosmetics",
       description = "Show a draggable floating Allowed Apps button during allowlist locks (off by default)",
       keywords = "floating button bubble overlay drawer access drag close",
+      icon = Icons.Filled.Palette,
+      destination = SettingsSearchDestination.COSMETICS,
+    ),
+    SettingsSearchEntry(
+      id = "drawer_header_options",
+      title = "Drawer Header HUD & Speed Dial",
+      locationLabel = "Cosmetics",
+      description = "Show live clock, battery %, countdown, flashlight toggle & pinned dial numbers",
+      keywords = "drawer header clock battery torch flashlight countdown speed dial numbers",
       icon = Icons.Filled.Palette,
       destination = SettingsSearchDestination.COSMETICS,
     ),
@@ -304,19 +455,37 @@ private val SETTINGS_SEARCH_INDEX =
     ),
     SettingsSearchEntry(
       id = "themed_app_icon",
-      title = "Match App Icon to Theme",
+      title = "Custom Icons",
       locationLabel = "Cosmetics",
-      description = "Automatically tint your home screen icon to match your active theme or choose from 22 presets",
-      keywords = "app icon launcher icon home screen icon themed icon badge color match custom icon",
+      description = "Tap the preview icon to pick any of 22 bundled icon colors or auto-match your active theme",
+      keywords = "app icon launcher icon home screen icon themed icon badge color match custom icon custom icons",
       icon = Icons.Filled.Palette,
       destination = SettingsSearchDestination.COSMETICS,
     ),
     SettingsSearchEntry(
       id = "quick_tile_widgets",
-      title = "Quick Settings Tile & Home Widgets",
+      title = "Quick Settings Tile & 5 Home Widgets",
       locationLabel = "Cosmetics",
-      description = "Add the Quick Tile and 1×1 or 3×1 Lock Home Screen Widgets",
-      keywords = "quick tile widget 1x1 3x1 home screen shortcut",
+      description = "Add the Quick Tile and 1×1, 3×1, 2×2 Status, 4×1 Presets & 2×2 Streak widgets",
+      keywords = "quick tile widget 1x1 3x1 2x2 4x1 status streak presets home screen shortcut",
+      icon = Icons.Filled.Palette,
+      destination = SettingsSearchDestination.COSMETICS,
+    ),
+    SettingsSearchEntry(
+      id = "card_density",
+      title = "Compact Card Density",
+      locationLabel = "Cosmetics",
+      description = "Tighten vertical padding on Schedule and List cards",
+      keywords = "compact density spacing slim cards cosmetics",
+      icon = Icons.Filled.Palette,
+      destination = SettingsSearchDestination.COSMETICS,
+    ),
+    SettingsSearchEntry(
+      id = "blocked_popup_customization",
+      title = "Custom Blocked Screen Message & Counter",
+      locationLabel = "Cosmetics",
+      description = "Customize the blocked overlay headline, message, and today's attempt counter",
+      keywords = "blocked message popup custom headline motivational quote attempts counter",
       icon = Icons.Filled.Palette,
       destination = SettingsSearchDestination.COSMETICS,
     ),
@@ -333,8 +502,8 @@ private val SETTINGS_SEARCH_INDEX =
       id = "device_setup",
       title = "Device Setup & Permissions",
       locationLabel = "Device Setup",
-      description = "Accessibility, Device Admin, Notifications, Usage Access, Battery, Alarms",
-      keywords = "setup permissions accessibility device admin notifications usage stats battery alarms",
+      description = "Accessibility, Device Admin, Notifications, DND, Location, Camera & Usage Access",
+      keywords = "setup permissions accessibility device admin notifications dnd usage stats battery alarms",
       icon = Icons.Filled.Build,
       destination = SettingsSearchDestination.SETUP,
     ),
@@ -379,10 +548,14 @@ private val SETTINGS_SEARCH_INDEX =
 @Composable
 fun SettingsScreen(
   uiState: VaultLockUiState,
+  onOpenPreferences: (String?) -> Unit = {},
   onOpenCosmetics: (String?) -> Unit,
   onOpenDrawerOrganizer: (Long?, String?) -> Unit,
   onOpenAdvancedSettings: (String?) -> Unit,
   onOpenAccountabilitySettings: (String?) -> Unit = {},
+  onOpenContentFilters: () -> Unit = {},
+  onOpenContextTriggers: () -> Unit = {},
+  onOpenSecurityAudit: () -> Unit = {},
   onExportBackup: (Uri) -> Unit,
   onImportBackup: (Uri) -> Unit,
   onVerifyAndImportBackup: (Uri, String?, (String?) -> Unit) -> Unit = { uri, _, cb ->
@@ -448,8 +621,8 @@ fun SettingsScreen(
       delay(60L)
       val targetIndex =
         when (initialHighlightCardKey) {
-          "backup_card" -> if (canEnforceLock) 2 else 3
-          "changelog_card" -> 4
+          "backup_card" -> if (canEnforceLock) 3 else 4
+          "changelog_card" -> 5
           else -> 0
         }
       listState.animateScrollToItem(targetIndex)
@@ -579,7 +752,7 @@ fun SettingsScreen(
               color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
-              text = "Cosmetics, advanced lock rules, backups, and permissions.",
+              text = "Preferences, cosmetics, security rules, backups, and permissions.",
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -706,6 +879,7 @@ fun SettingsScreen(
               testTag = "settings_search_result_${entry.id}",
               onClick = {
                 when (entry.destination) {
+                  SettingsSearchDestination.PREFERENCES -> onOpenPreferences(entry.id)
                   SettingsSearchDestination.COSMETICS -> onOpenCosmetics(entry.id)
                   SettingsSearchDestination.DRAWER_LAYOUT -> onOpenDrawerOrganizer(null, entry.id)
                   SettingsSearchDestination.ADVANCED -> onOpenAdvancedSettings(entry.id)
@@ -715,6 +889,9 @@ fun SettingsScreen(
                     } else {
                       onOpenAdvancedSettings("accountability_lock")
                     }
+                  SettingsSearchDestination.CONTENT_FILTERS -> onOpenContentFilters()
+                  SettingsSearchDestination.CONTEXT_TRIGGERS -> onOpenContextTriggers()
+                  SettingsSearchDestination.SECURITY_AUDIT -> onOpenSecurityAudit()
                   SettingsSearchDestination.SETUP -> onOpenSetup()
                   SettingsSearchDestination.CHANGELOG -> onOpenChangelog()
                   SettingsSearchDestination.PRIVACY_POLICY -> onOpenPrivacyPolicy()
@@ -724,7 +901,7 @@ fun SettingsScreen(
                     searchQuery = ""
                     coroutineScope.launch {
                       delay(50L)
-                      val idx = if (canEnforceLock) 2 else 3
+                      val idx = if (canEnforceLock) 3 else 4
                       listState.animateScrollToItem(idx)
                       highlightedCardKey = "backup_card"
                     }
@@ -734,7 +911,7 @@ fun SettingsScreen(
                     searchQuery = ""
                     coroutineScope.launch {
                       delay(50L)
-                      listState.animateScrollToItem(4)
+                      listState.animateScrollToItem(5)
                       highlightedCardKey = "changelog_card"
                     }
                   }
@@ -755,21 +932,41 @@ fun SettingsScreen(
           }
         }
 
-        // 1. Cosmetics Navigation Button Card (Drawer Layout, Theme, Quick Presets, Quick Tile & Widgets)
+        // 0. Preferences Navigation Button Card (Convenience, Presets, Limits, Chimes, Biometrics & Log Cap)
+        item(key = "preferences_nav_card", contentType = "preferences_nav_card") {
+          SettingsNavigationCard(
+            icon = Icons.Filled.Tune,
+            iconTint = MaterialTheme.colorScheme.primary,
+            title = "Preferences",
+            subtitle = "Time format, quick presets, lock extensions, drawer defaults, chimes, biometrics & log cap",
+            summary =
+              buildString {
+                append("${uiState.preferences.customDurationPresets.size} presets • ")
+                append("Delay: ${if (preLockDelaySeconds == 0) "Off" else "${preLockDelaySeconds}s"} • ")
+                append(uiState.preferences.allowlistEnforcementAction.displayLabel)
+                if (uiState.preferences.appOpenBiometricLockEnabled) append(" • Bio Lock")
+              },
+            testTag = "open_preferences_settings_button",
+            onClick = { onOpenPreferences(null) },
+            modifier = Modifier.animateItem(),
+          )
+        }
+
+        // 1. Cosmetics Navigation Button Card (Drawer Layout, Theme, Icons, Widgets & Blocked Screen)
         item(key = "cosmetics_nav_card", contentType = "cosmetics_nav_card") {
           SettingsNavigationCard(
             icon = Icons.Filled.Palette,
             iconTint = MaterialTheme.colorScheme.primary,
             title = "Cosmetics",
-            subtitle = "Drawer layout, themes, quick presets, Tile & widgets",
-            summary = "Theme: $activeThemeLabel • $folderCount ${if (folderCount == 1) "folder" else "folders"} • ${uiState.preferences.customDurationPresets.size} presets",
+            subtitle = "Themes, custom icons, drawer HUD, blocked screen style, Tile & 5 widgets",
+            summary = "Theme: $activeThemeLabel • $folderCount ${if (folderCount == 1) "folder" else "folders"}${if (uiState.preferences.cardDensityCompact) " • Compact" else ""}",
             testTag = "open_cosmetics_settings_button",
             onClick = { onOpenCosmetics(null) },
             modifier = Modifier.animateItem(),
           )
         }
 
-        // 2. Advanced Settings Navigation Button Card (Password, Multi-day caps, Exemptions & Rules)
+        // 2. Advanced Settings Navigation Button Card (Password, Accountability, Exemptions, DND, Filters & Security)
         item(key = "advanced_nav_card", contentType = "advanced_nav_card") {
           SettingsNavigationCard(
             icon = Icons.Filled.SettingsSuggest,
@@ -782,7 +979,7 @@ fun SettingsScreen(
               },
             title = "Advanced Settings",
             subtitle =
-              "Deactivation password, Accountability Lock, multi-day caps, exemptions, time format & Face Unlock",
+              "Passwords, Accountability Lock, DND notification snoozing, web filters, triggers & audit",
             summary =
               buildString {
                 if (isAccountabilityActive) {
@@ -796,7 +993,6 @@ fun SettingsScreen(
                 }
                 append("Password: ${if (hasPassword) "On" else "Off"} • ")
                 append("${if (allowExtendedDuration) "Up to 30d" else "24h cap"} • ")
-                append("Delay: ${if (preLockDelaySeconds == 0) "Off" else "${preLockDelaySeconds}s"} • ")
                 append("Exemptions: ${if (allowEmergency) "${uiState.alwaysAllowedPackages.size}" else "Off"}")
               },
             testTag = "open_advanced_settings_button",

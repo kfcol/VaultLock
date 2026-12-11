@@ -92,6 +92,8 @@ class AppUpgradePreservationTest {
             VaultLockDatabase.MIGRATION_7_8,
             VaultLockDatabase.MIGRATION_8_9,
             VaultLockDatabase.MIGRATION_9_10,
+            VaultLockDatabase.MIGRATION_10_11,
+            VaultLockDatabase.MIGRATION_11_12,
           )
           .allowMainThreadQueries()
           .build()
@@ -264,6 +266,8 @@ class AppUpgradePreservationTest {
             VaultLockDatabase.MIGRATION_7_8,
             VaultLockDatabase.MIGRATION_8_9,
             VaultLockDatabase.MIGRATION_9_10,
+            VaultLockDatabase.MIGRATION_10_11,
+            VaultLockDatabase.MIGRATION_11_12,
           )
           .allowMainThreadQueries()
           .build()

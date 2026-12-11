@@ -5,10 +5,12 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.AlarmManager
 import android.app.AppOpsManager
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.PowerManager
 import android.os.Process
@@ -17,6 +19,7 @@ import android.view.accessibility.AccessibilityManager
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.receiver.VaultLockDeviceAdminReceiver
+import com.example.service.NotificationMuteService
 import com.example.service.VaultLockAccessibilityService
 
 data class SystemStatusSnapshot(
@@ -28,7 +31,16 @@ data class SystemStatusSnapshot(
   val isDeviceLockSecure: Boolean = true,
   val isUsageAccessGranted: Boolean = false,
   val supportsGlobalLockAction: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P,
+  val hasNfcHardware: Boolean = false,
+  val isNfcEnabled: Boolean = false,
+  val hasLocationPermission: Boolean = false,
+  val hasCameraPermission: Boolean = false,
+  val isNotificationListenerEnabled: Boolean = false,
+  val isDndPolicyAccessGranted: Boolean = false,
 ) {
+  val hasDndPolicyAccess: Boolean
+    get() = isDndPolicyAccessGranted
+
   val canEnforceLock: Boolean
     get() =
       isAccessibilityEnabled &&
@@ -38,6 +50,7 @@ data class SystemStatusSnapshot(
 object PermissionStatusHelper {
 
   fun inspect(context: Context): SystemStatusSnapshot {
+    val (hasNfc, nfcEnabled) = inspectNfc(context)
     return SystemStatusSnapshot(
       isAccessibilityEnabled = isAccessibilityServiceEnabled(context),
       isDeviceAdminEnabled = isDeviceAdminActive(context),
@@ -47,6 +60,12 @@ object PermissionStatusHelper {
       isDeviceLockSecure = isDeviceSecure(context),
       isUsageAccessGranted = hasUsageAccess(context),
       supportsGlobalLockAction = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P,
+      hasNfcHardware = hasNfc,
+      isNfcEnabled = nfcEnabled,
+      hasLocationPermission = hasLocationPermission(context),
+      hasCameraPermission = hasCameraPermission(context),
+      isNotificationListenerEnabled = isNotificationListenerEnabled(context),
+      isDndPolicyAccessGranted = isDndPolicyAccessGranted(context),
     )
   }
 
@@ -58,7 +77,14 @@ object PermissionStatusHelper {
       runCatching {
         am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
       }.getOrNull()
-    if (enabledList?.any { it.resolveInfo?.serviceInfo?.let { si -> si.packageName == expectedComponent.packageName && si.name == expectedComponent.className } == true } == true) {
+    if (
+      enabledList?.any {
+        it.resolveInfo?.serviceInfo?.let { si ->
+          si.packageName == expectedComponent.packageName &&
+            si.name == expectedComponent.className
+        } == true
+      } == true
+    ) {
       return true
     }
     val enabledSetting =
@@ -74,8 +100,9 @@ object PermissionStatusHelper {
   }
 
   fun isDeviceAdminActive(context: Context): Boolean {
-    val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
-      ?: return false
+    val dpm =
+      context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+        ?: return false
     val admin = ComponentName(context, VaultLockDeviceAdminReceiver::class.java)
     return dpm.isAdminActive(admin)
   }
@@ -108,8 +135,9 @@ object PermissionStatusHelper {
 
   fun hasUsageAccess(context: Context): Boolean {
     return runCatching {
-      val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
-        ?: return@runCatching false
+      val appOps =
+        context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
+          ?: return@runCatching false
       val mode =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
           appOps.unsafeCheckOpNoThrow(
@@ -132,5 +160,45 @@ object PermissionStatusHelper {
         mode == AppOpsManager.MODE_ALLOWED
       }
     }.getOrDefault(false)
+  }
+
+  fun hasLocationPermission(context: Context): Boolean {
+    val fine =
+      ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+        PackageManager.PERMISSION_GRANTED
+    val coarse =
+      ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+        PackageManager.PERMISSION_GRANTED
+    return fine || coarse
+  }
+
+  fun hasCameraPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+      PackageManager.PERMISSION_GRANTED
+
+  fun isNotificationListenerEnabled(context: Context): Boolean {
+    val enabledListeners = NotificationManagerCompat.getEnabledListenerPackages(context)
+    if (enabledListeners.contains(context.packageName)) return true
+    val expected = ComponentName(context, NotificationMuteService::class.java)
+    val raw =
+      Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
+        ?: return false
+    val flat = expected.flattenToString()
+    val shortFlat = expected.flattenToShortString()
+    return raw.split(':').any {
+      it.equals(flat, ignoreCase = true) || it.equals(shortFlat, ignoreCase = true)
+    }
+  }
+
+  fun isDndPolicyAccessGranted(context: Context): Boolean {
+    val nm =
+      context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        ?: return false
+    return nm.isNotificationPolicyAccessGranted
+  }
+
+  private fun inspectNfc(context: Context): Pair<Boolean, Boolean> {
+    val adapter = runCatching { NfcAdapter.getDefaultAdapter(context) }.getOrNull()
+    return if (adapter == null) false to false else true to adapter.isEnabled
   }
 }

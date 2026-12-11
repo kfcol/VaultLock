@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -27,15 +30,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.FaceRetouchingOff
+import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocalHospital
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NotificationsPaused
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -43,6 +53,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -65,9 +76,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.BlocklistBlockAction
-import com.example.data.TimeFormatPreference
+import com.example.data.NotificationMuteMode
 import com.example.domain.AccountabilityLockPolicy
 import com.example.domain.AlwaysAllowedPackages
+import com.example.domain.formatClockHour
+import com.example.domain.resolveIs24Hour
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AccountabilityLockSettingsCard
 import com.example.ui.components.AdaptiveButtonRow
@@ -91,29 +104,34 @@ fun AdvancedSettingsScreen(
   onVerifyAndEnableEmergencyAndKeyboards: (String, (String?) -> Unit) -> Unit,
   onSetDisableFaceUnlockWhileLocked: (Boolean) -> Unit,
   onSetGuardAndroidSettings: (Boolean) -> Unit,
-  onSetPreLockDelaySeconds: (Int) -> Unit,
-  onSetWarnZeroAllowedApps: (Boolean) -> Unit,
   onSetLockAtScheduleStart: (Boolean) -> Unit,
-  onSetDelayScheduleLockUntilAppCloses: (Boolean) -> Unit,
   onSetRequirePasswordToDisableActiveSchedule: (Boolean) -> Unit,
   onVerifyAndDisableActiveSchedulePassword: (String, (String?) -> Unit) -> Unit,
   onSetPreferDeviceAdminLock: (Boolean) -> Unit,
   onSetCooldownMillis: (Long) -> Unit,
   onSetBlocklistBlockAction: (BlocklistBlockAction) -> Unit,
   onSetAllowUnprotectedBlockedPopupDeactivate: (Boolean) -> Unit,
-  onSetTimeFormatPreference: (TimeFormatPreference) -> Unit,
   onSetOrChangeDeactivationPassword: (String?, String, (String?) -> Unit) -> Unit,
   onDisableDeactivationPassword: (String, (String?) -> Unit) -> Unit,
+  onSetNotificationMuteMode: (NotificationMuteMode) -> Unit = {},
+  onSetDailyBudgetResetHour: (Int) -> Unit = {},
+  onSetExternalAutomation: (Boolean, String) -> Unit = { _, _ -> },
+  onOpenContentFilters: () -> Unit = {},
+  onOpenContextTriggers: () -> Unit = {},
+  onOpenSecurityAudit: () -> Unit = {},
   isAdvancedUnlockedViaAppLockGate: Boolean = false,
   onOpenAccountabilitySettings: () -> Unit = {},
   onSetAccountabilityLockEnabled: (Boolean) -> Unit = {},
   onVerifyAndDisableAccountabilityLock: (String, (String?) -> Unit) -> Unit = { _, cb -> cb(null) },
   onVerifyAccountabilityPassword: (String, (String?) -> Unit) -> Unit = { _, cb -> cb(null) },
+  onVerifyAccountabilityToken: ((String, Boolean, (String?, String?) -> Unit) -> Unit)? = null,
+  onShowMessage: (String) -> Unit = {},
   scrollTo: String? = null,
   onNotifySettingsSaved: () -> Unit = {},
   onOpenLockEventLog: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
   val isAnyLockActive = uiState.activeLockState.isAnyLockActive
   val hasPassword = uiState.preferences.hasDeactivationPassword
   val isDeactivationPaused = AccountabilityLockPolicy.isDeactivationPasswordPaused(uiState.preferences)
@@ -123,8 +141,6 @@ fun AdvancedSettingsScreen(
   val allowEmergency = uiState.preferences.allowEmergencyAndKeyboards
   val disableFaceUnlock = uiState.preferences.disableFaceUnlockWhileLocked
   val guardSettings = uiState.preferences.guardAndroidSettings
-  val preLockDelaySeconds = uiState.preferences.preLockDelaySeconds
-  val warnZeroAllowed = uiState.preferences.warnZeroAllowedApps
 
   var showConfigurePasswordDialog by remember { mutableStateOf(false) }
   var configurePasswordError by remember { mutableStateOf<String?>(null) }
@@ -142,6 +158,10 @@ fun AdvancedSettingsScreen(
   var modifiedSettings by remember { mutableStateOf(false) }
 
   val prefs = uiState.preferences
+  var automationSecretInput by remember(prefs.externalAutomationSecret) {
+    mutableStateOf(prefs.externalAutomationSecret)
+  }
+  val is24Hour = resolveIs24Hour(context, prefs.timeFormatPreference)
   val lockDisableExtended =
     allowExtendedDuration &&
       AccountabilityLockPolicy.requiresAccountabilityToDisableExtendedDuration(prefs)
@@ -156,9 +176,6 @@ fun AdvancedSettingsScreen(
   val lockDisableLockAtStart =
     prefs.lockAtScheduleStart &&
       AccountabilityLockPolicy.requiresAccountabilityToDisableLockAtScheduleStart(prefs)
-  val lockEnableDelayUntilClose =
-    !prefs.delayScheduleLockUntilAppCloses &&
-      AccountabilityLockPolicy.requiresAccountabilityToEnableDelayUntilAppCloses(prefs)
   val lockDeactivationControls =
     AccountabilityLockPolicy.requiresAccountabilityForDeactivationPasswordChange(prefs)
   val lockDisableActiveSchedPwd =
@@ -215,16 +232,18 @@ fun AdvancedSettingsScreen(
         "pre_allowed_exemptions" -> 4 to 0
         "face_unlock_guard" -> 5 to 0
         "guard_android_settings" -> 5 to 220
-        "pre_lock_delay" -> 6 to 0
-        "warn_zero_allowed" -> 6 to 220
-        "schedule_auto_lock" -> 7 to 0
-        "delay_schedule_lock_until_close" -> 7 to 180
-        "require_password_disable_active_schedule" -> 7 to 340
-        "blocklist_block_action" -> 8 to 0
-        "blocked_popup_early_deactivate" -> 8 to 260
-        "time_format" -> 9 to 0
+        "schedule_auto_lock" -> 6 to 0
+        "require_password_disable_active_schedule" -> 6 to 180
+        "blocklist_block_action" -> 7 to 0
+        "blocked_popup_early_deactivate" -> 7 to 260
+        "notification_mute" -> 8 to 0
+        "daily_budget_reset" -> 9 to 0
         "lock_engine" -> 10 to 0
-        "lock_event_log" -> 11 to 0
+        "external_automation" -> 11 to 0
+        "content_filters" -> 12 to 0
+        "context_triggers" -> 13 to 0
+        "security_audit" -> 14 to 0
+        "lock_event_log" -> 15 to 0
         else -> null
       }
     }
@@ -272,7 +291,7 @@ fun AdvancedSettingsScreen(
               color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
-              text = "Deactivation password, multi-day caps, exemptions, time format & Face Unlock.",
+              text = "Passwords, Accountability Lock, DND notification snoozing, web filters, triggers & audit.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -906,105 +925,10 @@ fun AdvancedSettingsScreen(
         }
       }
 
-      // D. Confirmation & Delays
-      item(key = "confirmation_delays", contentType = "confirmation_delays_card") {
-        val isDelaysHighlighted =
-          highlightedId == "pre_lock_delay" || highlightedId == "warn_zero_allowed"
-        val delaysBorder by
-          animateColorAsState(
-            targetValue =
-              if (isDelaysHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "delays_card_border",
-          )
-        Surface(
-          shape = MaterialTheme.shapes.large,
-          color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(if (isDelaysHighlighted) 2.dp else 1.dp, delaysBorder),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Text(
-                text = "Confirmation & Delays",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.weight(1f).padding(end = 8.dp),
-              )
-              StatusPill(
-                text = if (preLockDelaySeconds == 0) "INSTANT" else "${preLockDelaySeconds}S DELAY",
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-              )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-              Text(
-                text = "Pre-Lock Countdown Delay",
-                style = MaterialTheme.typography.titleMedium,
-              )
-              Text(
-                text =
-                  "Brief grace timer before Lock Now starts so you can cancel accidental taps.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-              FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
-                listOf(0, 5, 10, 15, 30).forEach { seconds ->
-                  FilterChip(
-                    selected = preLockDelaySeconds == seconds,
-                    onClick = {
-                      modifiedSettings = true
-                      onSetPreLockDelaySeconds(seconds)
-                    },
-                    label = { Text(if (seconds == 0) "Off" else "${seconds}s") },
-                    colors =
-                      FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                      ),
-                    modifier = Modifier.testTag("pre_lock_delay_${seconds}s_chip"),
-                  )
-                }
-              }
-            }
-
-            HorizontalDivider(
-              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-            )
-
-            SettingsToggleRow(
-              title = "Warn on zero allowed apps",
-              subtitle =
-                "Confirm before starting a lock or schedule when 0 user-selected apps are chosen.",
-              checked = warnZeroAllowed,
-              testTag = "toggle_warn_zero_allowed_apps",
-              highlight = highlightedId == "warn_zero_allowed",
-              onCheckedChange = {
-                modifiedSettings = true
-                onSetWarnZeroAllowedApps(it)
-              },
-            )
-          }
-        }
-      }
-
-      // E. Schedule Locking Behavior
+      // D. Schedule Locking Behavior
       item(key = "schedule_locking", contentType = "schedule_locking_card") {
         val isScheduleHighlighted =
           highlightedId == "schedule_auto_lock" ||
-            highlightedId == "delay_schedule_lock_until_close" ||
             highlightedId == "require_password_disable_active_schedule"
         val scheduleBorder by
           animateColorAsState(
@@ -1066,37 +990,6 @@ fun AdvancedSettingsScreen(
                 } else {
                   modifiedSettings = true
                   onSetLockAtScheduleStart(enable)
-                }
-              },
-            )
-
-            HorizontalDivider(
-              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-            )
-
-            SettingsToggleRow(
-              title = "Wait to lock until app closes",
-              subtitle =
-                "If saving or enabling a currently active schedule, keep Allagí open until you leave or close it.",
-              checked = uiState.preferences.delayScheduleLockUntilAppCloses,
-              lockedByAccountability = lockEnableDelayUntilClose,
-              testTag = "toggle_delay_schedule_lock_until_close",
-              highlight = highlightedId == "delay_schedule_lock_until_close",
-              onCheckedChange = { enable ->
-                if (enable && AccountabilityLockPolicy.requiresAccountabilityToEnableDelayUntilAppCloses(prefs)) {
-                  requestAccountabilityApproval(
-                    title = "Enable Deferred Schedule Lock",
-                    subtitle =
-                      "This delays locking while Allagí remains open when an active schedule starts. Enter your Accountability Password to enable.",
-                    confirmLabel = "Enable",
-                    isDestructive = false,
-                  ) {
-                    modifiedSettings = true
-                    onSetDelayScheduleLockUntilAppCloses(true)
-                  }
-                } else {
-                  modifiedSettings = true
-                  onSetDelayScheduleLockUntilAppCloses(enable)
                 }
               },
             )
@@ -1260,22 +1153,22 @@ fun AdvancedSettingsScreen(
         }
       }
 
-      // G. Time Format Preference
-      item(key = "time_format", contentType = "time_format_card") {
-        val currentFormat = uiState.preferences.timeFormatPreference
-        val isTimeHighlighted = highlightedId == "time_format"
-        val timeBorder by
+      // F. Notification Muting & DND Sync
+      item(key = "notification_mute", contentType = "notification_mute_card") {
+        val currentMuteMode = prefs.notificationMuteMode
+        val isHighlighted = highlightedId == "notification_mute"
+        val muteBorder by
           animateColorAsState(
             targetValue =
-              if (isTimeHighlighted) MaterialTheme.colorScheme.primary
+              if (isHighlighted) MaterialTheme.colorScheme.primary
               else MaterialTheme.colorScheme.outlineVariant,
             animationSpec = tween(220),
-            label = "time_format_card_border",
+            label = "notification_mute_border",
           )
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(if (isTimeHighlighted) 2.dp else 1.dp, timeBorder),
+          border = BorderStroke(if (isHighlighted) 2.dp else 1.dp, muteBorder),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
@@ -1287,22 +1180,44 @@ fun AdvancedSettingsScreen(
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Text(
-                text = "Time Format",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f).padding(end = 8.dp),
-              )
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.NotificationsPaused,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text = "Notification Muting & DND",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
               StatusPill(
-                text = currentFormat.displayLabel.uppercase(),
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                text = currentMuteMode.displayLabel.uppercase(),
+                containerColor =
+                  if (currentMuteMode == NotificationMuteMode.OFF) MaterialTheme.colorScheme.surfaceContainerHigh
+                  else MaterialTheme.colorScheme.secondaryContainer,
+                contentColor =
+                  if (currentMuteMode == NotificationMuteMode.OFF) MaterialTheme.colorScheme.onSurfaceVariant
+                  else MaterialTheme.colorScheme.onSecondaryContainer,
               )
             }
 
             Text(
               text =
-                "Choose how schedule times and lock end times appear across Allagí.",
+                when (currentMuteMode) {
+                  NotificationMuteMode.OFF ->
+                    "Allagí does not mute incoming notifications during focus locks."
+                  NotificationMuteMode.MUTE_AND_HOLD ->
+                    "Captures and silences non-exempt app notifications while a lock is active, then automatically releases and pops them up normally once your lock or schedule ends."
+                  NotificationMuteMode.SYSTEM_DND ->
+                    "Enables Android Do Not Disturb during active locks (and holds notifications when Notification Access is granted), automatically restoring prior DND state when unlocked."
+                },
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1311,20 +1226,140 @@ fun AdvancedSettingsScreen(
               horizontalArrangement = Arrangement.spacedBy(8.dp),
               verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-              TimeFormatPreference.entries.forEach { option ->
+              NotificationMuteMode.entries.forEach { mode ->
                 FilterChip(
-                  selected = currentFormat == option,
+                  selected = currentMuteMode == mode,
                   onClick = {
                     modifiedSettings = true
-                    onSetTimeFormatPreference(option)
+                    onSetNotificationMuteMode(mode)
                   },
-                  label = { Text(option.displayLabel) },
+                  label = { Text(mode.displayLabel) },
                   colors =
                     FilterChipDefaults.filterChipColors(
                       selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                       selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     ),
-                  modifier = Modifier.testTag("time_format_${option.storageKey}_chip"),
+                  modifier = Modifier.testTag("notification_mute_${mode.storageKey}_chip"),
+                )
+              }
+            }
+
+            if (
+              currentMuteMode == NotificationMuteMode.MUTE_AND_HOLD &&
+                !uiState.systemStatus.isNotificationListenerEnabled
+            ) {
+              OutlinedButton(
+                onClick = {
+                  runCatching {
+                    context.startActivity(
+                      Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                  }.onFailure { onOpenSetup() }
+                },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().testTag("grant_notification_listener_button"),
+              ) {
+                SingleLineFitText(text = "Grant Notification Access (Required to Hold & Release)")
+              }
+            } else if (
+              currentMuteMode == NotificationMuteMode.SYSTEM_DND &&
+                !uiState.systemStatus.isDndPolicyAccessGranted
+            ) {
+              OutlinedButton(
+                onClick = {
+                  runCatching {
+                    context.startActivity(
+                      Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                  }.onFailure { onOpenSetup() }
+                },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().testTag("grant_dnd_policy_button"),
+              ) {
+                SingleLineFitText(text = "Grant Do Not Disturb Access")
+              }
+            }
+          }
+        }
+      }
+
+      // G. Daily App Budget Reset Hour
+      item(key = "daily_budget_reset", contentType = "daily_budget_reset_card") {
+        val isHighlighted = highlightedId == "daily_budget_reset"
+        val resetBorder by
+          animateColorAsState(
+            targetValue =
+              if (isHighlighted) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(220),
+            label = "budget_reset_border",
+          )
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(if (isHighlighted) 2.dp else 1.dp, resetBorder),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Schedule,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text = "Daily App Budget Reset Hour",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+              StatusPill(
+                text = formatClockHour(prefs.dailyBudgetResetHour, is24Hour).uppercase(),
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+            }
+
+            Text(
+              text =
+                "Sets the hour of day when per-list daily app usage budgets and daily launch counters reset back to zero.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              listOf(0, 3, 4, 5, 6).forEach { hour ->
+                FilterChip(
+                  selected = prefs.dailyBudgetResetHour == hour,
+                  onClick = {
+                    modifiedSettings = true
+                    onSetDailyBudgetResetHour(hour)
+                  },
+                  label = { Text(formatClockHour(hour, is24Hour)) },
+                  colors =
+                    FilterChipDefaults.filterChipColors(
+                      selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                      selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                  modifier = Modifier.testTag("budget_reset_hour_${hour}_chip"),
                 )
               }
             }
@@ -1416,10 +1451,285 @@ fun AdvancedSettingsScreen(
         }
       }
 
-      // I. Lock Event Log
+      // I. Tasker & External Intent Control
+      item(key = "external_automation", contentType = "external_automation_card") {
+        val isHighlighted = highlightedId == "external_automation"
+        val autoBorder by
+          animateColorAsState(
+            targetValue =
+              if (isHighlighted) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(220),
+            label = "external_automation_border",
+          )
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(if (isHighlighted) 2.dp else 1.dp, autoBorder),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Bolt,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text = "Tasker & Intent Automation",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+              StatusPill(
+                text = if (prefs.externalAutomationEnabled) "ON" else "OFF",
+                containerColor =
+                  if (prefs.externalAutomationEnabled) MaterialTheme.colorScheme.secondaryContainer
+                  else MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor =
+                  if (prefs.externalAutomationEnabled) MaterialTheme.colorScheme.onSecondaryContainer
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+
+            SettingsToggleRow(
+              title = "Allow external automation intents",
+              subtitle =
+                "Lets Tasker, MacroDroid, or ADB scripts send com.example.ACTION_AUTOMATION (command: start_lock, stop_lock, extend_lock).",
+              checked = prefs.externalAutomationEnabled,
+              testTag = "toggle_external_automation",
+              highlight = isHighlighted,
+              onCheckedChange = { enabled ->
+                modifiedSettings = true
+                onSetExternalAutomation(enabled, automationSecretInput.trim())
+              },
+            )
+
+            AnimatedVisibility(visible = prefs.externalAutomationEnabled) {
+              Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                  value = automationSecretInput,
+                  onValueChange = { automationSecretInput = it },
+                  label = { Text("Shared Secret (Recommended)") },
+                  placeholder = { Text("Pass via extra \"secret\"") },
+                  singleLine = true,
+                  modifier = Modifier.fillMaxWidth().testTag("external_automation_secret_input"),
+                )
+                FilledTonalButton(
+                  onClick = {
+                    modifiedSettings = true
+                    onSetExternalAutomation(true, automationSecretInput.trim())
+                    onShowMessage("Automation secret saved.")
+                  },
+                  shape = RoundedCornerShape(10.dp),
+                  modifier = Modifier.fillMaxWidth().testTag("save_automation_secret_button"),
+                ) {
+                  SingleLineFitText(text = "Save Automation Secret")
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // J. Short-Form Feeds & Web Filters
+      item(key = "content_filters", contentType = "content_filters_nav_card") {
+        val isHighlighted = highlightedId == "content_filters"
+        val filterBorder by
+          animateColorAsState(
+            targetValue =
+              if (isHighlighted) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(220),
+            label = "content_filters_border",
+          )
+        Surface(
+          onClick = onOpenContentFilters,
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(if (isHighlighted) 2.dp else 1.dp, filterBorder),
+          modifier = Modifier.fillMaxWidth().testTag("open_content_filters_button"),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.FilterAlt,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text = "Short-Form Feeds & Web Filters",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+              Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Open Content Filters",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Text(
+              text =
+                "Block YouTube Shorts, Instagram/Facebook Reels, TikTok feeds, domains, or keyword URLs offline.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+
+      // K. Automated Context Triggers
+      item(key = "context_triggers", contentType = "context_triggers_nav_card") {
+        val isHighlighted = highlightedId == "context_triggers"
+        val triggerBorder by
+          animateColorAsState(
+            targetValue =
+              if (isHighlighted) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(220),
+            label = "context_triggers_border",
+          )
+        Surface(
+          onClick = onOpenContextTriggers,
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(if (isHighlighted) 2.dp else 1.dp, triggerBorder),
+          modifier = Modifier.fillMaxWidth().testTag("open_context_triggers_button"),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.LocationOn,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text = "Automated Context Triggers",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+              Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Open Context Triggers",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Text(
+              text =
+                "Auto-start locks via Wi-Fi networks, GPS geofence zones, NFC tags, QR codes, or bedtime charging.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+
+      // L. Security & Tamper Audit
+      item(key = "security_audit", contentType = "security_audit_nav_card") {
+        val isHighlighted = highlightedId == "security_audit"
+        val auditBorder by
+          animateColorAsState(
+            targetValue =
+              if (isHighlighted) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(220),
+            label = "security_audit_border",
+          )
+        Surface(
+          onClick = onOpenSecurityAudit,
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(if (isHighlighted) 2.dp else 1.dp, auditBorder),
+          modifier = Modifier.fillMaxWidth().testTag("open_security_audit_button"),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Security,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text = "Security & Tamper Audit",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+              Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Open Security Audit",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Text(
+              text =
+                "Review failed password attempts, system clock jump detection, quarantined new installs & guard diagnostics.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+
+      // M. Lock Event Log
       item(key = "lock_event_log", contentType = "lock_event_log_card") {
         val isLogHighlighted = highlightedId == "lock_event_log"
         val logCount = uiState.lockLogSessions.size
+        val logLimit = prefs.lockEventLogLimit
         val logBorder by
           animateColorAsState(
             targetValue =
@@ -1466,7 +1776,9 @@ fun AdvancedSettingsScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
               ) {
                 StatusPill(
-                  text = "$logCount/10 SESSIONS",
+                  text =
+                    if (logLimit <= 0) "$logCount SESSIONS"
+                    else "$logCount/$logLimit SESSIONS",
                   containerColor =
                     if (logCount > 0) MaterialTheme.colorScheme.secondaryContainer
                     else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1484,7 +1796,11 @@ fun AdvancedSettingsScreen(
 
             Text(
               text =
-                "Inspect up to 10 recent Lock Now and Scheduled sessions to see exact timestamps and which app or action triggered every screen lock.",
+                if (logLimit <= 0) {
+                  "Inspect unlimited Lock Now and Scheduled sessions with trigger timelines and export to CSV."
+                } else {
+                  "Inspect up to $logLimit recent Lock Now and Scheduled sessions (rolling history) with trigger timelines and export to CSV."
+                },
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1660,6 +1976,9 @@ fun AdvancedSettingsScreen(
       confirmLabel = gate.confirmLabel,
       isDestructive = gate.isDestructive,
       isAccountabilityPassword = true,
+      hasBoundNfc = prefs.hasAccountabilityNfcTag,
+      hasBoundQr = prefs.hasAccountabilityQrCode,
+      onVerifyPartnerToken = onVerifyAccountabilityToken,
       errorMessage = accGateError,
       isVerifying = isAccGateVerifying,
       onDismiss = {

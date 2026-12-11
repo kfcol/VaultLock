@@ -10,6 +10,9 @@ sealed interface WikiDestination {
   /** Opens Device Setup & Permissions (pushes on top of Wiki). */
   data object Setup : WikiDestination
 
+  /** Opens Preferences settings and optionally scrolls to/highlights [scrollTo]. */
+  data class Preferences(val scrollTo: String? = null) : WikiDestination
+
   /** Opens Cosmetics settings and optionally auto-expands, scrolls to, and highlights [scrollTo]. */
   data class Cosmetics(val scrollTo: String? = null) : WikiDestination
 
@@ -22,7 +25,16 @@ sealed interface WikiDestination {
   /** Opens Accountability Lock settings and scrolls to/highlights [scrollTo] (gated when active). */
   data class AccountabilityLock(val scrollTo: String? = null) : WikiDestination
 
-  /** Opens the forensic 10-session Lock Event Log. */
+  /** Opens Short-Form Feeds & Web Filters. */
+  data object ContentFilters : WikiDestination
+
+  /** Opens Automated Context Triggers. */
+  data object ContextTriggers : WikiDestination
+
+  /** Opens Security & Tamper Audit. */
+  data object SecurityAudit : WikiDestination
+
+  /** Opens the forensic Lock Event Log. */
   data object LockEventLog : WikiDestination
 
   /** Opens the Stats Tracked Apps filter screen. */
@@ -55,6 +67,7 @@ enum class WikiIconKey {
   STATS,
   PASSWORD,
   ACCOUNTABILITY,
+  PREFERENCES,
   COSMETICS,
   ADVANCED_RULES,
   BACKUP_PRIVACY,
@@ -208,8 +221,8 @@ private fun coreWikiChapters(): List<WikiChapter> =
             links =
               listOf(
                 WikiActionLink("Open Lock Tab", WikiDestination.MainTab("lock_now")),
-                WikiActionLink("Customize Duration Presets", WikiDestination.Cosmetics("quick_lock_presets")),
-                WikiActionLink("Pre-Lock Countdown Delay", WikiDestination.AdvancedSettings("pre_lock_delay")),
+                WikiActionLink("Customize Duration Presets", WikiDestination.Preferences("quick_lock_presets")),
+                WikiActionLink("Pre-Lock Countdown Delay", WikiDestination.Preferences("pre_lock_delay")),
               ),
           ),
           WikiSection(
@@ -231,11 +244,12 @@ private fun coreWikiChapters(): List<WikiChapter> =
           ),
           WikiSection(
             id = "ql_active_controls",
-            heading = "Extending or Stopping an Active Lock",
+            heading = "Strict No-Cancel, Extending & Stopping Locks",
             body =
-              "While Lock Now is running, you can add extra time right from the Lock tab or the Allowed Apps Drawer (+15m or +1h, up to your active cap). Stopping early requires either holding the stop button (if no password is set) or entering your Deactivation / Accountability Password.",
+              "Toggle Strict No-Cancel on the Lock tab for an irreversible commitment session that cannot be cancelled early until its timer finishes. While unlocked, you can also extend active Lock Now timers (+15m / +30m / +1h — requiring your phone to be unlocked by default), add optional lock tags, or use Focus Presets (Deep Work, Study, Sleep, Social Detox).",
             links =
               listOf(
+                WikiActionLink("Extend & Strict Preferences", WikiDestination.Preferences("extend_active_lock")),
                 WikiActionLink("Deactivation Password", WikiDestination.AdvancedSettings("deactivation_password")),
                 WikiActionLink("Open Lock Tab", WikiDestination.MainTab("lock_now")),
               ),
@@ -255,25 +269,28 @@ private fun coreWikiChapters(): List<WikiChapter> =
         listOf(
           WikiSection(
             id = "al_modes",
-            heading = "Allowlist Mode vs. Blocklist Mode",
+            heading = "Allowlists, Blocklists, Budgets & Pause-to-Open",
             body =
-              "Allagí supports two distinct locking styles. You can build as many lists of either type as you want and switch between them per Lock Now session or per Schedule.",
+              "Allagí supports Allowlist Mode, Blocklist Mode, and Pause-to-Open Mode (a mindful breathing delay before opening distracting apps), plus optional per-list Daily Usage Budgets and Daily Launch Limits (disabled by default in Preferences). Lists can also be tagged with custom color and category badges.",
             steps =
               listOf(
-                "Allowlist Mode (Strict Lockout): ONLY switched-on apps stay usable. Opening any other app immediately returns Home and locks the screen. Launch your allowed apps from the Allowed Apps Drawer.",
-                "Blocklist Mode (Specific App Blocking): ALL normal apps on your phone stay usable EXCEPT the switched-on blocked apps. Opening a blocked app closes it silently in the background and either returns Home or shows a fullscreen blocked popup.",
+                "Allowlist Mode (Strict Lockout): ONLY switched-on apps stay usable. Configure default handling outside allowed apps (Lock Phone Screen, Open Allowed Drawer, or Locked Popup + Drawer) in Preferences or per schedule.",
+                "Blocklist Mode (Specific App Blocking): ALL normal apps stay usable EXCEPT switched-on blocked apps.",
+                "Pause-to-Open & Daily Budgets: Add a calming pause overlay or set daily minutes / launch caps with automatic midnight/custom reset.",
               ),
             links =
               listOf(
                 WikiActionLink("Open Lists Tab", WikiDestination.MainTab("allowlist")),
-                WikiActionLink("Blocklist Block Action", WikiDestination.AdvancedSettings("blocklist_block_action")),
+                WikiActionLink("Outside-Allowed Action", WikiDestination.Preferences("allowlist_enforcement_action")),
+                WikiActionLink("Daily Launch Limits", WikiDestination.Preferences("daily_launch_limits")),
+                WikiActionLink("Budget Reset Hour", WikiDestination.AdvancedSettings("daily_budget_reset")),
               ),
           ),
           WikiSection(
             id = "al_editor",
             heading = "Creating, Editing & Starring Default Lists",
             body =
-              "Every list can be named, switched between Allowlist and Blocklist mode, and optionally starred as your Default list (automatically selected for Lock Now, widgets, and quick schedules).",
+              "Every list can be named, switched between Allowlist, Blocklist, or Pause-to-Open mode, customized with color/icon badges, and optionally starred as your Default list (automatically selected for Lock Now, widgets, and quick schedules).",
             steps =
               listOf(
                 "Open the Lists tab and tap + to create a new list (or tap any existing card to edit).",
@@ -281,13 +298,14 @@ private fun coreWikiChapters(): List<WikiChapter> =
                 "Tap the A–Z / Most Used button beside search to sort alphabetically or by screen time.",
                 "Toggle Allowed/Blocked Only or System Apps chips to narrow the picker, or use Select All / Select None for fast bulk edits.",
                 "For Allowlists, tap Edit Drawer Layout directly inside the editor to organize folders and hide apps for that specific list.",
+                "On the Lists tab, hold down any list card and drag vertically to pin your favorites at the top—or hold and release to enter multi-select mode and delete multiple lists at once.",
               ),
             links =
               listOf(
                 WikiActionLink("Open Lists Tab", WikiDestination.MainTab("allowlist")),
                 WikiActionLink("Drawer Layout Organizer", WikiDestination.DrawerOrganizer()),
               ),
-            tip = "If a list is currently enforcing an active lock and you have a Deactivation Password, saving edits requires your password.",
+            tip = "Custom list order stays saved across restarts and JSON backups. Deleting password-protected or actively enforcing lists in a batch asks for your password once.",
           ),
           WikiSection(
             id = "al_block_actions",
@@ -309,7 +327,7 @@ private fun coreWikiChapters(): List<WikiChapter> =
       title = "Schedules & Automation",
       shortChipLabel = "Schedules",
       categoryTag = "CORE",
-      summary = "Weekday & overnight windows, handover, reminders & reboot recovery",
+      summary = "Weekday windows, Vacation Pause, skip-once, reminders & exact alarms",
       iconKey = WikiIconKey.SCHEDULES,
       sections =
         listOf(
@@ -317,38 +335,39 @@ private fun coreWikiChapters(): List<WikiChapter> =
             id = "sc_create",
             heading = "Setting Up Recurring Schedules",
             body =
-              "Automate bedtime lockouts, study blocks, or workday app limits. Schedules support any combination of weekdays and overnight windows that cross midnight (for example, 10:30 PM to 6:30 AM).",
+              "Automate bedtime lockouts, study blocks, or workday app limits. Schedules support any combination of weekdays, overnight windows crossing midnight, optional Start/End date bounds, Vacation Pause, and Skip Next Occurrence.",
             steps =
               listOf(
                 "Open the Schedules tab and tap + to add a schedule.",
                 "Enter a name (leaving it blank assigns \"Schedule\" with automatic numbering for duplicates).",
-                "Pick your start and end times plus the active days of the week.",
-                "Attach an existing Allowlist or Blocklist—or create a brand-new list inline.",
-                "Optionally enable a pre-schedule reminder (off by default) to get a heads-up notification before locking starts.",
+                "Pick your start and end times, active days of the week, and optional Start/End date range or per-schedule action outside allowed apps.",
+                "Attach an existing Allowlist, Blocklist, or Pause-to-Open list—or create a brand-new list inline.",
+                "Optionally enable a pre-schedule reminder (off by default) for accurate heads-up alerts before locking starts, or tap Skip Next on a card to skip one upcoming window.",
+                "Hold down any schedule card and drag vertically to reorder your list, or hold and release to select multiple schedules and delete them together (active running schedules are skipped safely).",
               ),
             links =
               listOf(
                 WikiActionLink("Open Schedules Tab", WikiDestination.MainTab("schedules")),
-                WikiActionLink("Time Format (12h / 24h)", WikiDestination.AdvancedSettings("time_format")),
+                WikiActionLink("Time Format (12h / 24h)", WikiDestination.Preferences("time_format")),
               ),
           ),
           WikiSection(
             id = "sc_behavior",
-            heading = "Start Timing, Handover & Reboot Survival",
+            heading = "Start Timing, Vacation Pause, Handover & Reboot Survival",
             body =
-              "Allagí handles real-world overlaps and restarts automatically so focus windows stay reliable.",
+              "Allagí handles real-world overlaps, exact-minute alarm scheduling, and restarts automatically so focus windows stay accurate and reliable.",
             steps =
               listOf(
                 "Lock right at schedule start: Locks the screen the moment a schedule begins (toggleable in Advanced Settings).",
                 "Wait to lock until app closes: If you turn on a schedule that is already in its time window, Allagí waits until you leave Allagí (or finish a popup dialog) before locking.",
-                "Seamless Handover: If a one-time Lock Now expires while a Schedule is active, enforcement smoothly hands over (including blocklist-to-allowlist switches).",
-                "Reboot Recovery: Active schedules and Lock Now sessions automatically re-arm after your phone restarts.",
+                "Vacation Pause: Temporarily suspend all automated schedules from the compact pause bar in Schedules without editing each one.",
+                "Seamless Handover & Reboot Recovery: Expiring Lock Now sessions hand over smoothly to overlapping schedules and re-arm automatically after reboots.",
                 "Active Delete Guard: A running schedule must be turned off before it can be deleted.",
               ),
             links =
               listOf(
                 WikiActionLink("Auto-Lock at Start", WikiDestination.AdvancedSettings("schedule_auto_lock")),
-                WikiActionLink("Wait Until App Closes", WikiDestination.AdvancedSettings("delay_schedule_lock_until_close")),
+                WikiActionLink("Wait Until App Closes", WikiDestination.Preferences("delay_schedule_lock_until_close")),
                 WikiActionLink("Active Schedule Password", WikiDestination.AdvancedSettings("require_password_disable_active_schedule")),
               ),
           ),
@@ -379,6 +398,7 @@ private fun coreWikiChapters(): List<WikiChapter> =
               listOf(
                 WikiActionLink("Drawer Access Settings", WikiDestination.Cosmetics("drawer_layout")),
                 WikiActionLink("Floating Drawer Button", WikiDestination.Cosmetics("floating_drawer_button")),
+                WikiActionLink("Drawer HUD & Speed Dial", WikiDestination.Cosmetics("drawer_header_options")),
               ),
             tip = "The floating button automatically hides during Specific App Blocking (blocklist) sessions since your normal home screen stays open.",
           ),
@@ -386,7 +406,7 @@ private fun coreWikiChapters(): List<WikiChapter> =
             id = "dr_organize",
             heading = "Folders, Hidden Items, Sorting & Search",
             body =
-              "Each Allowlist supports its own custom drawer layout profile. Group essential tools into folders, tuck rarely used utility apps into Hidden, and add or remove apps right inside the organizer.",
+              "Each Allowlist supports its own custom drawer layout profile. Group essential tools into folders, tuck rarely used utility apps into Hidden, toggle Header HUD (clock, battery, countdown, flashlight, and speed-dial numbers), and add or remove apps right inside the organizer.",
             steps =
               listOf(
                 "Open Cosmetics → Drawer Layout Organizer (or tap Edit Drawer Layout inside any Allowlist).",
@@ -408,7 +428,7 @@ private fun coreWikiChapters(): List<WikiChapter> =
       title = "Widgets & Quick Settings Tile",
       shortChipLabel = "Widgets",
       categoryTag = "ACCESS",
-      summary = "One-tap home screen widgets, quick lock menu & Android Quick Tile",
+      summary = "5 home screen widgets (1×1 to 4×1), quick lock menu & Quick Tile",
       iconKey = WikiIconKey.WIDGETS,
       sections =
         listOf(
@@ -416,18 +436,18 @@ private fun coreWikiChapters(): List<WikiChapter> =
             id = "wt_widgets",
             heading = "Home Screen Widgets & Quick Lock Menu",
             body =
-              "Start focus sessions directly from your Android home screen without opening Allagí first. Configurable widgets let you pick a specific app list and duration or open a compact Quick Lock menu.",
+              "Start focus sessions directly from your home screen with 5 widget styles: 1×1 Compact, 3×1 Bar, 2×2 Live Status, 4×1 Quick Presets, and 2×2 Streak & Today widget.",
             steps =
               listOf(
-                "Long-press an empty space on your phone's home screen and tap Widgets.",
-                "Scroll to Allagí and drag your preferred widget onto the home screen.",
-                "Pick the target duration and app list in the widget setup screen.",
-                "Tap the widget anytime to start locking immediately or view live status.",
+                "Long-press an empty space on your phone's home screen and tap Widgets (or pin straight from Cosmetics).",
+                "Choose any of the 5 Allagí widget sizes and drag it onto your home screen.",
+                "Pick the target duration and app list in the widget setup screen (for 1×1 / 3×1).",
+                "Tap the widget anytime to start locking immediately, open a preset, or check your streak.",
               ),
             links =
               listOf(
-                WikiActionLink("Quick Tile & Widgets", WikiDestination.Cosmetics("quick_tile_widgets")),
-                WikiActionLink("Quick Lock Presets", WikiDestination.Cosmetics("quick_lock_presets")),
+                WikiActionLink("Quick Tile & 5 Widgets", WikiDestination.Cosmetics("quick_tile_widgets")),
+                WikiActionLink("Quick Lock Presets", WikiDestination.Preferences("quick_lock_presets")),
               ),
           ),
           WikiSection(
@@ -448,23 +468,24 @@ private fun coreWikiChapters(): List<WikiChapter> =
     WikiChapter(
       id = "stats",
       number = 7,
-      title = "Stats & Screen Time",
+      title = "Stats, Heat Map & Insights",
       shortChipLabel = "Stats",
       categoryTag = "INSIGHTS",
-      summary = "Streaks, persistent timeframes, donut chart, baseline & Tracked Apps",
+      summary = "Streaks, Focus Heat Map, personal records, CSV export & Tracked Apps",
       iconKey = WikiIconKey.STATS,
       sections =
         listOf(
           WikiSection(
             id = "st_overview",
-            heading = "Lock Streaks, Activity Bars & Donut Breakdown",
+            heading = "Lock Streaks, Activity Bars, Heat Map & Personal Records",
             body =
-              "The Stats tab tracks your consistency and shows how much phone time you've reclaimed. Allagí remembers your chosen screen time window (Today / 7 Days / 30 Days) and lock activity chart span (7d / 14d) across app restarts and JSON backups.",
+              "The Stats tab tracks your consistency and shows reclaimed phone time. Inspect Today / 7 Days / 30 Days usage, tap any day in the activity bars, or tap View Heat Map & Records to reveal your 12-week focus grid and lifetime milestones cleanly on demand.",
             steps =
               listOf(
                 "Open the Stats tab to view active focus streak, blocked-app interceptions, and total locked hours.",
                 "Tap any bar in the 7d / 14d lock activity chart to inspect that exact day's lock totals.",
-                "Grant Usage Access to unlock the round Screen Time donut chart, event-accurate per-app rankings, and your before-vs-after daily average comparison.",
+                "Tap View Heat Map & Records to expand your 12-week Focus Heat Map grid, Personal Bests, and longest session milestones without cluttering your dashboard.",
+                "Grant Usage Access to unlock the round Screen Time donut chart, per-app rankings, and your before-vs-after daily average comparison.",
               ),
             links =
               listOf(

@@ -221,8 +221,33 @@ enum class AppIconPreset(
     }
 
     /**
-     * Resolves which bundled launcher icon should be active given the user's current theme
-     * preferences and system dark mode state.
+     * Resolves the automatic theme-matched bundled icon preset ignoring any explicit user override.
+     */
+    fun resolveThemeAutoPreset(
+      appTheme: AppThemeOption,
+      followSystemTheme: Boolean,
+      systemInDarkTheme: Boolean,
+      customPalette: CustomThemePalette,
+    ): AppIconPreset {
+      if (followSystemTheme) {
+        return if (systemInDarkTheme) DARK else LIGHT
+      }
+      return when (appTheme) {
+        AppThemeOption.DEFAULT -> DEFAULT
+        AppThemeOption.LIGHT -> LIGHT
+        AppThemeOption.DARK -> DARK
+        AppThemeOption.WARM_BEDTIME -> WARM
+        AppThemeOption.RED_BLACK -> SITH
+        AppThemeOption.CUSTOM -> findNearestForPalette(customPalette)
+      }
+    }
+
+    /**
+     * Resolves which bundled launcher icon should be active given the user's Custom Icons toggle,
+     * optional explicit icon override, active theme, and system dark mode state.
+     *
+     * When [themedIconEnabled] (Custom Icons) is true, an explicit [customAppIconKey] applies across
+     * all themes including Follow System. When `null`, it automatically matches the active theme.
      */
     fun resolveActivePreset(
       themedIconEnabled: Boolean,
@@ -233,18 +258,13 @@ enum class AppIconPreset(
       customAppIconKey: String?,
     ): AppIconPreset {
       if (!themedIconEnabled) return DEFAULT
-      if (followSystemTheme) {
-        return if (systemInDarkTheme) DARK else LIGHT
-      }
-      return when (appTheme) {
-        AppThemeOption.DEFAULT -> DEFAULT
-        AppThemeOption.LIGHT -> LIGHT
-        AppThemeOption.DARK -> DARK
-        AppThemeOption.WARM_BEDTIME -> WARM
-        AppThemeOption.RED_BLACK -> SITH
-        AppThemeOption.CUSTOM ->
-          fromStorageKey(customAppIconKey) ?: findNearestForPalette(customPalette)
-      }
+      fromStorageKey(customAppIconKey)?.let { return it }
+      return resolveThemeAutoPreset(
+        appTheme = appTheme,
+        followSystemTheme = followSystemTheme,
+        systemInDarkTheme = systemInDarkTheme,
+        customPalette = customPalette,
+      )
     }
 
     /**
@@ -427,13 +447,88 @@ object AppIconManager {
     return false
   }
 
+  const val EXTRA_RETURN_COSMETICS_SCROLL_TO = "com.example.EXTRA_RETURN_COSMETICS_SCROLL_TO"
+  const val DEFAULT_RETURN_COSMETICS_SCROLL_TO = "themed_app_icon"
+  const val RETURN_MARKER_TTL_MILLIS = 15_000L
+  private const val RETURN_PREFS_NAME = "allagi_icon_restart_return"
+  private const val KEY_PENDING_SCROLL_TO = "pending_cosmetics_scroll_to"
+  private const val KEY_PENDING_AT_MILLIS = "pending_at_millis"
+
+  /**
+   * Stores a short-lived one-shot return target synchronously before restarting the app so rare
+   * OEM process resets during `<activity-alias>` swaps still land back in Cosmetics.
+   */
+  fun savePendingCosmeticsReturn(
+    context: Context,
+    scrollTo: String,
+    nowMillis: Long = System.currentTimeMillis(),
+  ) {
+    if (scrollTo.isBlank()) return
+    runCatching {
+      context.applicationContext
+        .getSharedPreferences(RETURN_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_PENDING_SCROLL_TO, scrollTo)
+        .putLong(KEY_PENDING_AT_MILLIS, nowMillis)
+        .commit()
+    }
+  }
+
+  /**
+   * Consumes and clears any pending Cosmetics return target from either [intent] or the one-shot
+   * short-TTL preference marker. Returns `null` on normal launches or expired markers.
+   */
+  fun consumePendingCosmeticsReturn(
+    context: Context,
+    intent: Intent?,
+    nowMillis: Long = System.currentTimeMillis(),
+  ): String? {
+    val fromIntent =
+      intent
+        ?.getStringExtra(EXTRA_RETURN_COSMETICS_SCROLL_TO)
+        ?.takeIf { it.isNotBlank() }
+    if (intent?.hasExtra(EXTRA_RETURN_COSMETICS_SCROLL_TO) == true) {
+      intent.removeExtra(EXTRA_RETURN_COSMETICS_SCROLL_TO)
+    }
+
+    val prefs =
+      runCatching {
+        context.applicationContext.getSharedPreferences(RETURN_PREFS_NAME, Context.MODE_PRIVATE)
+      }.getOrNull()
+    val storedScrollTo = prefs?.getString(KEY_PENDING_SCROLL_TO, null)?.takeIf { it.isNotBlank() }
+    val storedAt = prefs?.getLong(KEY_PENDING_AT_MILLIS, -1L) ?: -1L
+    if (storedScrollTo != null || storedAt >= 0L) {
+      runCatching {
+        prefs?.edit()?.remove(KEY_PENDING_SCROLL_TO)?.remove(KEY_PENDING_AT_MILLIS)?.commit()
+      }
+    }
+
+    if (fromIntent != null) return fromIntent
+    if (storedScrollTo != null && storedAt >= 0L) {
+      val age = nowMillis - storedAt
+      if (age in 0L..RETURN_MARKER_TTL_MILLIS) {
+        return storedScrollTo
+      }
+    }
+    return null
+  }
+
   /**
    * Applies [target] and immediately relaunches the task onto the newly enabled alias while
    * [activity] is still foreground (complying with Android background activity launch rules).
+   * When [returnCosmeticsScrollTo] is non-null, re-opens directly to Cosmetics with that section
+   * expanded and highlighted.
    */
-  fun applyLauncherIconAndRestart(activity: Activity, target: AppIconPreset) {
+  fun applyLauncherIconAndRestart(
+    activity: Activity,
+    target: AppIconPreset,
+    returnCosmeticsScrollTo: String? = DEFAULT_RETURN_COSMETICS_SCROLL_TO,
+  ) {
     val appContext = activity.applicationContext
     val pkg = appContext.packageName
+    if (!returnCosmeticsScrollTo.isNullOrBlank()) {
+      savePendingCosmeticsReturn(appContext, returnCosmeticsScrollTo)
+    }
     applyLauncherIcon(appContext, target)
 
     val aliasIntent = Intent.makeRestartActivityTask(ComponentName(pkg, target.fullAliasClassName))
@@ -441,13 +536,18 @@ object AppIconManager {
       runCatching { appContext.packageManager.resolveActivity(aliasIntent, 0) != null }
         .getOrDefault(false)
     val restartIntent =
-      if (canResolveAlias) {
-        aliasIntent
-      } else {
-        Intent(appContext, activity::class.java).apply {
-          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+      (if (canResolveAlias) {
+          aliasIntent
+        } else {
+          Intent(appContext, activity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+          }
+        })
+        .apply {
+          if (!returnCosmeticsScrollTo.isNullOrBlank()) {
+            putExtra(EXTRA_RETURN_COSMETICS_SCROLL_TO, returnCosmeticsScrollTo)
+          }
         }
-      }
     runCatching { activity.startActivity(restartIntent) }
     activity.finishAffinity()
   }

@@ -6,9 +6,16 @@ import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import com.example.MainActivity
+import com.example.data.HapticFeedbackMode
 import com.example.data.ScheduleEntity
 import com.example.domain.LockEvaluator
 import com.example.domain.PermissionStatusHelper
@@ -16,6 +23,7 @@ import com.example.receiver.BootAndAlarmReceiver
 import com.example.receiver.VaultLockDeviceAdminReceiver
 import com.example.ui.drawer.AllowedLauncherActivity
 import com.example.ui.drawer.BlockedAppActivity
+import com.example.ui.drawer.PausePromptActivity
 import com.example.ui.widget.QuickLockMenuActivity
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -47,16 +55,19 @@ object ScreenLockController {
     triggerClassHint: String?,
   ): Boolean {
     if (candidatePackage != ownPackageName) return false
-    if (isDrawerVisible || isBlockedPopupVisible || isQuickLockMenuVisible) return true
+    if (isDrawerVisible || isBlockedPopupVisible || isQuickLockMenuVisible || PausePromptActivity.isVisible) {
+      return true
+    }
     if (
       triggerClassHint == AllowedLauncherActivity::class.java.name ||
         triggerClassHint == BlockedAppActivity::class.java.name ||
-        triggerClassHint == QuickLockMenuActivity::class.java.name
+        triggerClassHint == QuickLockMenuActivity::class.java.name ||
+        triggerClassHint == PausePromptActivity::class.java.name
     ) {
       return true
     }
     // Only Allagí's MainActivity obeys the user's allowlist/blocklist rules; whenever MainActivity
-    // is not foreground, own-package windows belong to the drawer, blocked popup, or quick menu.
+    // is not foreground, own-package windows belong to the drawer, blocked popup, pause prompt, or quick menu.
     return !isMainActivityForeground
   }
 
@@ -68,8 +79,6 @@ object ScreenLockController {
   ): Boolean {
     if (!isNotificationShadeFocused) return false
     if (hasVisibleAllowedOrDrawerWindow) return true
-    // While pulling down or interacting with the system Notification Shade over an allowed app
-    // or drawer, some launchers expose a background window beneath the shade overlay.
     return homePackages.contains(candidatePackage)
   }
 
@@ -130,13 +139,10 @@ object ScreenLockController {
     )
   }
 
-  /**
-   * Calls DevicePolicyManager.lockNow() and records its timestamp so our SCREEN_OFF receiver
-   * doesn't fire a duplicate lockNow() for the same sleep transition.
-   */
   fun lockNowWithDeviceAdmin(context: Context): Boolean {
-    val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
-      ?: return false
+    val dpm =
+      context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+        ?: return false
     val adminComponent = ComponentName(context, VaultLockDeviceAdminReceiver::class.java)
     if (!dpm.isAdminActive(adminComponent)) return false
     return runCatching {
@@ -146,10 +152,6 @@ object ScreenLockController {
     }.getOrDefault(false)
   }
 
-  /**
-   * Arms Android StrongAuth (disabling Face Unlock & convenience biometrics until PIN/pattern/password)
-   * when the screen turns off manually during an active lock.
-   */
   fun enforceStrongAuthOnScreenOff(context: Context): Boolean {
     val nowElapsed = SystemClock.elapsedRealtime()
     if (nowElapsed - lastDpmLockNowElapsedMs.get() < 2500L) {
@@ -160,17 +162,14 @@ object ScreenLockController {
     return lockNowWithDeviceAdmin(context)
   }
 
-  /**
-   * Syncs Device/Profile Owner keyguard biometric restrictions when provisioned, and verifies
-   * Device Admin status for StrongAuth lockNow() Face Unlock blocking on standard devices.
-   */
   fun syncKeyguardBiometricRestriction(
     context: Context,
     lockActive: Boolean,
     disableFaceUnlock: Boolean,
   ): Boolean {
-    val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
-      ?: return false
+    val dpm =
+      context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+        ?: return false
     val adminComponent = ComponentName(context, VaultLockDeviceAdminReceiver::class.java)
     if (!dpm.isAdminActive(adminComponent)) return false
 
@@ -255,61 +254,116 @@ object ScreenLockController {
     return true
   }
 
+  fun performFeedback(context: Context, mode: HapticFeedbackMode) {
+    if (mode == HapticFeedbackMode.OFF) return
+    val durationMs = if (mode == HapticFeedbackMode.STRONG) 38L else 18L
+    val amplitude = if (mode == HapticFeedbackMode.STRONG) 180 else 80
+    runCatching {
+      val vibrator =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)
+            ?.defaultVibrator
+        } else {
+          @Suppress("DEPRECATION")
+          context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+      if (vibrator?.hasVibrator() == true) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          vibrator.vibrate(VibrationEffect.createOneShot(durationMs, amplitude))
+        } else {
+          @Suppress("DEPRECATION")
+          vibrator.vibrate(durationMs)
+        }
+      }
+    }
+  }
+
+  fun playFocusChimeIfEnabled(context: Context, enabled: Boolean) {
+    if (!enabled) return
+    runCatching {
+      val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+      if (audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
+      val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 45)
+      tg.startTone(ToneGenerator.TONE_PROP_BEEP, 160)
+      android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+        { runCatching { tg.release() } },
+        250L,
+      )
+    }
+  }
+
   fun syncScheduleAlarms(
     context: Context,
     schedules: List<ScheduleEntity>,
     lockAtScheduleStart: Boolean,
     allowExtendedLockDuration: Boolean = true,
+    vacationPauseUntilMillis: Long = 0L,
   ) {
     val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
     val nowMillis = System.currentTimeMillis()
     val canExact = PermissionStatusHelper.canScheduleExactAlarms(context)
 
     for (schedule in schedules) {
-      // 1. Schedule start-lock alarm
+      val nextStart =
+        if (lockAtScheduleStart && schedule.enabled && schedule.lockAtStart && schedule.daysMask != 0) {
+          LockEvaluator.computeNextStartTimeMillis(
+            schedule = schedule,
+            nowMillis = nowMillis,
+            allowExtendedLockDuration = allowExtendedLockDuration,
+            vacationPauseUntilMillis = vacationPauseUntilMillis,
+          )
+        } else {
+          null
+        }
+
       val startPendingIntent =
         buildSchedulePendingIntent(
           context = context,
           action = BootAndAlarmReceiver.ACTION_SCHEDULE_START_LOCK,
           requestCode = scheduleRequestCode(schedule.id),
           scheduleId = schedule.id,
+          targetStartMillis = nextStart ?: 0L,
+          targetReminderMillis = 0L,
           flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-      val nextStart =
-        if (lockAtScheduleStart && schedule.enabled && schedule.lockAtStart && schedule.daysMask != 0) {
-          LockEvaluator.computeNextStartTimeMillis(schedule, nowMillis, allowExtendedLockDuration)
+      alarmManager.cancel(startPendingIntent)
+      if (nextStart != null) {
+        scheduleRtcAlarm(context, alarmManager, nextStart, startPendingIntent, canExact)
+      }
+
+      val nextReminderOcc =
+        if (schedule.enabled && schedule.reminderMinutesBefore > 0 && schedule.daysMask != 0) {
+          LockEvaluator.computeNextReminderOccurrence(
+            schedule = schedule,
+            nowMillis = nowMillis,
+            allowExtendedLockDuration = allowExtendedLockDuration,
+            vacationPauseUntilMillis = vacationPauseUntilMillis,
+          )
         } else {
           null
         }
 
-      if (nextStart == null) {
-        alarmManager.cancel(startPendingIntent)
-      } else {
-        scheduleRtcAlarm(alarmManager, nextStart, startPendingIntent, canExact)
-      }
-
-      // 2. Schedule pre-lockdown reminder alarm
       val reminderPendingIntent =
         buildSchedulePendingIntent(
           context = context,
           action = BootAndAlarmReceiver.ACTION_SCHEDULE_REMINDER,
           requestCode = reminderRequestCode(schedule.id),
           scheduleId = schedule.id,
+          targetStartMillis = nextReminderOcc?.startMillis ?: 0L,
+          targetReminderMillis = nextReminderOcc?.reminderMillis ?: 0L,
           flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-      val nextReminder =
-        if (schedule.enabled && schedule.reminderMinutesBefore > 0 && schedule.daysMask != 0) {
-          LockEvaluator.computeNextReminderTimeMillis(schedule, nowMillis, allowExtendedLockDuration)
-        } else {
-          null
-        }
-
-      if (nextReminder == null) {
-        alarmManager.cancel(reminderPendingIntent)
-      } else {
-        scheduleRtcAlarm(alarmManager, nextReminder, reminderPendingIntent, canExact)
+      alarmManager.cancel(reminderPendingIntent)
+      if (nextReminderOcc != null) {
+        scheduleRtcAlarm(
+          context = context,
+          alarmManager = alarmManager,
+          triggerAtMillis = nextReminderOcc.reminderMillis,
+          pendingIntent = reminderPendingIntent,
+          canExact = canExact,
+        )
       }
     }
   }
@@ -350,24 +404,56 @@ object ScreenLockController {
     action: String,
     requestCode: Int,
     scheduleId: Long,
+    targetStartMillis: Long,
+    targetReminderMillis: Long,
     flags: Int,
   ): PendingIntent {
     val intent =
       Intent(context, BootAndAlarmReceiver::class.java).apply {
         this.action = action
         putExtra(BootAndAlarmReceiver.EXTRA_SCHEDULE_ID, scheduleId)
+        putExtra(BootAndAlarmReceiver.EXTRA_TARGET_START_MILLIS, targetStartMillis)
+        putExtra(BootAndAlarmReceiver.EXTRA_TARGET_REMINDER_MILLIS, targetReminderMillis)
       }
     return PendingIntent.getBroadcast(context, requestCode, intent, flags)
   }
 
   private fun scheduleRtcAlarm(
+    context: Context,
     alarmManager: AlarmManager,
     triggerAtMillis: Long,
     pendingIntent: PendingIntent,
     canExact: Boolean,
   ) {
-    if (canExact && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
+    if (canExact) {
+      val scheduledAlarmClock =
+        runCatching {
+          val showIntent =
+            PendingIntent.getActivity(
+              context,
+              99_100,
+              Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+              },
+              PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+          alarmManager.setAlarmClock(
+            AlarmManager.AlarmClockInfo(triggerAtMillis, showIntent),
+            pendingIntent,
+          )
+          true
+        }.getOrDefault(false)
+      if (!scheduledAlarmClock) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+          alarmManager.setExactAndAllowWhileIdle(
+            AlarmManager.RTC_WAKEUP,
+            triggerAtMillis,
+            pendingIntent,
+          )
+        } else {
+          alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
+        }
+      }
     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
       alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
     } else {

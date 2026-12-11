@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -27,9 +29,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.LockClock
+import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.Refresh
@@ -42,6 +46,7 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -74,6 +79,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AllowlistScope
 import com.example.domain.DayStatBar
 import com.example.domain.FocusStatsCalculator
+import com.example.domain.FocusStatsExpansion
+import com.example.domain.HeatMapCell
+import com.example.domain.PersonalRecordsSummary
 import com.example.domain.formatDurationCompact
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AppIconThumbnail
@@ -107,6 +115,7 @@ fun StatsScreen(
   val chartDays = uiState.preferences.statsChartDays
   val activeUsageRangeDays = uiState.preferences.statsUsageRangeDays
   var showAllApps by remember { mutableStateOf(false) }
+  var showHeatMap by rememberSaveable { mutableStateOf(false) }
   val listState = rememberLazyListState()
   var lastAppliedResetToken by rememberSaveable { mutableIntStateOf(scrollResetToken) }
 
@@ -125,6 +134,20 @@ fun StatsScreen(
         dayStats = uiState.lockDayStats,
         schedules = uiState.schedules,
         chartDays = chartDays,
+      )
+    }
+  val personalRecords =
+    remember(uiState.lockDayStats, summary) {
+      FocusStatsExpansion.computePersonalRecords(
+        dayStats = uiState.lockDayStats,
+        summary = summary,
+      )
+    }
+  val heatMapWeeks =
+    remember(uiState.lockDayStats) {
+      FocusStatsExpansion.buildRollingHeatMapWeeks(
+        dayStats = uiState.lockDayStats,
+        weeks = 12,
       )
     }
 
@@ -283,7 +306,10 @@ fun StatsScreen(
                   style = MaterialTheme.typography.titleMedium,
                 )
               }
-              Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
                 listOf(7, 14).forEach { days ->
                   FilterChip(
                     selected = chartDays == days,
@@ -296,6 +322,37 @@ fun StatsScreen(
                       ),
                     modifier = Modifier.testTag("chart_range_${days}d"),
                   )
+                }
+                IconButton(
+                  onClick = { showHeatMap = !showHeatMap },
+                  modifier = Modifier.testTag("toggle_stats_heatmap_button"),
+                ) {
+                  Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color =
+                      if (showHeatMap) MaterialTheme.colorScheme.primaryContainer
+                      else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border =
+                      BorderStroke(
+                        1.dp,
+                        if (showHeatMap) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        else MaterialTheme.colorScheme.outlineVariant,
+                      ),
+                    modifier = Modifier.size(32.dp),
+                  ) {
+                    Box(contentAlignment = Alignment.Center) {
+                      Icon(
+                        imageVector = Icons.Filled.CalendarMonth,
+                        contentDescription =
+                          if (showHeatMap) "Hide 12-week consistency heat map"
+                          else "Show 12-week consistency heat map",
+                        tint =
+                          if (showHeatMap) MaterialTheme.colorScheme.onPrimaryContainer
+                          else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                      )
+                    }
+                  }
                 }
               }
             }
@@ -311,8 +368,20 @@ fun StatsScreen(
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            AnimatedVisibility(visible = showHeatMap) {
+              Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                HorizontalDivider()
+                MonthlyConsistencyHeatMap(weeks = heatMapWeeks)
+              }
+            }
           }
         }
+      }
+
+      // Personal Records & Milestones (#30)
+      item(contentType = "personal_records_card") {
+        PersonalRecordsCard(records = personalRecords)
       }
 
       // Reworked Section 1: Schedule Consistency with live milestone progress
@@ -1060,4 +1129,255 @@ private fun formatMillisDuration(millis: Long): String {
     return "${secs}s"
   }
   return formatDurationCompact(totalMinutes)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PersonalRecordsCard(records: PersonalRecordsSummary) {
+  Surface(
+    shape = MaterialTheme.shapes.large,
+    color = MaterialTheme.colorScheme.surfaceContainer,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    modifier = Modifier.fillMaxWidth().testTag("personal_records_card"),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.MilitaryTech,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.tertiary,
+          )
+          Text(
+            text = "Personal Records & Badges",
+            style = MaterialTheme.typography.titleMedium,
+          )
+        }
+        StatusPill(
+          text = records.nextMilestoneLabel,
+          containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+          contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        RecordMetricMiniBox(
+          label = "Total Focus",
+          value =
+            if (records.totalFocusHours in 0.01f..0.99f) "<1h"
+            else String.format(Locale.US, "%.1fh", records.totalFocusHours),
+          modifier = Modifier.weight(1f),
+        )
+        RecordMetricMiniBox(
+          label = "Best Day",
+          value =
+            if (records.longestSingleDayMinutes <= 0L) "0m"
+            else formatDurationCompact(records.longestSingleDayMinutes.toInt()),
+          modifier = Modifier.weight(1f),
+        )
+        RecordMetricMiniBox(
+          label = "Best Streak",
+          value = "${records.longestStreakDays}d",
+          modifier = Modifier.weight(1f),
+        )
+      }
+
+      if (records.unlockedMilestones.isEmpty()) {
+        Text(
+          text = "Complete your first lock day to start unlocking milestone badges.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      } else {
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          records.unlockedMilestones.forEach { badge ->
+            StatusPill(
+              text = badge,
+              containerColor = MaterialTheme.colorScheme.secondaryContainer,
+              contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun RecordMetricMiniBox(
+  label: String,
+  value: String,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    shape = RoundedCornerShape(12.dp),
+    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    modifier = modifier,
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      SingleLineFitText(
+        text = value,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+      )
+    }
+  }
+}
+
+@Composable
+private fun MonthlyConsistencyHeatMap(weeks: List<List<HeatMapCell>>) {
+  var selectedCell by remember(weeks) { mutableStateOf<HeatMapCell?>(null) }
+  val emptyColor = MaterialTheme.colorScheme.surfaceContainerHighest
+  val level1Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+  val level2Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+  val level3Color = MaterialTheme.colorScheme.primary
+
+  Column(
+    modifier = Modifier.fillMaxWidth().testTag("monthly_consistency_heatmap"),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = "12-Week Consistency Heat Map",
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+      )
+      selectedCell?.let { cell ->
+        StatusPill(
+          text = "${cell.dayKey}: ${formatDurationCompact(cell.lockedMinutes.toInt())}",
+          containerColor = MaterialTheme.colorScheme.primaryContainer,
+          contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+      } ?: Text(
+        text = "Tap a square to inspect",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.padding(end = 4.dp),
+      ) {
+        listOf("M", "", "W", "", "F", "", "S").forEach { dayLbl ->
+          Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.height(14.dp).width(14.dp),
+          ) {
+            if (dayLbl.isNotEmpty()) {
+              Text(
+                text = dayLbl,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        }
+      }
+
+      weeks.forEach { weekCol ->
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          weekCol.forEach { cell ->
+            val cellColor =
+              when {
+                cell.isFuture -> emptyColor.copy(alpha = 0.45f)
+                cell.intensityLevel >= 3 -> level3Color
+                cell.intensityLevel == 2 -> level2Color
+                cell.intensityLevel == 1 -> level1Color
+                else -> emptyColor
+              }
+            val isSelected = selectedCell?.dayKey == cell.dayKey
+            Box(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .height(14.dp)
+                  .clip(RoundedCornerShape(4.dp))
+                  .background(cellColor)
+                  .then(
+                    if (isSelected) {
+                      Modifier.border(
+                        1.5.dp,
+                        MaterialTheme.colorScheme.onSurface,
+                        RoundedCornerShape(4.dp),
+                      )
+                    } else {
+                      Modifier
+                    }
+                  )
+                  .clickable(enabled = !cell.isFuture) {
+                    selectedCell = if (isSelected) null else cell
+                  }
+            )
+          }
+        }
+      }
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.End,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = "Less",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(end = 4.dp),
+      )
+      listOf(emptyColor, level1Color, level2Color, level3Color).forEach { swatch ->
+        Box(
+          modifier =
+            Modifier.padding(horizontal = 2.dp)
+              .size(10.dp)
+              .clip(RoundedCornerShape(2.dp))
+              .background(swatch)
+        )
+      }
+      Text(
+        text = "More",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 4.dp),
+      )
+    }
+  }
 }

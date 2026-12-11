@@ -7,7 +7,10 @@ import com.example.VaultLockApp
 import com.example.data.VaultLockRepository
 import com.example.domain.LockEvaluator
 import com.example.domain.resolveIs24Hour
+import com.example.service.ContextTriggerMonitor
 import com.example.service.LockSessionForegroundService
+import com.example.service.NotificationMuteController
+import com.example.service.ScheduleReminderNotifier
 import com.example.service.ScreenLockController
 import com.example.service.VaultLockAccessibilityService
 import com.example.ui.widget.VaultLockWidgetUpdater
@@ -29,6 +32,7 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
           repo.preserveUpgradeOnboardingIfNeeded(context, isPackageUpdatedBroadcast = true)
         }
         val nowMillis = System.currentTimeMillis()
+        app.expansionStore.checkClockTamper(nowMillis)
         repo.completeExpiredLockNowSessionIfNeeded(nowMillis)
         val session = repo.getLockSession()
         val schedules = repo.getEnabledSchedules()
@@ -46,6 +50,7 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
             lockNowSelectedListId = prefs.lockNowAppListId,
             defaultAppListId = prefs.defaultAppListId,
             allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+            vacationPauseUntilMillis = prefs.vacationPauseUntilMillis,
           )
 
         ScreenLockController.syncKeyguardBiometricRestriction(
@@ -53,8 +58,12 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
           lockActive = activeState.isScreenLockModeActive,
           disableFaceUnlock = prefs.disableFaceUnlockWhileLocked,
         )
+        NotificationMuteController.syncOnStateChange(app, activeState, prefs, nowMillis)
 
         when (action) {
+          Intent.ACTION_POWER_CONNECTED -> {
+            ContextTriggerMonitor.evaluatePeriodicTriggersIfDue(app, force = true)
+          }
           Intent.ACTION_BOOT_COMPLETED,
           Intent.ACTION_MY_PACKAGE_REPLACED -> {
             if (activeState.isAnyLockActive) {
@@ -102,6 +111,7 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
               schedules = schedules,
               lockAtScheduleStart = prefs.lockAtScheduleStart,
               allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+              vacationPauseUntilMillis = prefs.vacationPauseUntilMillis,
             )
           }
           ACTION_SCHEDULE_START_LOCK -> {
@@ -120,8 +130,10 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
                   lockNowSelectedListId = prefs.lockNowAppListId,
                   defaultAppListId = prefs.defaultAppListId,
                   allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+                  vacationPauseUntilMillis = prefs.vacationPauseUntilMillis,
                 )
               }
+            NotificationMuteController.syncOnStateChange(app, scheduleEvalState, prefs, nowMillis)
             if (scheduleEvalState.isAnyLockActive) {
               repo.ensureLockLogSessionActive(
                 activeState = scheduleEvalState,
@@ -131,6 +143,7 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
                 nowMillis = nowMillis,
               )
               ScreenLockController.resetFloatingButtonTempHidden()
+              ScreenLockController.playFocusChimeIfEnabled(context, prefs.focusChimesEnabled)
               LockSessionForegroundService.ensureRunning(context)
               VaultLockAccessibilityService.requestFloatingButtonSync()
               if (!scheduleEvalState.isBlocklistMode) {
@@ -171,10 +184,12 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
               schedules = schedules,
               lockAtScheduleStart = prefs.lockAtScheduleStart,
               allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+              vacationPauseUntilMillis = prefs.vacationPauseUntilMillis,
             )
           }
           ACTION_SCHEDULE_REMINDER -> {
             val scheduleId = intent.getLongExtra(EXTRA_SCHEDULE_ID, -1L)
+            val intentTargetReminder = intent.getLongExtra(EXTRA_TARGET_REMINDER_MILLIS, 0L)
             val schedule = if (scheduleId > 0L) repo.getScheduleById(scheduleId) else null
             if (
               schedule != null &&
@@ -182,17 +197,36 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
                 schedule.reminderMinutesBefore > 0 &&
                 (prefs.allowExtendedLockDuration || !schedule.isMultiDay)
             ) {
-              com.example.service.ScheduleReminderNotifier.showReminder(
-                context = context,
-                schedule = schedule,
-                is24Hour = resolveIs24Hour(context, prefs.timeFormatPreference),
-              )
+              val probeBaseline =
+                if (intentTargetReminder > 0L) minOf(nowMillis, intentTargetReminder) - 60_000L
+                else nowMillis - 120_000L
+              val expectedOcc =
+                LockEvaluator.computeNextReminderOccurrence(
+                  schedule = schedule,
+                  nowMillis = probeBaseline,
+                  allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+                  vacationPauseUntilMillis = prefs.vacationPauseUntilMillis,
+                )
+              val withinFireWindow =
+                expectedOcc != null &&
+                  nowMillis >= expectedOcc.reminderMillis - 15_000L &&
+                  nowMillis < expectedOcc.startMillis
+              if (withinFireWindow && expectedOcc != null) {
+                ScheduleReminderNotifier.showReminder(
+                  context = context,
+                  schedule = schedule,
+                  is24Hour = resolveIs24Hour(context, prefs.timeFormatPreference),
+                  targetStartMillis = expectedOcc.startMillis,
+                  nowMillis = nowMillis,
+                )
+              }
             }
             ScreenLockController.syncScheduleAlarms(
               context = context,
               schedules = schedules,
               lockAtScheduleStart = prefs.lockAtScheduleStart,
               allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+              vacationPauseUntilMillis = prefs.vacationPauseUntilMillis,
             )
           }
         }
@@ -207,5 +241,7 @@ class BootAndAlarmReceiver : BroadcastReceiver() {
     const val ACTION_SCHEDULE_START_LOCK = "com.example.action.SCHEDULE_START_LOCK"
     const val ACTION_SCHEDULE_REMINDER = "com.example.action.SCHEDULE_REMINDER"
     const val EXTRA_SCHEDULE_ID = "extra_schedule_id"
+    const val EXTRA_TARGET_START_MILLIS = "extra_target_start_millis"
+    const val EXTRA_TARGET_REMINDER_MILLIS = "extra_target_reminder_millis"
   }
 }

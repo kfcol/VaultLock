@@ -138,6 +138,33 @@ data class VaultLockPreferences(
     com.example.domain.AccountabilityCooldownConfig.DEFAULT_MAX_SECONDS,
   val accountabilityFailedAttempts: Int = 0,
   val accountabilityLockedUntilMillis: Long = 0L,
+  val allowlistEnforcementAction: AllowlistEnforcementAction = AllowlistEnforcementAction.LOCK_SCREEN,
+  val extendActiveLockEnabled: Boolean = true,
+  val extendActiveLockRequireUnlocked: Boolean = true,
+  val strictNoCancelFeatureEnabled: Boolean = true,
+  val dailyLaunchLimitsFeatureEnabled: Boolean = false,
+  val autoBlockNewInstallsEnabled: Boolean = false,
+  val autoBlockNewInstallsMode: AutoBlockNewInstallsMode = AutoBlockNewInstallsMode.ALLOWLIST_ONLY,
+  val appOpenBiometricLockEnabled: Boolean = false,
+  val appOpenBiometricTimeoutSeconds: Int = 0,
+  val hapticFeedbackMode: HapticFeedbackMode = HapticFeedbackMode.NORMAL,
+  val focusChimesEnabled: Boolean = false,
+  val lockEventLogLimit: Int = 10,
+  val drawerShowClockBattery: Boolean = true,
+  val drawerShowCountdown: Boolean = true,
+  val drawerShowTorchToggle: Boolean = false,
+  val drawerPinnedDialNumbers: String = "",
+  val blockedPopupTitle: String = "",
+  val blockedPopupMessage: String = "",
+  val blockedPopupShowAttempts: Boolean = true,
+  val cardDensityCompact: Boolean = false,
+  val notificationMuteMode: NotificationMuteMode = NotificationMuteMode.OFF,
+  val dailyBudgetResetHour: Int = 0,
+  val externalAutomationEnabled: Boolean = false,
+  val externalAutomationSecret: String = "",
+  val vacationPauseUntilMillis: Long = 0L,
+  val hasAccountabilityNfcTag: Boolean = false,
+  val hasAccountabilityQrCode: Boolean = false,
 ) {
   val accountabilityCooldownConfig: com.example.domain.AccountabilityCooldownConfig
     get() =
@@ -218,6 +245,39 @@ class UserPreferencesRepository(private val context: Context) {
     val ACCOUNTABILITY_FAILED_ATTEMPTS = intPreferencesKey("accountability_failed_attempts")
     val ACCOUNTABILITY_LOCKED_UNTIL_MILLIS =
       longPreferencesKey("accountability_locked_until_millis")
+    val ALLOWLIST_ENFORCEMENT_ACTION = stringPreferencesKey("allowlist_enforcement_action")
+    val EXTEND_ACTIVE_LOCK_ENABLED = booleanPreferencesKey("extend_active_lock_enabled")
+    val EXTEND_ACTIVE_LOCK_REQUIRE_UNLOCKED =
+      booleanPreferencesKey("extend_active_lock_require_unlocked")
+    val STRICT_NO_CANCEL_FEATURE_ENABLED =
+      booleanPreferencesKey("strict_no_cancel_feature_enabled")
+    val DAILY_LAUNCH_LIMITS_FEATURE_ENABLED =
+      booleanPreferencesKey("daily_launch_limits_feature_enabled")
+    val AUTO_BLOCK_NEW_INSTALLS_ENABLED =
+      booleanPreferencesKey("auto_block_new_installs_enabled")
+    val AUTO_BLOCK_NEW_INSTALLS_MODE = stringPreferencesKey("auto_block_new_installs_mode")
+    val APP_OPEN_BIOMETRIC_LOCK_ENABLED =
+      booleanPreferencesKey("app_open_biometric_lock_enabled")
+    val APP_OPEN_BIOMETRIC_TIMEOUT_SECONDS =
+      intPreferencesKey("app_open_biometric_timeout_seconds")
+    val HAPTIC_FEEDBACK_MODE = stringPreferencesKey("haptic_feedback_mode")
+    val FOCUS_CHIMES_ENABLED = booleanPreferencesKey("focus_chimes_enabled")
+    val LOCK_EVENT_LOG_LIMIT = intPreferencesKey("lock_event_log_limit")
+    val DRAWER_SHOW_CLOCK_BATTERY = booleanPreferencesKey("drawer_show_clock_battery")
+    val DRAWER_SHOW_COUNTDOWN = booleanPreferencesKey("drawer_show_countdown")
+    val DRAWER_SHOW_TORCH_TOGGLE = booleanPreferencesKey("drawer_show_torch_toggle")
+    val DRAWER_PINNED_DIAL_NUMBERS = stringPreferencesKey("drawer_pinned_dial_numbers")
+    val BLOCKED_POPUP_TITLE = stringPreferencesKey("blocked_popup_title")
+    val BLOCKED_POPUP_MESSAGE = stringPreferencesKey("blocked_popup_message")
+    val BLOCKED_POPUP_SHOW_ATTEMPTS = booleanPreferencesKey("blocked_popup_show_attempts")
+    val CARD_DENSITY_COMPACT = booleanPreferencesKey("card_density_compact")
+    val NOTIFICATION_MUTE_MODE = stringPreferencesKey("notification_mute_mode")
+    val DAILY_BUDGET_RESET_HOUR = intPreferencesKey("daily_budget_reset_hour")
+    val EXTERNAL_AUTOMATION_ENABLED = booleanPreferencesKey("external_automation_enabled")
+    val EXTERNAL_AUTOMATION_SECRET = stringPreferencesKey("external_automation_secret")
+    val VACATION_PAUSE_UNTIL_MILLIS = longPreferencesKey("vacation_pause_until_millis")
+    val HAS_ACCOUNTABILITY_NFC_TAG = booleanPreferencesKey("has_accountability_nfc_tag")
+    val HAS_ACCOUNTABILITY_QR_CODE = booleanPreferencesKey("has_accountability_qr_code")
   }
 
   val preferencesFlow: Flow<VaultLockPreferences> =
@@ -330,6 +390,39 @@ class UserPreferencesRepository(private val context: Context) {
           (prefs[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] ?: 0).coerceAtLeast(0),
         accountabilityLockedUntilMillis =
           (prefs[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] ?: 0L).coerceAtLeast(0L),
+        allowlistEnforcementAction =
+          AllowlistEnforcementAction.fromStorageKey(prefs[Keys.ALLOWLIST_ENFORCEMENT_ACTION]),
+        extendActiveLockEnabled = prefs[Keys.EXTEND_ACTIVE_LOCK_ENABLED] ?: true,
+        extendActiveLockRequireUnlocked = prefs[Keys.EXTEND_ACTIVE_LOCK_REQUIRE_UNLOCKED] ?: true,
+        strictNoCancelFeatureEnabled = prefs[Keys.STRICT_NO_CANCEL_FEATURE_ENABLED] ?: true,
+        dailyLaunchLimitsFeatureEnabled =
+          prefs[Keys.DAILY_LAUNCH_LIMITS_FEATURE_ENABLED] ?: false,
+        autoBlockNewInstallsEnabled = prefs[Keys.AUTO_BLOCK_NEW_INSTALLS_ENABLED] ?: false,
+        autoBlockNewInstallsMode =
+          AutoBlockNewInstallsMode.fromStorageKey(prefs[Keys.AUTO_BLOCK_NEW_INSTALLS_MODE]),
+        appOpenBiometricLockEnabled = prefs[Keys.APP_OPEN_BIOMETRIC_LOCK_ENABLED] ?: false,
+        appOpenBiometricTimeoutSeconds =
+          (prefs[Keys.APP_OPEN_BIOMETRIC_TIMEOUT_SECONDS] ?: 0).coerceIn(0, 3600),
+        hapticFeedbackMode =
+          HapticFeedbackMode.fromStorageKey(prefs[Keys.HAPTIC_FEEDBACK_MODE]),
+        focusChimesEnabled = prefs[Keys.FOCUS_CHIMES_ENABLED] ?: false,
+        lockEventLogLimit = sanitizeLockEventLogLimit(prefs[Keys.LOCK_EVENT_LOG_LIMIT] ?: 10),
+        drawerShowClockBattery = prefs[Keys.DRAWER_SHOW_CLOCK_BATTERY] ?: true,
+        drawerShowCountdown = prefs[Keys.DRAWER_SHOW_COUNTDOWN] ?: true,
+        drawerShowTorchToggle = prefs[Keys.DRAWER_SHOW_TORCH_TOGGLE] ?: false,
+        drawerPinnedDialNumbers = prefs[Keys.DRAWER_PINNED_DIAL_NUMBERS].orEmpty(),
+        blockedPopupTitle = prefs[Keys.BLOCKED_POPUP_TITLE].orEmpty(),
+        blockedPopupMessage = prefs[Keys.BLOCKED_POPUP_MESSAGE].orEmpty(),
+        blockedPopupShowAttempts = prefs[Keys.BLOCKED_POPUP_SHOW_ATTEMPTS] ?: true,
+        cardDensityCompact = prefs[Keys.CARD_DENSITY_COMPACT] ?: false,
+        notificationMuteMode =
+          NotificationMuteMode.fromStorageKey(prefs[Keys.NOTIFICATION_MUTE_MODE]),
+        dailyBudgetResetHour = (prefs[Keys.DAILY_BUDGET_RESET_HOUR] ?: 0).coerceIn(0, 23),
+        externalAutomationEnabled = prefs[Keys.EXTERNAL_AUTOMATION_ENABLED] ?: false,
+        externalAutomationSecret = prefs[Keys.EXTERNAL_AUTOMATION_SECRET].orEmpty(),
+        vacationPauseUntilMillis = (prefs[Keys.VACATION_PAUSE_UNTIL_MILLIS] ?: 0L).coerceAtLeast(0L),
+        hasAccountabilityNfcTag = prefs[Keys.HAS_ACCOUNTABILITY_NFC_TAG] ?: false,
+        hasAccountabilityQrCode = prefs[Keys.HAS_ACCOUNTABILITY_QR_CODE] ?: false,
       )
     }
 
@@ -639,7 +732,141 @@ class UserPreferencesRepository(private val context: Context) {
         prefs[Keys.BASELINE_DAILY_USAGE_MILLIS] = restored.baselineDailyUsageMillis
         prefs[Keys.BASELINE_RECORDED_AT_MILLIS] = restored.baselineRecordedAtMillis
       }
+      prefs[Keys.ALLOWLIST_ENFORCEMENT_ACTION] = restored.allowlistEnforcementAction.storageKey
+      prefs[Keys.EXTEND_ACTIVE_LOCK_ENABLED] = restored.extendActiveLockEnabled
+      prefs[Keys.EXTEND_ACTIVE_LOCK_REQUIRE_UNLOCKED] = restored.extendActiveLockRequireUnlocked
+      prefs[Keys.STRICT_NO_CANCEL_FEATURE_ENABLED] = restored.strictNoCancelFeatureEnabled
+      prefs[Keys.DAILY_LAUNCH_LIMITS_FEATURE_ENABLED] = restored.dailyLaunchLimitsFeatureEnabled
+      prefs[Keys.AUTO_BLOCK_NEW_INSTALLS_ENABLED] = restored.autoBlockNewInstallsEnabled
+      prefs[Keys.AUTO_BLOCK_NEW_INSTALLS_MODE] = restored.autoBlockNewInstallsMode.storageKey
+      prefs[Keys.APP_OPEN_BIOMETRIC_LOCK_ENABLED] = restored.appOpenBiometricLockEnabled
+      prefs[Keys.APP_OPEN_BIOMETRIC_TIMEOUT_SECONDS] =
+        restored.appOpenBiometricTimeoutSeconds.coerceIn(0, 3600)
+      prefs[Keys.HAPTIC_FEEDBACK_MODE] = restored.hapticFeedbackMode.storageKey
+      prefs[Keys.FOCUS_CHIMES_ENABLED] = restored.focusChimesEnabled
+      prefs[Keys.LOCK_EVENT_LOG_LIMIT] = sanitizeLockEventLogLimit(restored.lockEventLogLimit)
+      prefs[Keys.DRAWER_SHOW_CLOCK_BATTERY] = restored.drawerShowClockBattery
+      prefs[Keys.DRAWER_SHOW_COUNTDOWN] = restored.drawerShowCountdown
+      prefs[Keys.DRAWER_SHOW_TORCH_TOGGLE] = restored.drawerShowTorchToggle
+      prefs[Keys.DRAWER_PINNED_DIAL_NUMBERS] = restored.drawerPinnedDialNumbers
+      prefs[Keys.BLOCKED_POPUP_TITLE] = restored.blockedPopupTitle
+      prefs[Keys.BLOCKED_POPUP_MESSAGE] = restored.blockedPopupMessage
+      prefs[Keys.BLOCKED_POPUP_SHOW_ATTEMPTS] = restored.blockedPopupShowAttempts
+      prefs[Keys.CARD_DENSITY_COMPACT] = restored.cardDensityCompact
+      prefs[Keys.NOTIFICATION_MUTE_MODE] = restored.notificationMuteMode.storageKey
+      prefs[Keys.DAILY_BUDGET_RESET_HOUR] = restored.dailyBudgetResetHour.coerceIn(0, 23)
+      prefs[Keys.EXTERNAL_AUTOMATION_ENABLED] = restored.externalAutomationEnabled
+      prefs[Keys.EXTERNAL_AUTOMATION_SECRET] = restored.externalAutomationSecret
     }
+  }
+
+  suspend fun setAllowlistEnforcementAction(action: AllowlistEnforcementAction) {
+    context.vaultLockDataStore.edit { it[Keys.ALLOWLIST_ENFORCEMENT_ACTION] = action.storageKey }
+  }
+
+  suspend fun setExtendActiveLockEnabled(enabled: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.EXTEND_ACTIVE_LOCK_ENABLED] = enabled }
+  }
+
+  suspend fun setExtendActiveLockRequireUnlocked(requireUnlocked: Boolean) {
+    context.vaultLockDataStore.edit {
+      it[Keys.EXTEND_ACTIVE_LOCK_REQUIRE_UNLOCKED] = requireUnlocked
+    }
+  }
+
+  suspend fun setStrictNoCancelFeatureEnabled(enabled: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.STRICT_NO_CANCEL_FEATURE_ENABLED] = enabled }
+  }
+
+  suspend fun setDailyLaunchLimitsFeatureEnabled(enabled: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.DAILY_LAUNCH_LIMITS_FEATURE_ENABLED] = enabled }
+  }
+
+  suspend fun setAutoBlockNewInstalls(enabled: Boolean, mode: AutoBlockNewInstallsMode) {
+    context.vaultLockDataStore.edit {
+      it[Keys.AUTO_BLOCK_NEW_INSTALLS_ENABLED] = enabled
+      it[Keys.AUTO_BLOCK_NEW_INSTALLS_MODE] = mode.storageKey
+    }
+  }
+
+  suspend fun setAppOpenBiometricLock(enabled: Boolean, timeoutSeconds: Int) {
+    context.vaultLockDataStore.edit {
+      it[Keys.APP_OPEN_BIOMETRIC_LOCK_ENABLED] = enabled
+      it[Keys.APP_OPEN_BIOMETRIC_TIMEOUT_SECONDS] = timeoutSeconds.coerceIn(0, 3600)
+    }
+  }
+
+  suspend fun setHapticFeedbackMode(mode: HapticFeedbackMode) {
+    context.vaultLockDataStore.edit { it[Keys.HAPTIC_FEEDBACK_MODE] = mode.storageKey }
+  }
+
+  suspend fun setFocusChimesEnabled(enabled: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.FOCUS_CHIMES_ENABLED] = enabled }
+  }
+
+  suspend fun setLockEventLogLimit(limit: Int) {
+    context.vaultLockDataStore.edit {
+      it[Keys.LOCK_EVENT_LOG_LIMIT] = sanitizeLockEventLogLimit(limit)
+    }
+  }
+
+  suspend fun setDrawerHeaderOptions(
+    showClockBattery: Boolean,
+    showCountdown: Boolean,
+    showTorchToggle: Boolean,
+    pinnedDialNumbers: String,
+  ) {
+    context.vaultLockDataStore.edit {
+      it[Keys.DRAWER_SHOW_CLOCK_BATTERY] = showClockBattery
+      it[Keys.DRAWER_SHOW_COUNTDOWN] = showCountdown
+      it[Keys.DRAWER_SHOW_TORCH_TOGGLE] = showTorchToggle
+      it[Keys.DRAWER_PINNED_DIAL_NUMBERS] = pinnedDialNumbers.trim()
+    }
+  }
+
+  suspend fun setBlockedPopupCustomization(
+    title: String,
+    message: String,
+    showAttempts: Boolean,
+  ) {
+    context.vaultLockDataStore.edit {
+      it[Keys.BLOCKED_POPUP_TITLE] = title.trim()
+      it[Keys.BLOCKED_POPUP_MESSAGE] = message.trim()
+      it[Keys.BLOCKED_POPUP_SHOW_ATTEMPTS] = showAttempts
+    }
+  }
+
+  suspend fun setCardDensityCompact(compact: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.CARD_DENSITY_COMPACT] = compact }
+  }
+
+  suspend fun setNotificationMuteMode(mode: NotificationMuteMode) {
+    context.vaultLockDataStore.edit { it[Keys.NOTIFICATION_MUTE_MODE] = mode.storageKey }
+  }
+
+  suspend fun setDailyBudgetResetHour(hour: Int) {
+    context.vaultLockDataStore.edit { it[Keys.DAILY_BUDGET_RESET_HOUR] = hour.coerceIn(0, 23) }
+  }
+
+  suspend fun setExternalAutomation(enabled: Boolean, secret: String) {
+    context.vaultLockDataStore.edit {
+      it[Keys.EXTERNAL_AUTOMATION_ENABLED] = enabled
+      it[Keys.EXTERNAL_AUTOMATION_SECRET] = secret.trim()
+    }
+  }
+
+  suspend fun setVacationPauseUntilMillis(untilMillis: Long) {
+    context.vaultLockDataStore.edit {
+      it[Keys.VACATION_PAUSE_UNTIL_MILLIS] = untilMillis.coerceAtLeast(0L)
+    }
+  }
+
+  suspend fun setHasAccountabilityNfcTag(bound: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.HAS_ACCOUNTABILITY_NFC_TAG] = bound }
+  }
+
+  suspend fun setHasAccountabilityQrCode(bound: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.HAS_ACCOUNTABILITY_QR_CODE] = bound }
   }
 
   suspend fun setDeactivationPassword(password: String) {
@@ -865,6 +1092,89 @@ class UserPreferencesRepository(private val context: Context) {
     }
   }
 
+  suspend fun verifyPartnerTokenHashWithCooldown(
+    candidate: String,
+    salt: String,
+    hash: String,
+    isNfc: Boolean,
+    nowMillis: Long = System.currentTimeMillis(),
+  ): String? {
+    val raw = context.vaultLockDataStore.data.first()
+    val config =
+      com.example.domain.AccountabilityCooldownConfig(
+        enabled = raw[Keys.ACCOUNTABILITY_COOLDOWN_ENABLED] ?: true,
+        freeAttempts =
+          raw[Keys.ACCOUNTABILITY_COOLDOWN_FREE_ATTEMPTS]
+            ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_FREE_ATTEMPTS,
+        tier1Seconds =
+          raw[Keys.ACCOUNTABILITY_COOLDOWN_TIER1_SECONDS]
+            ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_TIER1_SECONDS,
+        tier2Seconds =
+          raw[Keys.ACCOUNTABILITY_COOLDOWN_TIER2_SECONDS]
+            ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_TIER2_SECONDS,
+        maxSeconds =
+          raw[Keys.ACCOUNTABILITY_COOLDOWN_MAX_SECONDS]
+            ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_MAX_SECONDS,
+      ).sanitized()
+    val persistedState =
+      com.example.domain.AccountabilityCooldownState(
+        consecutiveFailures = (raw[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] ?: 0).coerceAtLeast(0),
+        lockedUntilMillis = (raw[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] ?: 0L).coerceAtLeast(0L),
+      )
+    com.example.domain.AccountabilityAttemptLimiter.syncFromPersisted(persistedState)
+
+    val remaining =
+      com.example.domain.AccountabilityAttemptLimiter.computeRemainingSeconds(
+        lockedUntilMillis = persistedState.lockedUntilMillis,
+        config = config,
+        nowMillis = nowMillis,
+      )
+    if (remaining > 0) {
+      val label =
+        com.example.domain.AccountabilityCooldownConfig.formatCooldownDuration(remaining)
+      return "Too many incorrect attempts. Try again in $label."
+    }
+
+    val matched =
+      if (salt.isBlank() || hash.isBlank() || candidate.isBlank()) {
+        false
+      } else {
+        withContext(Dispatchers.Default) {
+          AccountabilityPasswordHelper.verifyPassword(candidate, salt, hash)
+        }
+      }
+
+    if (matched) {
+      context.vaultLockDataStore.edit {
+        it[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] = 0
+        it[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] = 0L
+      }
+      com.example.domain.AccountabilityAttemptLimiter.recordSuccess()
+      return null
+    }
+
+    val (nextState, cooldownSeconds) =
+      com.example.domain.AccountabilityAttemptLimiter.applyFailure(
+        currentState = persistedState,
+        config = config,
+        nowMillis = nowMillis,
+      )
+    context.vaultLockDataStore.edit {
+      it[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] = nextState.consecutiveFailures
+      it[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] = nextState.lockedUntilMillis
+    }
+    com.example.domain.AccountabilityAttemptLimiter.syncFromPersisted(nextState)
+
+    val keyName = if (isNfc) "NFC chip" else "QR key"
+    return if (cooldownSeconds > 0) {
+      val label =
+        com.example.domain.AccountabilityCooldownConfig.formatCooldownDuration(cooldownSeconds)
+      "Unrecognized partner $keyName. Try again in $label."
+    } else {
+      "Unrecognized partner $keyName."
+    }
+  }
+
   companion object {
     fun sanitizePresets(presets: List<Int>): List<Int> =
       presets
@@ -896,5 +1206,11 @@ class UserPreferencesRepository(private val context: Context) {
 
     fun sanitizeCustomAppIconKey(key: String?): String? =
       com.example.domain.AppIconPreset.fromStorageKey(key?.trim())?.storageKey
+
+    fun sanitizeLockEventLogLimit(limit: Int): Int =
+      when {
+        limit <= 0 -> 0 // 0 = unlimited
+        else -> limit.coerceIn(5, 500)
+      }
   }
 }

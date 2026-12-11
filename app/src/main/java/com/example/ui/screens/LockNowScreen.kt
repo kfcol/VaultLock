@@ -73,8 +73,11 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -102,12 +105,14 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AllowlistScope
 import com.example.data.AppFilterMode
 import com.example.data.AppListEntity
+import com.example.data.AppListMode
 import com.example.domain.DEFAULT_QUICK_LOCK_DURATION_MINUTES
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
 import com.example.domain.LockEvaluator
 import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import com.example.domain.formatDurationCompact
 import com.example.domain.formatDurationHuman
+import com.example.domain.formatMinutesAsTime
 import com.example.domain.formatRemainingMillis
 import com.example.domain.formatTimestampAsTime
 import com.example.domain.resolveIs24Hour
@@ -117,6 +122,7 @@ import com.example.domain.RequiredPasswordKind
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.AppListEditorDialog
+import com.example.ui.components.AppListEditorResult
 import com.example.ui.components.AppListPickerDialog
 import com.example.ui.components.FirstLockSafetyDialog
 import com.example.ui.components.HoldToActionButton
@@ -124,8 +130,11 @@ import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
 import com.example.ui.components.ZeroAllowedAppsWarningDialog
+import com.example.ui.components.resolveCardTagColor
+import com.example.ui.components.resolveCardTagIcon
 import com.example.ui.drawer.AllowedLauncherActivity
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -143,6 +152,7 @@ private sealed interface LockScreenPasswordAction {
     val setAsDefault: Boolean,
     override val isAccountability: Boolean,
     val protectedBySchedule: Boolean = false,
+    val extendedResult: AppListEditorResult? = null,
   ) : LockScreenPasswordAction
 }
 
@@ -169,12 +179,12 @@ fun LockNowScreen(
     String?,
     (String?) -> Unit,
   ) -> Unit,
-  onStartLockNow: () -> Unit,
+  onStartLockNow: (Boolean) -> Unit,
   onRelockScreenNow: () -> Unit,
   onCancelPreLockCountdown: () -> Unit,
-  onLockImmediatelySkipCountdown: () -> Unit,
+  onLockImmediatelySkipCountdown: (Boolean) -> Unit,
   onExtendActiveLockNow: (Int) -> Unit,
-  onConfirmFirstLockAndStart: () -> Unit,
+  onConfirmFirstLockAndStart: (Boolean) -> Unit,
   onSetWarnZeroAllowedApps: (Boolean) -> Unit,
   onCancelLockNowFree: () -> Unit,
   onVerifyAndCancelLockNow: (String, (String?) -> Unit) -> Unit,
@@ -184,6 +194,10 @@ fun LockNowScreen(
   onOpenAdvancedSettings: () -> Unit,
   onOpenDrawerOrganizer: (Long) -> Unit = {},
   onDismissNoPasswordNotice: () -> Unit,
+  onStartLockNowUntilClockTime: (hour: Int, minute: Int, strictNoCancel: Boolean) -> Unit = { _, _, _ -> },
+  onCreateAppListExtended: ((AppListEditorResult, Boolean, (Long) -> Unit) -> Unit)? = null,
+  onVerifyAndUpdateAppListExtended: ((Long, AppListEditorResult, String?, (String?) -> Unit) -> Unit)? = null,
+  onVerifyPartnerToken: ((String, Boolean, (String?, String?) -> Unit) -> Unit)? = null,
   scrollResetToken: Int = 0,
   modifier: Modifier = Modifier,
 ) {
@@ -196,8 +210,12 @@ fun LockNowScreen(
   val needsRequiredSetup = !uiState.systemStatus.canEnforceLock
   val allowExtended = uiState.preferences.allowExtendedLockDuration
   val lockNowList = uiState.lockNowAppList
-  val isBlocklistMode =
-    lockNowList?.isBlocklistMode ?: (uiState.preferences.lockNowFilterMode == AppFilterMode.BLOCKLIST)
+  val lockNowListMode =
+    lockNowList?.resolvedListMode()
+      ?: if (uiState.preferences.lockNowFilterMode == AppFilterMode.BLOCKLIST) AppListMode.BLOCKLIST
+      else AppListMode.ALLOWLIST
+  val isBlocklistMode = lockNowListMode == AppListMode.BLOCKLIST
+  val isPauseMode = lockNowListMode == AppListMode.PAUSE_TO_OPEN
   val activeTargetPackages = uiState.lockNowSelectedPackages
   val maxDurationMinutes =
     if (allowExtended) EXTENDED_MAX_DURATION_MINUTES else STANDARD_MAX_DURATION_MINUTES
@@ -216,9 +234,24 @@ fun LockNowScreen(
   var showFirstLockDialog by remember { mutableStateOf(false) }
   var showZeroAllowedWarning by remember { mutableStateOf(false) }
   var showCustomDurationDialog by remember { mutableStateOf(false) }
+  var showUntilTimePicker by remember { mutableStateOf(false) }
   var showListPicker by remember { mutableStateOf(false) }
   var showCreateListDialog by remember { mutableStateOf(false) }
   var editingList by remember { mutableStateOf<AppListEntity?>(null) }
+
+  var strictNoCancelSelected by rememberSaveable { mutableStateOf(false) }
+  var useClockTimeMode by rememberSaveable { mutableStateOf(false) }
+  val defaultTargetCal = remember(uiState.selectedDurationMinutes) {
+    Calendar.getInstance().apply { add(Calendar.MINUTE, uiState.selectedDurationMinutes) }
+  }
+  var untilHour by rememberSaveable { mutableIntStateOf(defaultTargetCal.get(Calendar.HOUR_OF_DAY)) }
+  var untilMinute by rememberSaveable { mutableIntStateOf(defaultTargetCal.get(Calendar.MINUTE)) }
+
+  LaunchedEffect(uiState.preferences.strictNoCancelFeatureEnabled) {
+    if (!uiState.preferences.strictNoCancelFeatureEnabled) {
+      strictNoCancelSelected = false
+    }
+  }
 
   LaunchedEffect(allowExtended, uiState.selectedDurationMinutes) {
     if (!allowExtended && uiState.selectedDurationMinutes > STANDARD_MAX_DURATION_MINUTES) {
@@ -226,8 +259,17 @@ fun LockNowScreen(
     }
   }
 
+  val startLockSession: () -> Unit = {
+    if (useClockTimeMode) {
+      onStartLockNowUntilClockTime(untilHour, untilMinute, strictNoCancelSelected)
+    } else {
+      onStartLockNow(strictNoCancelSelected)
+    }
+  }
+
   val scrollState = rememberScrollState()
   var lastAppliedResetToken by rememberSaveable { mutableIntStateOf(scrollResetToken) }
+  val compact = uiState.preferences.cardDensityCompact
 
   LaunchedEffect(scrollResetToken) {
     if (scrollResetToken != lastAppliedResetToken) {
@@ -247,9 +289,9 @@ fun LockNowScreen(
         Modifier.widthIn(max = 600.dp)
           .fillMaxSize()
           .verticalScroll(scrollState)
-          .padding(horizontal = 20.dp, vertical = 16.dp)
+          .padding(horizontal = if (compact) 16.dp else 20.dp, vertical = if (compact) 12.dp else 16.dp)
           .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
-      verticalArrangement = Arrangement.spacedBy(16.dp),
+      verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
     ) {
       // Header row
       Row(
@@ -587,7 +629,7 @@ fun LockNowScreen(
                   },
                   second = { btnMod ->
                     Button(
-                      onClick = onLockImmediatelySkipCountdown,
+                      onClick = { onLockImmediatelySkipCountdown(strictNoCancelSelected) },
                       shape = RoundedCornerShape(14.dp),
                       modifier =
                         btnMod.height(48.dp).testTag("lock_immediately_countdown_button"),
@@ -626,10 +668,23 @@ fun LockNowScreen(
                   )
                   SingleLineFitText(
                     text =
-                      if (activeState.isBlocklistMode) "SPECIFIC APP BLOCKING ACTIVE"
-                      else "LOCK NOW SESSION ACTIVE",
+                      when {
+                        activeState.activeListMode == AppListMode.PAUSE_TO_OPEN -> "PAUSE-TO-OPEN ACTIVE"
+                        activeState.isBlocklistMode -> "SPECIFIC APP BLOCKING ACTIVE"
+                        else -> "LOCK NOW SESSION ACTIVE"
+                      },
                     style = MaterialTheme.typography.labelLarge,
                     color = crimsonColor,
+                  )
+                }
+
+                if (activeState.isStrictNoCancel) {
+                  StatusPill(
+                    text = "STRICT NO-CANCEL ACTIVE",
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    dotColor = crimsonColor,
+                    modifier = Modifier.testTag("strict_no_cancel_active_pill"),
                   )
                 }
 
@@ -637,11 +692,14 @@ fun LockNowScreen(
 
                 val listPrefix = activeState.activeListName?.let { "\"$it\" • " }.orEmpty()
                 val summaryText =
-                  if (activeState.isBlocklistMode) {
-                    "${listPrefix}Unlocks at $endTimeText • ${activeTargetPackages.size} blocked apps — all other normal apps remain usable"
-                  } else {
-                    "${listPrefix}Unlocks at $endTimeText • ${activeTargetPackages.size} allowed apps" +
-                      if (uiState.preferences.allowEmergencyAndKeyboards) " + Emergency/Keyboards" else ""
+                  when {
+                    activeState.activeListMode == AppListMode.PAUSE_TO_OPEN ->
+                      "${listPrefix}Unlocks at $endTimeText • ${activeTargetPackages.size} apps require mindful pause"
+                    activeState.isBlocklistMode ->
+                      "${listPrefix}Unlocks at $endTimeText • ${activeTargetPackages.size} blocked apps — all other normal apps remain usable"
+                    else ->
+                      "${listPrefix}Unlocks at $endTimeText • ${activeTargetPackages.size} allowed apps" +
+                        if (uiState.preferences.allowEmergencyAndKeyboards) " + Emergency/Keyboards" else ""
                   }
                 Text(
                   text = summaryText,
@@ -686,7 +744,7 @@ fun LockNowScreen(
                       Icon(Icons.Filled.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
                       Spacer(Modifier.width(8.dp))
                       SingleLineFitText(
-                        text = if (activeState.isBlocklistMode) "Usable Apps" else "Allowed Drawer"
+                        text = if (activeState.isBlocklistMode || activeState.isPauseToOpenModeActive) "Usable Apps" else "Allowed Drawer"
                       )
                     }
                   },
@@ -703,77 +761,114 @@ fun LockNowScreen(
                   },
                 )
 
-                // Extend Active Lock Quick Bar
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                  Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                  ) {
-                    Icon(
-                      imageVector = Icons.Filled.AddAlert,
-                      contentDescription = null,
-                      modifier = Modifier.size(16.dp),
-                      tint = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                      text = "Extend Active Lock",
-                      style = MaterialTheme.typography.labelLarge,
-                      color = MaterialTheme.colorScheme.primary,
-                    )
-                  }
-                  val extendOptions =
-                    if (allowExtended) listOf(15 to "+15m", 60 to "+1h", 1440 to "+1d")
-                    else listOf(15 to "+15m", 60 to "+1h")
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                  ) {
-                    extendOptions.forEach { (mins, label) ->
-                      FilledTonalButton(
-                        onClick = { onExtendActiveLockNow(mins) },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier =
-                          Modifier.weight(1f).height(44.dp).testTag("extend_lock_${mins}m_button"),
+                // Extend Active Lock Quick Bar (#5)
+                if (uiState.preferences.extendActiveLockEnabled) {
+                  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                       ) {
-                        SingleLineFitText(text = label, fontWeight = FontWeight.SemiBold)
+                        Icon(
+                          imageVector = Icons.Filled.AddAlert,
+                          contentDescription = null,
+                          modifier = Modifier.size(16.dp),
+                          tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                          text = "Extend Active Lock",
+                          style = MaterialTheme.typography.labelLarge,
+                          color = MaterialTheme.colorScheme.primary,
+                        )
+                      }
+                      if (uiState.preferences.extendActiveLockRequireUnlocked) {
+                        Text(
+                          text = "Requires unlocked phone",
+                          style = MaterialTheme.typography.labelSmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                      }
+                    }
+                    val extendOptions =
+                      if (allowExtended) listOf(15 to "+15m", 60 to "+1h", 1440 to "+1d")
+                      else listOf(15 to "+15m", 60 to "+1h")
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                      extendOptions.forEach { (mins, label) ->
+                        FilledTonalButton(
+                          onClick = { onExtendActiveLockNow(mins) },
+                          shape = RoundedCornerShape(12.dp),
+                          modifier =
+                            Modifier.weight(1f).height(44.dp).testTag("extend_lock_${mins}m_button"),
+                        ) {
+                          SingleLineFitText(text = label, fontWeight = FontWeight.SemiBold)
+                        }
                       }
                     }
                   }
                 }
 
-                val cancelLockKind =
-                  AccountabilityLockPolicy.requiredPasswordForCancelLockNow(uiState.preferences)
-                if (cancelLockKind != RequiredPasswordKind.NONE) {
-                  val isAccCancel = cancelLockKind == RequiredPasswordKind.ACCOUNTABILITY
-                  OutlinedButton(
-                    onClick = {
-                      passwordError = null
-                      pendingPasswordAction = LockScreenPasswordAction.CancelLockNow(isAccCancel)
-                    },
-                    colors =
-                      ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                      ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier =
-                      Modifier.fillMaxWidth().height(48.dp).testTag("password_cancel_lock_button"),
+                if (activeState.isStrictNoCancel) {
+                  Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, crimsonColor.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth().testTag("strict_no_cancel_notice"),
                   ) {
-                    Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    SingleLineFitText(
-                      text =
-                        if (isAccCancel) "Stop Lock Now (Accountability)"
-                        else "Stop Lock Now (Password)"
-                    )
+                    Row(
+                      modifier = Modifier.fillMaxWidth().padding(12.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                      Icon(Icons.Filled.Security, contentDescription = null, tint = crimsonColor)
+                      Text(
+                        text = "Strict No-Cancel is ON — early unlocking is disabled until this timer finishes.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                      )
+                    }
                   }
                 } else {
-                  HoldToActionButton(
-                    idleText = "Hold 2.5s for Emergency Stop",
-                    holdingText = "Keep holding to end session...",
-                    onCompleted = onCancelLockNowFree,
-                    modifier = Modifier.testTag("hold_cancel_lock_button"),
-                  )
+                  val cancelLockKind =
+                    AccountabilityLockPolicy.requiredPasswordForCancelLockNow(uiState.preferences)
+                  if (cancelLockKind != RequiredPasswordKind.NONE) {
+                    val isAccCancel = cancelLockKind == RequiredPasswordKind.ACCOUNTABILITY
+                    OutlinedButton(
+                      onClick = {
+                        passwordError = null
+                        pendingPasswordAction = LockScreenPasswordAction.CancelLockNow(isAccCancel)
+                      },
+                      colors =
+                        ButtonDefaults.outlinedButtonColors(
+                          contentColor = MaterialTheme.colorScheme.error
+                        ),
+                      border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                      shape = RoundedCornerShape(14.dp),
+                      modifier =
+                        Modifier.fillMaxWidth().height(48.dp).testTag("password_cancel_lock_button"),
+                    ) {
+                      Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                      Spacer(Modifier.width(8.dp))
+                      SingleLineFitText(
+                        text =
+                          if (isAccCancel) "Stop Lock Now (Accountability)"
+                          else "Stop Lock Now (Password)"
+                      )
+                    }
+                  } else {
+                    HoldToActionButton(
+                      idleText = "Hold 2.5s for Emergency Stop",
+                      holdingText = "Keep holding to end session...",
+                      onCompleted = onCancelLockNowFree,
+                      modifier = Modifier.testTag("hold_cancel_lock_button"),
+                    )
+                  }
                 }
               }
 
@@ -895,25 +990,45 @@ fun LockNowScreen(
                   )
                 }
 
+                val targetUntilMillis =
+                  remember(untilHour, untilMinute, useClockTimeMode) {
+                    LockEvaluator.computeTargetMillisForClockTime(untilHour, untilMinute)
+                  }
+                val untilFormatted =
+                  remember(targetUntilMillis, is24Hour) {
+                    formatTimestampAsTime(targetUntilMillis, is24Hour)
+                  }
+                val untilMinutesRemaining =
+                  ((targetUntilMillis - System.currentTimeMillis()) / 60_000L).toInt().coerceAtLeast(1)
+
                 Text(
-                  text = formatDurationHuman(uiState.selectedDurationMinutes),
+                  text =
+                    if (useClockTimeMode) "Until $untilFormatted"
+                    else formatDurationHuman(uiState.selectedDurationMinutes),
                   style = MaterialTheme.typography.displayLarge,
                   color = MaterialTheme.colorScheme.onSurface,
                   modifier =
                     Modifier.clip(RoundedCornerShape(10.dp))
-                      .clickable { showCustomDurationDialog = true }
+                      .clickable {
+                        if (useClockTimeMode) showUntilTimePicker = true
+                        else showCustomDurationDialog = true
+                      }
                       .padding(horizontal = 4.dp, vertical = 2.dp)
                       .testTag("selected_duration_text"),
                 )
 
                 val delayPrefix =
-                  if (uiState.preferences.preLockDelaySeconds > 0) {
+                  if (useClockTimeMode) {
+                    "Locks right away until $untilFormatted (~${formatDurationHuman(untilMinutesRemaining)}). "
+                  } else if (uiState.preferences.preLockDelaySeconds > 0) {
                     "Starts after a ${uiState.preferences.preLockDelaySeconds}s pre-lock countdown. "
                   } else {
                     "Locks the phone immediately. "
                   }
                 val modeDetail =
                   when {
+                    lockNowList != null && isPauseMode ->
+                      "Using \"${lockNowList.name}\" (Pause to Open): ${activeTargetPackages.size} paused apps."
                     lockNowList != null && isBlocklistMode ->
                       "Using \"${lockNowList.name}\" (Blocklist): normal apps stay usable except ${activeTargetPackages.size} blocked."
                     lockNowList != null ->
@@ -949,8 +1064,8 @@ fun LockNowScreen(
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
-            modifier = Modifier.fillMaxWidth().padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxWidth().padding(if (compact) 14.dp else 18.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
           ) {
             // Active List Selector or Empty-State Creator Button
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -967,20 +1082,22 @@ fun LockNowScreen(
                 ) {
                   Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                   Spacer(Modifier.size(8.dp))
-                  SingleLineFitText(text = "Create a List (Allowlist or Blocklist)")
+                  SingleLineFitText(text = "Create a List (Allowlist / Blocklist / Pause)")
                 }
               } else {
                 val listAccent =
-                  if (isBlocklistMode) MaterialTheme.colorScheme.error
-                  else MaterialTheme.colorScheme.secondary
+                  resolveCardTagColor(lockNowList?.colorTagKey)
+                    ?: when (lockNowListMode) {
+                      AppListMode.BLOCKLIST -> MaterialTheme.colorScheme.error
+                      AppListMode.PAUSE_TO_OPEN -> MaterialTheme.colorScheme.tertiary
+                      AppListMode.ALLOWLIST -> MaterialTheme.colorScheme.secondary
+                    }
                 val isSelectedDefault = lockNowList != null && lockNowList.id == uiState.defaultAppList?.id
 
                 Surface(
                   onClick = { showListPicker = true },
                   shape = RoundedCornerShape(14.dp),
-                  color =
-                    if (isBlocklistMode) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
-                    else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f),
+                  color = listAccent.copy(alpha = 0.12f),
                   border = BorderStroke(1.5.dp, listAccent.copy(alpha = 0.8f)),
                   modifier = Modifier.fillMaxWidth().testTag("lock_now_select_list_button"),
                 ) {
@@ -989,9 +1106,14 @@ fun LockNowScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                   ) {
+                    val modeIcon =
+                      when (lockNowListMode) {
+                        AppListMode.BLOCKLIST -> Icons.Filled.Block
+                        AppListMode.PAUSE_TO_OPEN -> Icons.Filled.HourglassTop
+                        AppListMode.ALLOWLIST -> Icons.Filled.CheckCircle
+                      }
                     Icon(
-                      imageVector =
-                        if (isBlocklistMode) Icons.Filled.Block else Icons.Filled.CheckCircle,
+                      imageVector = resolveCardTagIcon(lockNowList?.iconTagKey) ?: modeIcon,
                       contentDescription = null,
                       tint = listAccent,
                       modifier = Modifier.size(22.dp),
@@ -1012,13 +1134,9 @@ fun LockNowScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                       ) {
                         StatusPill(
-                          text = if (isBlocklistMode) "BLOCKLIST" else "ALLOWLIST",
-                          containerColor =
-                            if (isBlocklistMode) MaterialTheme.colorScheme.errorContainer
-                            else MaterialTheme.colorScheme.secondaryContainer,
-                          contentColor =
-                            if (isBlocklistMode) MaterialTheme.colorScheme.onErrorContainer
-                            else MaterialTheme.colorScheme.onSecondaryContainer,
+                          text = lockNowListMode.displayLabel.uppercase(Locale.ROOT),
+                          containerColor = listAccent.copy(alpha = 0.18f),
+                          contentColor = MaterialTheme.colorScheme.onSurface,
                           dotColor = listAccent,
                         )
                         if (isSelectedDefault) {
@@ -1031,8 +1149,11 @@ fun LockNowScreen(
                       }
                       Text(
                         text =
-                          if (isBlocklistMode) "${activeTargetPackages.size} blocked • Tap to switch list"
-                          else "${activeTargetPackages.size} allowed • Tap to switch list",
+                          when (lockNowListMode) {
+                            AppListMode.BLOCKLIST -> "${activeTargetPackages.size} blocked • Tap to switch list"
+                            AppListMode.PAUSE_TO_OPEN -> "${activeTargetPackages.size} paused • Tap to switch list"
+                            AppListMode.ALLOWLIST -> "${activeTargetPackages.size} allowed • Tap to switch list"
+                          },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                       )
@@ -1053,11 +1174,11 @@ fun LockNowScreen(
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Text(
-                text = "Lock Duration",
+                text = "Lock Timing",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
               )
-              if (allowExtended) {
+              if (!useClockTimeMode && allowExtended) {
                 SingleLineFitText(
                   text = "Days unlocked in Custom",
                   style = MaterialTheme.typography.labelSmall,
@@ -1066,18 +1187,87 @@ fun LockNowScreen(
               }
             }
 
-            FlowRow(
+            // #6 Duration vs Until Clock Time mode toggle
+            Row(
               horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
+              modifier = Modifier.fillMaxWidth(),
             ) {
-              for (preset in visiblePresets) {
-                val selected = uiState.selectedDurationMinutes == preset
+              FilterChip(
+                selected = !useClockTimeMode,
+                onClick = { useClockTimeMode = false },
+                label = { SingleLineFitText("For Duration") },
+                modifier = Modifier.testTag("lock_mode_duration_chip"),
+              )
+              FilterChip(
+                selected = useClockTimeMode,
+                onClick = { useClockTimeMode = true },
+                leadingIcon = {
+                  Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                },
+                label = { SingleLineFitText("Until Clock Time") },
+                modifier = Modifier.testTag("lock_mode_clock_time_chip"),
+              )
+            }
+
+            if (useClockTimeMode) {
+              val previewUntilMs =
+                LockEvaluator.computeTargetMillisForClockTime(untilHour, untilMinute)
+              val previewDurationMin =
+                ((previewUntilMs - System.currentTimeMillis()) / 60_000L).toInt().coerceAtLeast(1)
+              OutlinedButton(
+                onClick = { showUntilTimePicker = true },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().testTag("pick_until_clock_time_button"),
+              ) {
+                Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                SingleLineFitText(
+                  "Lock Until ${formatMinutesAsTime(untilHour * 60 + untilMinute, is24Hour)} (~${formatDurationCompact(previewDurationMin)})"
+                )
+              }
+            } else {
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                for (preset in visiblePresets) {
+                  val selected = uiState.selectedDurationMinutes == preset
+                  FilterChip(
+                    selected = selected,
+                    onClick = { onDurationChange(preset) },
+                    label = {
+                      SingleLineFitText(
+                        text = formatDurationCompact(preset),
+                        style = MaterialTheme.typography.labelMedium,
+                      )
+                    },
+                    colors =
+                      FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                      ),
+                    modifier = Modifier.testTag("preset_${preset}m_chip"),
+                  )
+                }
+
                 FilterChip(
-                  selected = selected,
-                  onClick = { onDurationChange(preset) },
+                  selected = isCustomSelected,
+                  onClick = { showCustomDurationDialog = true },
+                  leadingIcon = {
+                    Icon(
+                      imageVector = Icons.Filled.Edit,
+                      contentDescription = null,
+                      modifier = Modifier.size(16.dp),
+                    )
+                  },
                   label = {
                     SingleLineFitText(
-                      text = formatDurationCompact(preset),
+                      text =
+                        if (isCustomSelected) {
+                          "Custom (${formatDurationHuman(uiState.selectedDurationMinutes)})"
+                        } else {
+                          "Custom"
+                        },
                       style = MaterialTheme.typography.labelMedium,
                     )
                   },
@@ -1086,38 +1276,54 @@ fun LockNowScreen(
                       selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                       selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     ),
-                  modifier = Modifier.testTag("preset_${preset}m_chip"),
+                  modifier = Modifier.testTag("custom_duration_button"),
                 )
               }
+            }
 
-              FilterChip(
-                selected = isCustomSelected,
-                onClick = { showCustomDurationDialog = true },
-                leadingIcon = {
-                  Icon(
-                    imageVector = Icons.Filled.Edit,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                  )
-                },
-                label = {
-                  SingleLineFitText(
-                    text =
-                      if (isCustomSelected) {
-                        "Custom (${formatDurationHuman(uiState.selectedDurationMinutes)})"
-                      } else {
-                        "Custom"
-                      },
-                    style = MaterialTheme.typography.labelMedium,
-                  )
-                },
-                colors =
-                  FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            // #7 Strict No-Cancel Option (when enabled in Preferences)
+            if (uiState.preferences.strictNoCancelFeatureEnabled) {
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color =
+                  if (strictNoCancelSelected) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                  else MaterialTheme.colorScheme.surfaceContainerHigh,
+                border =
+                  BorderStroke(
+                    1.dp,
+                    if (strictNoCancelSelected) crimsonColor.copy(alpha = 0.6f)
+                    else MaterialTheme.colorScheme.outlineVariant,
                   ),
-                modifier = Modifier.testTag("custom_duration_button"),
-              )
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { strictNoCancelSelected = !strictNoCancelSelected }
+                    .testTag("strict_no_cancel_toggle_card"),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                      text = "Strict No-Cancel Mode",
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                      text = "Disables passwords & hold-to-cancel until timer ends.",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  Switch(
+                    checked = strictNoCancelSelected,
+                    onCheckedChange = { strictNoCancelSelected = it },
+                    modifier = Modifier.testTag("strict_no_cancel_switch"),
+                  )
+                }
+              }
             }
 
             if (needsRequiredSetup) {
@@ -1152,7 +1358,7 @@ fun LockNowScreen(
                     !uiState.preferences.hasConfirmedFirstLockWarning -> {
                       showFirstLockDialog = true
                     }
-                    else -> onStartLockNow()
+                    else -> startLockSession()
                   }
                 },
                 modifier =
@@ -1169,8 +1375,11 @@ fun LockNowScreen(
                 Spacer(Modifier.width(10.dp))
                 SingleLineFitText(
                   text =
-                    if (isBlocklistMode) "Start Specific Blocking"
-                    else "Lock Phone Now",
+                    when {
+                      isPauseMode -> "Start Pause-to-Open"
+                      isBlocklistMode -> "Start Specific Blocking"
+                      else -> "Lock Phone Now"
+                    },
                   style = MaterialTheme.typography.titleMedium,
                   fontWeight = FontWeight.Bold,
                 )
@@ -1304,6 +1513,9 @@ fun LockNowScreen(
       isAccountabilityPassword = isAcc,
       errorMessage = passwordError,
       isVerifying = isVerifying,
+      hasBoundNfc = uiState.preferences.hasAccountabilityNfcTag,
+      hasBoundQr = uiState.preferences.hasAccountabilityQrCode,
+      onVerifyPartnerToken = onVerifyPartnerToken,
       onDismiss = {
         pendingPasswordAction = null
         passwordError = null
@@ -1323,15 +1535,24 @@ fun LockNowScreen(
           is LockScreenPasswordAction.CancelLockNow -> onVerifyAndCancelLockNow(candidate, callback)
           is LockScreenPasswordAction.DeactivateAll -> onVerifyAndDeactivateAll(candidate, callback)
           is LockScreenPasswordAction.UpdateList ->
-            onVerifyAndUpdateAppList(
-              activeAction.listId,
-              activeAction.name,
-              activeAction.isBlocklistMode,
-              activeAction.packages,
-              activeAction.setAsDefault,
-              candidate,
-              callback,
-            )
+            if (activeAction.extendedResult != null && onVerifyAndUpdateAppListExtended != null) {
+              onVerifyAndUpdateAppListExtended(
+                activeAction.listId,
+                activeAction.extendedResult,
+                candidate,
+                callback,
+              )
+            } else {
+              onVerifyAndUpdateAppList(
+                activeAction.listId,
+                activeAction.name,
+                activeAction.isBlocklistMode,
+                activeAction.packages,
+                activeAction.setAsDefault,
+                candidate,
+                callback,
+              )
+            }
         }
       },
     )
@@ -1374,6 +1595,8 @@ fun LockNowScreen(
       usageMillisByPackage = uiState.appUsageMillisByPackage,
       drawerAppConfigs = uiState.drawerAppConfigs,
       hasUsageAccess = uiState.systemStatus.isUsageAccessGranted,
+      dailyLaunchLimitsFeatureEnabled = uiState.preferences.dailyLaunchLimitsFeatureEnabled,
+      dailyBudgetResetHour = uiState.preferences.dailyBudgetResetHour,
       onCreateAndEditDrawerLayout = { name, blocklistMode, packages, setAsDefault ->
         showCreateListDialog = false
         onCreateAppList(name, blocklistMode, packages, setAsDefault, true) { newId ->
@@ -1381,6 +1604,13 @@ fun LockNowScreen(
         }
       },
       onDismiss = { showCreateListDialog = false },
+      onSaveExtended =
+        if (onCreateAppListExtended != null) {
+          { res ->
+            showCreateListDialog = false
+            onCreateAppListExtended(res, true) {}
+          }
+        } else null,
       onSave = { name, blocklistMode, packages, setAsDefault ->
         showCreateListDialog = false
         onCreateAppList(name, blocklistMode, packages, setAsDefault, true) {}
@@ -1406,21 +1636,8 @@ fun LockNowScreen(
       )
     val initialPkgs =
       uiState.allowedPackagesByScope[AllowlistScope.listScopeKey(targetEditList.id)].orEmpty()
-    AppListEditorDialog(
-      initialList = targetEditList,
-      initialPackages = initialPkgs,
-      isInitiallyDefault = uiState.defaultAppList?.id == targetEditList.id,
-      isFirstListEver = false,
-      installedApps = uiState.installedApps,
-      alwaysAllowedPackages = uiState.alwaysAllowedPackages,
-      guardAndroidSettings = uiState.preferences.guardAndroidSettings,
-      requiresPasswordToSave = listMutationKind != RequiredPasswordKind.NONE,
-      usageMillisByPackage = uiState.appUsageMillisByPackage,
-      drawerAppConfigs = uiState.drawerAppConfigs,
-      hasUsageAccess = uiState.systemStatus.isUsageAccessGranted,
-      onEditDrawerLayout = { listId -> onOpenDrawerOrganizer(listId) },
-      onDismiss = { editingList = null },
-      onSave = { name, blocklistMode, packages, setAsDefault ->
+    val applyEditSave: (String, Boolean, Set<String>, Boolean, AppListEditorResult?) -> Unit =
+      { name, blocklistMode, packages, setAsDefault, ext ->
         editingList = null
         val defaultChangeKind =
           if (setAsDefault != (uiState.defaultAppList?.id == targetEditList.id)) {
@@ -1456,7 +1673,10 @@ fun LockNowScreen(
               protectedBySchedule =
                 isProtectedBySchedule ||
                   defaultChangeKind == RequiredPasswordKind.ACCOUNTABILITY,
+              extendedResult = ext,
             )
+        } else if (ext != null && onVerifyAndUpdateAppListExtended != null) {
+          onVerifyAndUpdateAppListExtended(targetEditList.id, ext, null) {}
         } else {
           onVerifyAndUpdateAppList(
             targetEditList.id,
@@ -1467,6 +1687,28 @@ fun LockNowScreen(
             null,
           ) {}
         }
+      }
+    AppListEditorDialog(
+      initialList = targetEditList,
+      initialPackages = initialPkgs,
+      isInitiallyDefault = uiState.defaultAppList?.id == targetEditList.id,
+      isFirstListEver = false,
+      installedApps = uiState.installedApps,
+      alwaysAllowedPackages = uiState.alwaysAllowedPackages,
+      guardAndroidSettings = uiState.preferences.guardAndroidSettings,
+      requiresPasswordToSave = listMutationKind != RequiredPasswordKind.NONE,
+      usageMillisByPackage = uiState.appUsageMillisByPackage,
+      drawerAppConfigs = uiState.drawerAppConfigs,
+      hasUsageAccess = uiState.systemStatus.isUsageAccessGranted,
+      dailyLaunchLimitsFeatureEnabled = uiState.preferences.dailyLaunchLimitsFeatureEnabled,
+      dailyBudgetResetHour = uiState.preferences.dailyBudgetResetHour,
+      onEditDrawerLayout = { listId -> onOpenDrawerOrganizer(listId) },
+      onDismiss = { editingList = null },
+      onSaveExtended = { ext ->
+        applyEditSave(ext.name, ext.isBlocklistMode, ext.selectedPackages, ext.setAsDefault, ext)
+      },
+      onSave = { name, blocklistMode, packages, setAsDefault ->
+        applyEditSave(name, blocklistMode, packages, setAsDefault, null)
       },
     )
   }
@@ -1483,7 +1725,7 @@ fun LockNowScreen(
         if (!uiState.preferences.hasConfirmedFirstLockWarning) {
           showFirstLockDialog = true
         } else {
-          onStartLockNow()
+          startLockSession()
         }
       },
       onDismiss = { showZeroAllowedWarning = false },
@@ -1493,10 +1735,13 @@ fun LockNowScreen(
   if (showFirstLockDialog) {
     FirstLockSafetyDialog(
       actionSummary =
-        if (isBlocklistMode) {
-          "Start Specific Blocking for ${formatDurationHuman(uiState.selectedDurationMinutes)}"
-        } else {
-          "Lock Phone Now for ${formatDurationHuman(uiState.selectedDurationMinutes)}"
+        when {
+          useClockTimeMode ->
+            "Lock until ${formatMinutesAsTime(untilHour * 60 + untilMinute, is24Hour)}"
+          isBlocklistMode ->
+            "Start Specific Blocking for ${formatDurationHuman(uiState.selectedDurationMinutes)}"
+          else ->
+            "Lock Phone Now for ${formatDurationHuman(uiState.selectedDurationMinutes)}"
         },
       allowedCount = activeTargetPackages.size,
       allowEmergencyAndKeyboards = uiState.preferences.allowEmergencyAndKeyboards,
@@ -1508,9 +1753,43 @@ fun LockNowScreen(
       activeListName = lockNowList?.name,
       onConfirmYes = {
         showFirstLockDialog = false
-        onConfirmFirstLockAndStart()
+        if (useClockTimeMode) {
+          onConfirmFirstLockAndStart(strictNoCancelSelected)
+          onStartLockNowUntilClockTime(untilHour, untilMinute, strictNoCancelSelected)
+        } else {
+          onConfirmFirstLockAndStart(strictNoCancelSelected)
+        }
       },
       onDismissNo = { showFirstLockDialog = false },
+    )
+  }
+
+  if (showUntilTimePicker) {
+    val pickerState =
+      rememberTimePickerState(
+        initialHour = untilHour,
+        initialMinute = untilMinute,
+        is24Hour = is24Hour,
+      )
+    AlertDialog(
+      onDismissRequest = { showUntilTimePicker = false },
+      title = { Text("Lock Until Clock Time") },
+      text = { TimePicker(state = pickerState) },
+      confirmButton = {
+        Button(
+          onClick = {
+            untilHour = pickerState.hour
+            untilMinute = pickerState.minute
+            useClockTimeMode = true
+            showUntilTimePicker = false
+          }
+        ) {
+          Text("Set Time")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showUntilTimePicker = false }) { Text("Cancel") }
+      },
     )
   }
 
@@ -1526,6 +1805,7 @@ fun LockNowScreen(
       onDismiss = { showCustomDurationDialog = false },
       onConfirm = { totalMinutes ->
         onDurationChange(totalMinutes)
+        useClockTimeMode = false
         showCustomDurationDialog = false
       },
     )

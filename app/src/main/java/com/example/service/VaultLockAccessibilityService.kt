@@ -27,17 +27,22 @@ import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.ImageView
 import com.example.R
 import com.example.VaultLockApp
+import com.example.data.AllowlistEnforcementAction
 import com.example.data.AppListEntity
 import com.example.data.BlocklistBlockAction
+import com.example.data.BudgetExceededAction
+import com.example.data.ContentFilterRuleEntity
 import com.example.data.LockSessionEntity
 import com.example.data.ScheduleEntity
 import com.example.data.VaultLockPreferences
 import com.example.data.VaultLockRepository
 import com.example.domain.AlwaysAllowedPackages
 import com.example.domain.LockEvaluator
+import com.example.domain.UsageBudgetEvaluator
 import com.example.receiver.VaultLockDeviceAdminReceiver
 import com.example.ui.drawer.AllowedLauncherActivity
 import com.example.ui.drawer.BlockedAppActivity
+import com.example.ui.drawer.PausePromptActivity
 import com.example.ui.widget.QuickLockMenuActivity
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.hypot
@@ -59,6 +64,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
   @Volatile private var cachedAppLists: List<AppListEntity> = emptyList()
   @Volatile private var cachedAllowedByScope: Map<String, Set<String>> = emptyMap()
   @Volatile private var cachedPrefs: VaultLockPreferences = VaultLockPreferences()
+  @Volatile private var cachedContentFilterRules: List<ContentFilterRuleEntity> = emptyList()
   @Volatile private var cachedAlwaysAllowed: Set<String> = emptySet()
   @Volatile private var cachedSettingsPackages: Set<String> = DEFAULT_SETTINGS_PACKAGES
   @Volatile private var cachedHomePackages: Set<String> = emptySet()
@@ -73,6 +79,9 @@ class VaultLockAccessibilityService : AccessibilityService() {
   @Volatile private var floatingDragCooldownUntilElapsedMs: Long = 0L
   @Volatile private var pendingUnlockCheckRunnable: Runnable? = null
   @Volatile private var pendingWindowsConfirmRunnable: Runnable? = null
+  @Volatile private var trackedForegroundPackage: String? = null
+  @Volatile private var trackedSessionStartElapsedMs: Long = 0L
+  @Volatile private var lastUsageFlushElapsedMs: Long = 0L
 
   private var floatingButtonView: ImageView? = null
   private var floatingButtonParams: WindowManager.LayoutParams? = null
@@ -102,6 +111,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
               lockNowSelectedListId = cachedPrefs.lockNowAppListId,
               defaultAppListId = cachedPrefs.defaultAppListId,
               allowExtendedLockDuration = cachedPrefs.allowExtendedLockDuration,
+              vacationPauseUntilMillis = cachedPrefs.vacationPauseUntilMillis,
             )
           if (activeState.isScreenLockModeActive && cachedPrefs.disableFaceUnlockWhileLocked) {
             mainHandler.postDelayed(
@@ -117,6 +127,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
                     lockNowSelectedListId = cachedPrefs.lockNowAppListId,
                     defaultAppListId = cachedPrefs.defaultAppListId,
                     allowExtendedLockDuration = cachedPrefs.allowExtendedLockDuration,
+                    vacationPauseUntilMillis = cachedPrefs.vacationPauseUntilMillis,
                   ).isScreenLockModeActive
                 if (stillScreenLockActive && cachedPrefs.disableFaceUnlockWhileLocked) {
                   ScreenLockController.enforceStrongAuthOnScreenOff(
@@ -180,7 +191,13 @@ class VaultLockAccessibilityService : AccessibilityService() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     serviceScope = scope
 
-    val repo = (application as VaultLockApp).repository
+    val app = application as VaultLockApp
+    val repo = app.repository
+    scope.launch {
+      app.expansionStore.contentFilterRulesFlow.collectLatest { rules ->
+        cachedContentFilterRules = rules
+      }
+    }
     scope.launch {
       repo.observeLockSession().collectLatest {
         cachedSession = it
@@ -235,6 +252,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
         lockNowSelectedListId = cachedPrefs.lockNowAppListId,
         defaultAppListId = cachedPrefs.defaultAppListId,
         allowExtendedLockDuration = cachedPrefs.allowExtendedLockDuration,
+        vacationPauseUntilMillis = cachedPrefs.vacationPauseUntilMillis,
       ).isScreenLockModeActive
     val shouldDisableFace = screenLockActive && cachedPrefs.disableFaceUnlockWhileLocked
     if (lastFaceRestrictState != shouldDisableFace) {
@@ -291,6 +309,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
       return
     }
 
+    val app = application as VaultLockApp
     val nowMillis = System.currentTimeMillis()
     val sessionSnapshot = cachedSession
     val activeState =
@@ -304,13 +323,24 @@ class VaultLockAccessibilityService : AccessibilityService() {
         lockNowSelectedListId = cachedPrefs.lockNowAppListId,
         defaultAppListId = cachedPrefs.defaultAppListId,
         allowExtendedLockDuration = cachedPrefs.allowExtendedLockDuration,
+        vacationPauseUntilMillis = cachedPrefs.vacationPauseUntilMillis,
       )
 
     if (sessionSnapshot != null && sessionSnapshot.endTimeMillis <= nowMillis) {
       serviceScope?.launch {
-        (application as VaultLockApp).repository.completeExpiredLockNowSessionIfNeeded(nowMillis)
+        app.repository.completeExpiredLockNowSessionIfNeeded(nowMillis)
       }
     }
+
+    NotificationMuteController.syncOnStateChange(this, activeState, cachedPrefs, nowMillis)
+    serviceScope?.launch {
+      ContextTriggerMonitor.evaluatePeriodicTriggersIfDue(this@VaultLockAccessibilityService)
+    }
+
+    val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+    val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    val isInteractiveAndUnlocked =
+      powerManager?.isInteractive != false && keyguardManager?.isKeyguardLocked != true
 
     if (!activeState.isAnyLockActive) {
       if (lastFaceRestrictState == true) {
@@ -323,6 +353,61 @@ class VaultLockAccessibilityService : AccessibilityService() {
       }
       if (floatingButtonView != null) {
         postSyncFloatingButton()
+      }
+      if (!isInteractiveAndUnlocked) return
+      val idleCandidate =
+        resolveActiveAppPackage(
+          triggerPackageHint = triggerPackageHint,
+          isWindowsChangedNoise = isWindowsChangedNoise,
+        ) ?: return
+      updateForegroundUsageTracking(idleCandidate, nowMillis, nowElapsedCheck, activeState)
+      if (
+        ScreenLockController.isSelfPackageExemptFromEnforcement(
+          ownPackageName = this.packageName,
+          candidatePackage = idleCandidate,
+          isMainActivityForeground = ScreenLockController.isMainActivityForeground,
+          isDrawerVisible = AllowedLauncherActivity.isDrawerVisible,
+          isBlockedPopupVisible = BlockedAppActivity.isVisible,
+          isQuickLockMenuVisible = QuickLockMenuActivity.isVisible,
+          triggerClassHint = triggerClassHint,
+        )
+      ) {
+        return
+      }
+      if (idleCandidate != this.packageName && !isGuardedExemptUtility(idleCandidate)) {
+        if (
+          cachedPrefs.autoBlockNewInstallsEnabled &&
+            app.expansionStore.isPackageQuarantined(idleCandidate)
+        ) {
+          showBlockedAppPopupOverlay(
+            packageName = idleCandidate,
+            listName = "New-Install Quarantine",
+            reasonSubtitle =
+              "Newly installed app quarantined until reviewed in Security Audit.",
+            showDrawerButton = false,
+            activeState = activeState,
+            session = sessionSnapshot,
+            nowMillis = nowMillis,
+          )
+          return
+        }
+        val contentMatch =
+          ContentFilterInspector.inspectActiveWindow(
+            packageName = idleCandidate,
+            rootNode = runCatching { rootInActiveWindow }.getOrNull(),
+            rules = cachedContentFilterRules,
+            isLockActive = false,
+            activeListId = null,
+          )
+        if (contentMatch != null) {
+          enforceContentFilterMatch(
+            packageName = idleCandidate,
+            matchDetail = contentMatch.detail,
+            activeState = activeState,
+            session = sessionSnapshot,
+            nowMillis = nowMillis,
+          )
+        }
       }
       return
     }
@@ -356,9 +441,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
     }
 
     // Never fire a lock or burn cooldown while screen is already off or keyguard is still locked
-    val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
-    val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-    if (powerManager?.isInteractive == false || keyguardManager?.isKeyguardLocked == true) {
+    if (!isInteractiveAndUnlocked) {
       return
     }
 
@@ -367,6 +450,9 @@ class VaultLockAccessibilityService : AccessibilityService() {
         triggerPackageHint = triggerPackageHint,
         isWindowsChangedNoise = isWindowsChangedNoise,
       ) ?: return
+
+    val enteredNewForeground =
+      updateForegroundUsageTracking(candidatePackage, nowMillis, nowElapsedCheck, activeState)
 
     val isMainOpen =
       ScreenLockController.isMainActivityForeground &&
@@ -452,6 +538,26 @@ class VaultLockAccessibilityService : AccessibilityService() {
       cachedPrefs.guardAndroidSettings && cachedSettingsPackages.contains(candidatePackage)
 
     if (!isGuardedSettingsPackage) {
+      // Check quarantine before allowing a newly installed app (#19)
+      if (
+        candidatePackage != this.packageName &&
+          !isGuardedExemptUtility(candidatePackage) &&
+          cachedPrefs.autoBlockNewInstallsEnabled &&
+          app.expansionStore.isPackageQuarantined(candidatePackage)
+      ) {
+        showBlockedAppPopupOverlay(
+          packageName = candidatePackage,
+          listName = "New-Install Quarantine",
+          reasonSubtitle =
+            "Newly installed app quarantined until reviewed in Security Audit.",
+          showDrawerButton = !activeState.isBlocklistMode,
+          activeState = activeState,
+          session = sessionSnapshot,
+          nowMillis = nowMillis,
+        )
+        return
+      }
+
       // Clear launch grace as soon as the launched target app renders visibly on screen
       if (ScreenLockController.consumeLaunchGraceIfTargetReached(candidatePackage)) {
         return
@@ -479,16 +585,110 @@ class VaultLockAccessibilityService : AccessibilityService() {
         return
       }
 
-      if (activeState.isBlocklistMode) {
-        // Specific App Blocking (Negative lock): only apps in scopePackages are blocked
-        if (!scopePackages.contains(candidatePackage)) {
-          return
+      val packageAllowedByList =
+        if (activeState.isBlocklistMode) {
+          !scopePackages.contains(candidatePackage)
+        } else {
+          scopePackages.contains(candidatePackage)
         }
-      } else {
-        // Standard Allowlist mode: only apps in scopePackages are allowed
-        if (scopePackages.contains(candidatePackage)) {
-          return
+
+      if (packageAllowedByList) {
+        val activeList = activeState.activeListId?.let { id -> cachedAppLists.firstOrNull { it.id == id } }
+        if (
+          activeList != null &&
+            !activeList.isBlocklistMode &&
+            scopePackages.contains(candidatePackage) &&
+            !isGuardedExemptUtility(candidatePackage) &&
+            candidatePackage != this.packageName
+        ) {
+          val dayKey =
+            UsageBudgetEvaluator.budgetDayKey(nowMillis, cachedPrefs.dailyBudgetResetHour)
+          val usageRecord = app.expansionStore.getDailyAppUsage(candidatePackage, dayKey)
+          val pauseUntil = app.expansionStore.getPauseSessionGrantUntil(candidatePackage)
+          val sessionElapsedMs =
+            if (trackedForegroundPackage == candidatePackage && trackedSessionStartElapsedMs > 0L) {
+              (nowElapsedCheck - trackedSessionStartElapsedMs).coerceAtLeast(0L)
+            } else {
+              0L
+            }
+          val budgetEval =
+            UsageBudgetEvaluator.evaluatePackageForList(
+              packageName = candidatePackage,
+              list = activeList,
+              isPackageInList = true,
+              usageTodayMillis = usageRecord?.usedMillis ?: 0L,
+              usageRecord = usageRecord,
+              launchLimitsFeatureEnabled = cachedPrefs.dailyLaunchLimitsFeatureEnabled,
+              nowMillis = nowMillis,
+              pauseGrantedUntilMillis = pauseUntil,
+              currentSessionLaunchDurationMillis = sessionElapsedMs,
+            )
+          if (budgetEval.isBlockedNow) {
+            val reason =
+              when {
+                budgetEval.isBudgetExceeded ->
+                  "Daily limit reached (${budgetEval.usedMinutesToday}m / ${budgetEval.budgetMinutes}m)"
+                budgetEval.isLaunchLimitExceeded ->
+                  "Daily open limit reached (${budgetEval.launchesToday} / ${budgetEval.launchLimit} opens)"
+                else ->
+                  "Single-session time limit reached (${activeList.maxMinutesPerLaunch}m max)"
+              }
+            when (activeList.resolvedBudgetAction()) {
+              BudgetExceededAction.RETURN_HOME -> {
+                ScreenLockController.performFeedback(this, cachedPrefs.hapticFeedbackMode)
+                returnBlockedAppToHomeScreen()
+              }
+              BudgetExceededAction.PAUSE_PROMPT -> {
+                launchPausePrompt(candidatePackage, activeList.id)
+              }
+              BudgetExceededAction.BLOCKLIST -> {
+                showBlockedAppPopupOverlay(
+                  packageName = candidatePackage,
+                  listName = activeList.name,
+                  reasonSubtitle = reason,
+                  showDrawerButton = !activeState.isBlocklistMode,
+                  activeState = activeState,
+                  session = sessionSnapshot,
+                  nowMillis = nowMillis,
+                )
+              }
+            }
+            return
+          }
+          if (budgetEval.isPauseRequired) {
+            launchPausePrompt(candidatePackage, activeList.id)
+            return
+          }
+          if (
+            enteredNewForeground &&
+              (usageRecord == null || nowMillis - usageRecord.lastLaunchEventMs > 5_000L)
+          ) {
+            app.expansionStore.recordDailyAppLaunch(candidatePackage, dayKey, nowMillis)
+          }
         }
+
+        // Offline feed, domain & keyword blocking (#17 & #18) inside allowed apps
+        if (candidatePackage != this.packageName && !isGuardedExemptUtility(candidatePackage)) {
+          val contentMatch =
+            ContentFilterInspector.inspectActiveWindow(
+              packageName = candidatePackage,
+              rootNode = runCatching { rootInActiveWindow }.getOrNull(),
+              rules = cachedContentFilterRules,
+              isLockActive = true,
+              activeListId = activeState.activeListId,
+            )
+          if (contentMatch != null) {
+            enforceContentFilterMatch(
+              packageName = candidatePackage,
+              matchDetail = contentMatch.detail,
+              activeState = activeState,
+              session = sessionSnapshot,
+              nowMillis = nowMillis,
+            )
+          }
+        }
+        return
+      } else if (!activeState.isBlocklistMode) {
         // Protect against transient system/OEM sidebars, notification banners, permission prompts,
         // and sharesheets popping up on top of an allowed app or drawer window.
         if (
@@ -613,12 +813,32 @@ class VaultLockAccessibilityService : AccessibilityService() {
       return
     }
 
+    val isHomePackage = cachedHomePackages.contains(candidatePackage)
+    val enforcementAction =
+      if (isGuardedSettingsPackage) {
+        AllowlistEnforcementAction.LOCK_SCREEN
+      } else {
+        activeState.resolvedAllowlistAction(cachedPrefs.allowlistEnforcementAction)
+      }
+
+    if (
+      enforcementAction == AllowlistEnforcementAction.LOCKED_POPUP_AND_DRAWER &&
+        !isHomePackage &&
+        BlockedAppActivity.isVisible &&
+        BlockedAppActivity.currentBlockedPackage == candidatePackage
+    ) {
+      return
+    }
+    if (enforcementAction == AllowlistEnforcementAction.OPEN_DRAWER && AllowedLauncherActivity.isDrawerVisible) {
+      return
+    }
+
     if (!isLockPending.compareAndSet(false, true)) {
       return
     }
     lastLockTriggerElapsedMs = nowElapsed
+    ScreenLockController.performFeedback(this, cachedPrefs.hapticFeedbackMode)
 
-    val isHomePackage = cachedHomePackages.contains(candidatePackage)
     val triggerKind =
       when {
         isGuardedSettingsPackage -> VaultLockRepository.LOG_TRIGGER_SETTINGS_GUARD
@@ -635,6 +855,13 @@ class VaultLockAccessibilityService : AccessibilityService() {
           "Phone unlocked onto disallowed app: $resolvedLabel"
         else -> "Foreground app $resolvedLabel is not in allowlist"
       }
+    val actionLabel =
+      when (enforcementAction) {
+        AllowlistEnforcementAction.LOCK_SCREEN -> "Screen Locked"
+        AllowlistEnforcementAction.OPEN_DRAWER -> "Opened Allowed Drawer"
+        AllowlistEnforcementAction.LOCKED_POPUP_AND_DRAWER ->
+          if (isHomePackage) "Opened Allowed Drawer" else "Locked App Popup"
+      }
 
     serviceScope?.launch {
       repo.recordBlockedAttempt(nowMillis)
@@ -645,26 +872,253 @@ class VaultLockAccessibilityService : AccessibilityService() {
         sourceEvent = sourceEvent,
         triggerPackage = candidatePackage,
         triggerAppLabel = resolvedLabel,
-        enforcementAction = "Screen Locked",
+        enforcementAction = actionLabel,
         detail = triggerDetail,
         nowMillis = nowMillis,
       )
     }
 
-    // Navigate Home first, then lock after 120ms so Home settles before the screen turns off
-    performHomeAction()
-    mainHandler.postDelayed(
-      {
+    when (enforcementAction) {
+      AllowlistEnforcementAction.OPEN_DRAWER -> {
         try {
-          if (!isGuardedSettingsPackage && ScreenLockController.isInDrawerLaunchGrace()) {
-            return@postDelayed
-          }
-          lockDeviceNow()
+          openAllowedDrawerFromFloatingButton()
         } finally {
           isLockPending.set(false)
         }
+      }
+      AllowlistEnforcementAction.LOCKED_POPUP_AND_DRAWER -> {
+        if (isHomePackage) {
+          try {
+            openAllowedDrawerFromFloatingButton()
+          } finally {
+            isLockPending.set(false)
+          }
+        } else {
+          performHomeAction()
+          mainHandler.postDelayed(
+            {
+              try {
+                startActivity(
+                  Intent(this, BlockedAppActivity::class.java).apply {
+                    addFlags(
+                      Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                    )
+                    putExtra(BlockedAppActivity.EXTRA_BLOCKED_PACKAGE, candidatePackage)
+                    putExtra(BlockedAppActivity.EXTRA_LIST_NAME, activeState.activeListName.orEmpty())
+                    putExtra(BlockedAppActivity.EXTRA_SHOW_DRAWER_BUTTON, true)
+                  }
+                )
+              } finally {
+                isLockPending.set(false)
+              }
+            },
+            90L,
+          )
+        }
+      }
+      AllowlistEnforcementAction.LOCK_SCREEN -> {
+        // Navigate Home first, then lock after 120ms so Home settles before the screen turns off
+        performHomeAction()
+        mainHandler.postDelayed(
+          {
+            try {
+              if (!isGuardedSettingsPackage && ScreenLockController.isInDrawerLaunchGrace()) {
+                return@postDelayed
+              }
+              lockDeviceNow()
+            } finally {
+              isLockPending.set(false)
+            }
+          },
+          120L,
+        )
+      }
+    }
+  }
+
+  private fun isGuardedExemptUtility(packageName: String): Boolean =
+    cachedHomePackages.contains(packageName) ||
+      cachedSettingsPackages.contains(packageName) ||
+      isTransientOverlayPackage(packageName)
+
+  private fun updateForegroundUsageTracking(
+    candidatePackage: String,
+    nowMillis: Long,
+    nowElapsed: Long,
+    activeState: com.example.domain.ActiveLockState,
+  ): Boolean {
+    val app = application as VaultLockApp
+    val prevPkg = trackedForegroundPackage
+    if (prevPkg != null && prevPkg != candidatePackage) {
+      val delta = (nowElapsed - lastUsageFlushElapsedMs).coerceIn(0L, 600_000L)
+      if (delta > 0L && prevPkg != this.packageName && !isGuardedExemptUtility(prevPkg)) {
+        val dayKey = UsageBudgetEvaluator.budgetDayKey(nowMillis, cachedPrefs.dailyBudgetResetHour)
+        app.expansionStore.incrementDailyAppUsedMillis(prevPkg, dayKey, delta)
+      }
+      trackedForegroundPackage = candidatePackage
+      trackedSessionStartElapsedMs = nowElapsed
+      lastUsageFlushElapsedMs = nowElapsed
+      return true
+    } else if (prevPkg == null) {
+      trackedForegroundPackage = candidatePackage
+      trackedSessionStartElapsedMs = nowElapsed
+      lastUsageFlushElapsedMs = nowElapsed
+      return true
+    } else {
+      val delta = (nowElapsed - lastUsageFlushElapsedMs).coerceIn(0L, 600_000L)
+      if (delta >= 10_000L && candidatePackage != this.packageName && !isGuardedExemptUtility(candidatePackage)) {
+        val dayKey = UsageBudgetEvaluator.budgetDayKey(nowMillis, cachedPrefs.dailyBudgetResetHour)
+        app.expansionStore.incrementDailyAppUsedMillis(candidatePackage, dayKey, delta)
+        lastUsageFlushElapsedMs = nowElapsed
+      }
+      return false
+    }
+  }
+
+  private fun launchPausePrompt(packageName: String, listId: Long) {
+    val nowElapsed = SystemClock.elapsedRealtime()
+    if (PausePromptActivity.isVisible) return
+    if (packageName == lastBlockedPopupPackage && nowElapsed - lastBlockedPopupElapsedMs < 900L) {
+      return
+    }
+    lastBlockedPopupPackage = packageName
+    lastBlockedPopupElapsedMs = nowElapsed
+    ScreenLockController.performFeedback(this, cachedPrefs.hapticFeedbackMode)
+    performHomeAction()
+    mainHandler.postDelayed(
+      {
+        startActivity(
+          Intent(this, PausePromptActivity::class.java).apply {
+            addFlags(
+              Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+            )
+            putExtra(PausePromptActivity.EXTRA_PACKAGE_NAME, packageName)
+            putExtra(PausePromptActivity.EXTRA_LIST_ID, listId)
+          }
+        )
       },
-      120L,
+      90L,
+    )
+  }
+
+  private fun enforceContentFilterMatch(
+    packageName: String,
+    matchDetail: String,
+    activeState: com.example.domain.ActiveLockState,
+    session: LockSessionEntity?,
+    nowMillis: Long,
+  ) {
+    val nowElapsed = SystemClock.elapsedRealtime()
+    if (
+      BlockedAppActivity.isVisible &&
+        BlockedAppActivity.currentBlockedPackage == packageName
+    ) {
+      return
+    }
+    if (packageName == lastBlockedPopupPackage && nowElapsed - lastBlockedPopupElapsedMs < 1_000L) {
+      return
+    }
+    lastBlockedPopupPackage = packageName
+    lastBlockedPopupElapsedMs = nowElapsed
+    ScreenLockController.performFeedback(this, cachedPrefs.hapticFeedbackMode)
+    val repo = (application as VaultLockApp).repository
+    val label = resolveTriggerAppLabel(packageName)
+    serviceScope?.launch {
+      repo.recordBlockedAttempt(nowMillis)
+      repo.recordLockLogTrigger(
+        activeState = activeState,
+        lockSession = session,
+        triggerKind = VaultLockRepository.LOG_TRIGGER_BLOCKED_POPUP,
+        sourceEvent = VaultLockRepository.LOG_SOURCE_WINDOW_STATE_CHANGED,
+        triggerPackage = packageName,
+        triggerAppLabel = label,
+        enforcementAction = "Content Filter Blocked",
+        detail = matchDetail,
+        nowMillis = nowMillis,
+      )
+    }
+    performGlobalAction(GLOBAL_ACTION_BACK)
+    mainHandler.postDelayed(
+      {
+        startActivity(
+          Intent(this, BlockedAppActivity::class.java).apply {
+            addFlags(
+              Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+            )
+            putExtra(BlockedAppActivity.EXTRA_BLOCKED_PACKAGE, packageName)
+            putExtra(BlockedAppActivity.EXTRA_LIST_NAME, activeState.activeListName.orEmpty())
+            putExtra(BlockedAppActivity.EXTRA_REASON_SUBTITLE, matchDetail)
+            putExtra(BlockedAppActivity.EXTRA_SHOW_DRAWER_BUTTON, false)
+          }
+        )
+      },
+      90L,
+    )
+  }
+
+  private fun showBlockedAppPopupOverlay(
+    packageName: String,
+    listName: String?,
+    reasonSubtitle: String,
+    showDrawerButton: Boolean,
+    activeState: com.example.domain.ActiveLockState,
+    session: LockSessionEntity?,
+    nowMillis: Long,
+  ) {
+    val nowElapsed = SystemClock.elapsedRealtime()
+    if (BlockedAppActivity.isVisible && BlockedAppActivity.currentBlockedPackage == packageName) {
+      return
+    }
+    if (packageName == lastBlockedPopupPackage && nowElapsed - lastBlockedPopupElapsedMs < 900L) {
+      return
+    }
+    lastBlockedPopupPackage = packageName
+    lastBlockedPopupElapsedMs = nowElapsed
+    ScreenLockController.performFeedback(this, cachedPrefs.hapticFeedbackMode)
+    val repo = (application as VaultLockApp).repository
+    val label = resolveTriggerAppLabel(packageName)
+    serviceScope?.launch {
+      repo.recordBlockedAttempt(nowMillis)
+      repo.recordLockLogTrigger(
+        activeState = activeState,
+        lockSession = session,
+        triggerKind = VaultLockRepository.LOG_TRIGGER_BLOCKED_POPUP,
+        sourceEvent = VaultLockRepository.LOG_SOURCE_WINDOW_STATE_CHANGED,
+        triggerPackage = packageName,
+        triggerAppLabel = label,
+        enforcementAction = "Blocked Popup Shown",
+        detail = reasonSubtitle,
+        nowMillis = nowMillis,
+      )
+    }
+    performHomeAction()
+    mainHandler.postDelayed(
+      {
+        startActivity(
+          Intent(this, BlockedAppActivity::class.java).apply {
+            addFlags(
+              Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+            )
+            putExtra(BlockedAppActivity.EXTRA_BLOCKED_PACKAGE, packageName)
+            putExtra(BlockedAppActivity.EXTRA_LIST_NAME, listName.orEmpty())
+            putExtra(BlockedAppActivity.EXTRA_REASON_SUBTITLE, reasonSubtitle)
+            putExtra(BlockedAppActivity.EXTRA_SHOW_DRAWER_BUTTON, showDrawerButton)
+          }
+        )
+      },
+      90L,
     )
   }
 
@@ -899,6 +1353,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
         lockNowSelectedListId = cachedPrefs.lockNowAppListId,
         defaultAppListId = cachedPrefs.defaultAppListId,
         allowExtendedLockDuration = cachedPrefs.allowExtendedLockDuration,
+        vacationPauseUntilMillis = cachedPrefs.vacationPauseUntilMillis,
       )
     resetTempHideOnNewActivationIfNeeded(sessionSnapshot, activeState)
     val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager

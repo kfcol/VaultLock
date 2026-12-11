@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
 import android.content.Context
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -30,12 +33,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapVert
@@ -49,6 +55,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -73,6 +80,8 @@ import com.example.data.LockLogEventEntity
 import com.example.data.LockLogSessionEntity
 import com.example.data.LockLogSessionWithEvents
 import com.example.data.VaultLockRepository
+import com.example.domain.FocusStatsExpansion
+import com.example.domain.LockLogFilterType
 import com.example.domain.resolveIs24Hour
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AppIconThumbnail
@@ -89,14 +98,34 @@ fun LockEventLogScreen(
   uiState: VaultLockUiState,
   onBack: () -> Unit,
   onClearLog: () -> Unit,
+  onExportCsvToUri: (Uri, List<LockLogSessionWithEvents>) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   val is24Hour = resolveIs24Hour(context, uiState.preferences.timeFormatPreference)
   val sessions = uiState.lockLogSessions
+  val retentionLimit = uiState.preferences.lockEventLogLimit
 
   var selectedSessionId by rememberSaveable { mutableStateOf<Long?>(null) }
   var showClearConfirm by remember { mutableStateOf(false) }
+  var searchQuery by rememberSaveable { mutableStateOf("") }
+  var selectedFilter by rememberSaveable { mutableStateOf(LockLogFilterType.ALL) }
+
+  val filteredSessions =
+    remember(sessions, searchQuery, selectedFilter) {
+      FocusStatsExpansion.filterLogSessions(
+        sessions = sessions,
+        query = searchQuery,
+        filterType = selectedFilter,
+      )
+    }
+
+  val exportCsvLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+      if (uri != null) {
+        onExportCsvToUri(uri, filteredSessions)
+      }
+    }
 
   val selectedSession =
     remember(sessions, selectedSessionId) {
@@ -118,10 +147,20 @@ fun LockEventLogScreen(
   ) { activeDetail ->
     if (activeDetail == null) {
       LockEventLogSessionListView(
-        sessions = sessions,
+        allSessionsEmpty = sessions.isEmpty(),
+        sessions = filteredSessions,
+        retentionLimit = retentionLimit,
+        searchQuery = searchQuery,
+        onSearchQueryChange = { searchQuery = it },
+        selectedFilter = selectedFilter,
+        onSelectFilter = { selectedFilter = it },
         is24Hour = is24Hour,
         onBack = onBack,
         onSelectSession = { selectedSessionId = it },
+        onExportCsv = {
+          val dateSlug = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+          exportCsvLauncher.launch("allagi_lock_log_$dateSlug.csv")
+        },
         onRequestClear = { showClearConfirm = true },
       )
     } else {
@@ -179,15 +218,25 @@ fun LockEventLogScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LockEventLogSessionListView(
+  allSessionsEmpty: Boolean,
   sessions: List<LockLogSessionWithEvents>,
+  retentionLimit: Int,
+  searchQuery: String,
+  onSearchQueryChange: (String) -> Unit,
+  selectedFilter: LockLogFilterType,
+  onSelectFilter: (LockLogFilterType) -> Unit,
   is24Hour: Boolean,
   onBack: () -> Unit,
   onSelectSession: (Long) -> Unit,
+  onExportCsv: () -> Unit,
   onRequestClear: () -> Unit,
 ) {
   val listState = rememberLazyListState()
   val scope = rememberCoroutineScope()
   val showBackToTop by remember { derivedStateOf { listState.firstVisibleItemIndex > 2 } }
+  val retentionText =
+    if (retentionLimit <= 0) "Keeping unlimited lock sessions locally."
+    else "Rolling $retentionLimit most recent sessions (oldest replaced)."
 
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
@@ -200,7 +249,7 @@ private fun LockEventLogSessionListView(
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           IconButton(
             onClick = onBack,
@@ -208,7 +257,7 @@ private fun LockEventLogSessionListView(
           ) {
             Icon(
               imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-              contentDescription = "Back to Advanced Settings",
+              contentDescription = "Back",
             )
           }
           Column(modifier = Modifier.weight(1f)) {
@@ -218,29 +267,73 @@ private fun LockEventLogSessionListView(
               color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
-              text = "Keeps the 10 most recent Lock Now and Scheduled sessions.",
+              text = retentionText,
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
-          if (sessions.isNotEmpty()) {
-            OutlinedButton(
+          if (!allSessionsEmpty) {
+            IconButton(
+              onClick = onExportCsv,
+              modifier = Modifier.testTag("export_lock_log_csv_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Download,
+                contentDescription = "Export CSV",
+                tint = MaterialTheme.colorScheme.primary,
+              )
+            }
+            IconButton(
               onClick = onRequestClear,
-              shape = RoundedCornerShape(10.dp),
-              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-              colors =
-                ButtonDefaults.outlinedButtonColors(
-                  contentColor = MaterialTheme.colorScheme.error,
-                ),
               modifier = Modifier.testTag("clear_lock_log_button"),
             ) {
-              SingleLineFitText(text = "Clear", style = MaterialTheme.typography.labelLarge)
+              Icon(
+                imageVector = Icons.Filled.DeleteOutline,
+                contentDescription = "Clear Lock Event Log",
+                tint = MaterialTheme.colorScheme.error,
+              )
             }
           }
         }
       }
 
-      if (sessions.isEmpty()) {
+      if (!allSessionsEmpty) {
+        item(key = "log_filters") {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              value = searchQuery,
+              onValueChange = onSearchQueryChange,
+              placeholder = { Text("Search sessions, apps, or actions") },
+              leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+              trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                  IconButton(onClick = { onSearchQueryChange("") }) {
+                    Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                  }
+                }
+              },
+              singleLine = true,
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier.fillMaxWidth().testTag("lock_log_search_input"),
+            )
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              LockLogFilterType.entries.forEach { filterType ->
+                FilterChip(
+                  selected = selectedFilter == filterType,
+                  onClick = { onSelectFilter(filterType) },
+                  label = { Text(filterType.label) },
+                  modifier = Modifier.testTag("lock_log_filter_${filterType.name.lowercase()}"),
+                )
+              }
+            }
+          }
+        }
+      }
+
+      if (allSessionsEmpty) {
         item(key = "empty_log") {
           Surface(
             shape = MaterialTheme.shapes.large,
@@ -271,6 +364,22 @@ private fun LockEventLogSessionListView(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
+          }
+        }
+      } else if (sessions.isEmpty()) {
+        item(key = "empty_filtered_log") {
+          Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = "No recorded sessions match your current search or filter.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(18.dp),
+            )
           }
         }
       } else {

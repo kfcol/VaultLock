@@ -20,7 +20,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     LockLogSessionEntity::class,
     LockLogEventEntity::class,
   ],
-  version = 10,
+  version = 12,
   exportSchema = false,
 )
 abstract class VaultLockDatabase : RoomDatabase() {
@@ -375,6 +375,158 @@ abstract class VaultLockDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_10_11 =
+      object : Migration(10, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          addColumnIfMissing(
+            db = db,
+            tableName = "schedules",
+            columnName = "sortOrder",
+            columnDefinition = "INTEGER NOT NULL DEFAULT 2147483647",
+          )
+          addColumnIfMissing(
+            db = db,
+            tableName = "app_lists",
+            columnName = "sortOrder",
+            columnDefinition = "INTEGER NOT NULL DEFAULT 2147483647",
+          )
+
+          // Backfill existing rows in their previous natural order (no window functions for API 24 compatibility).
+          val scheduleIds = mutableListOf<Long>()
+          db.query("SELECT `id` FROM `schedules` ORDER BY `startMinutes` ASC, `id` ASC").use { cursor ->
+            while (cursor.moveToNext()) {
+              scheduleIds.add(cursor.getLong(0))
+            }
+          }
+          scheduleIds.forEachIndexed { index, id ->
+            db.execSQL("UPDATE `schedules` SET `sortOrder` = ? WHERE `id` = ?", arrayOf<Any>(index, id))
+          }
+
+          val listIds = mutableListOf<Long>()
+          db.query("SELECT `id` FROM `app_lists` ORDER BY `createdAtMillis` ASC, `id` ASC").use { cursor ->
+            while (cursor.moveToNext()) {
+              listIds.add(cursor.getLong(0))
+            }
+          }
+          listIds.forEachIndexed { index, id ->
+            db.execSQL("UPDATE `app_lists` SET `sortOrder` = ? WHERE `id` = ?", arrayOf<Any>(index, id))
+          }
+        }
+      }
+
+    val MIGRATION_11_12 =
+      object : Migration(11, 12) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          addColumnIfMissing(
+            db = db,
+            tableName = "app_lists",
+            columnName = "listMode",
+            columnDefinition = "TEXT NOT NULL DEFAULT 'ALLOWLIST'",
+          )
+          db.execSQL(
+            "UPDATE `app_lists` SET `listMode` = 'BLOCKLIST' WHERE `isBlocklistMode` = 1 AND `listMode` = 'ALLOWLIST'"
+          )
+          addColumnIfMissing(
+            db = db,
+            tableName = "app_lists",
+            columnName = "dailyBudgetMinutes",
+            columnDefinition = "INTEGER NOT NULL DEFAULT 0",
+          )
+          addColumnIfMissing(
+            db = db,
+            tableName = "app_lists",
+            columnName = "budgetAction",
+            columnDefinition = "TEXT NOT NULL DEFAULT 'BLOCKLIST'",
+          )
+          addColumnIfMissing(
+            db = db,
+            tableName = "app_lists",
+            columnName = "dailyLaunchLimit",
+            columnDefinition = "INTEGER NOT NULL DEFAULT 0",
+          )
+          addColumnIfMissing(
+            db = db,
+            tableName = "app_lists",
+            columnName = "maxMinutesPerLaunch",
+            columnDefinition = "INTEGER NOT NULL DEFAULT 0",
+          )
+          addColumnIfMissing(
+            db = db,
+            tableName = "app_lists",
+            columnName = "pauseBeforeOpenSeconds",
+            columnDefinition = "INTEGER NOT NULL DEFAULT 10",
+          )
+          addColumnIfMissing(
+            db = db,
+            tableName = "app_lists",
+            columnName = "pauseDurationChoices",
+            columnDefinition = "TEXT NOT NULL DEFAULT '2,5,10,15'",
+          )
+          addColumnIfMissing(
+            db = db,
+            tableName = "app_lists",
+            columnName = "pauseCustomMessage",
+            columnDefinition = "TEXT NOT NULL DEFAULT ''",
+          )
+          addColumnIfMissing(
+            db = db,
+            tableName = "app_lists",
+            columnName = "colorTagKey",
+            columnDefinition = "TEXT",
+          )
+          addColumnIfMissing(
+            db = db,
+            tableName = "app_lists",
+            columnName = "iconTagKey",
+            columnDefinition = "TEXT",
+          )
+
+          addColumnIfMissing(
+            db = db,
+            tableName = "schedules",
+            columnName = "startDateEpochDay",
+            columnDefinition = "INTEGER",
+          )
+          addColumnIfMissing(
+            db = db,
+            tableName = "schedules",
+            columnName = "endDateEpochDay",
+            columnDefinition = "INTEGER",
+          )
+          addColumnIfMissing(
+            db = db,
+            tableName = "schedules",
+            columnName = "skipUntilMillis",
+            columnDefinition = "INTEGER NOT NULL DEFAULT 0",
+          )
+          addColumnIfMissing(
+            db = db,
+            tableName = "schedules",
+            columnName = "allowlistActionOverride",
+            columnDefinition = "TEXT",
+          )
+          addColumnIfMissing(
+            db = db,
+            tableName = "schedules",
+            columnName = "colorTagKey",
+            columnDefinition = "TEXT",
+          )
+          addColumnIfMissing(
+            db = db,
+            tableName = "schedules",
+            columnName = "iconTagKey",
+            columnDefinition = "TEXT",
+          )
+
+          addColumnIfMissing(
+            db = db,
+            tableName = "lock_session",
+            columnName = "isStrictNoCancel",
+            columnDefinition = "INTEGER NOT NULL DEFAULT 0",
+          )
+        }
+      }
+
     fun getInstance(context: Context): VaultLockDatabase =
       instance
         ?: synchronized(this) {
@@ -395,6 +547,8 @@ abstract class VaultLockDatabase : RoomDatabase() {
                 MIGRATION_7_8,
                 MIGRATION_8_9,
                 MIGRATION_9_10,
+                MIGRATION_10_11,
+                MIGRATION_11_12,
               )
               .build()
               .also { instance = it }

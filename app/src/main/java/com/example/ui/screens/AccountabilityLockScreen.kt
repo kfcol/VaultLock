@@ -25,11 +25,15 @@ import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Nfc
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +43,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -49,12 +54,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.VaultLockPreferences
 import com.example.domain.AccountabilityCooldownConfig
 import com.example.domain.AccountabilityLockPolicy
+import com.example.domain.AccountabilityTokenCoordinator
+import com.example.domain.QrCodeCodec
 import com.example.ui.components.ACCOUNTABILITY_FULL_DISCLOSURE_BULLETS
 import com.example.ui.components.AccountabilityCooldownCard
 import com.example.ui.components.AccountabilityFeaturesHelpDialog
@@ -62,6 +70,7 @@ import com.example.ui.components.AccountabilityWarningDialog
 import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.BackToTopButton
 import com.example.ui.components.ConfigureAccountabilityPasswordDialog
+import com.example.ui.components.QrCodePreviewBox
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
@@ -86,10 +95,18 @@ fun AccountabilityLockScreen(
   onCheckMatchesDeactivationPassword: (String, (Boolean) -> Unit) -> Unit,
   onSetOrChangeAccountabilityPassword: (String?, String, (String?) -> Unit) -> Unit,
   onRemoveAccountabilityPassword: (String, (String?) -> Unit) -> Unit,
+  hasNfcHardware: Boolean = false,
+  isNfcEnabled: Boolean = false,
+  onBindNfcTag: (String, String?, (String?) -> Unit) -> Unit = { _, _, cb -> cb(null) },
+  onUnbindNfcTag: (String?, (String?) -> Unit) -> Unit = { _, cb -> cb(null) },
+  onGenerateQrToken: (String?, (String?, String?) -> Unit) -> Unit = { _, cb -> cb(null, null) },
+  onRevokeQrToken: (String?, (String?) -> Unit) -> Unit = { _, cb -> cb(null) },
+  onVerifyPartnerToken: ((String, Boolean, (String?, String?) -> Unit) -> Unit)? = null,
   scrollTo: String? = null,
   onNotifySettingsSaved: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
   val enabled = preferences.accountabilityLockEnabled
   val hasAccPassword = preferences.hasAccountabilityPassword
   val isAppLockOn = preferences.appAccountabilityLockEnabled
@@ -109,6 +126,17 @@ fun AccountabilityLockScreen(
   var isRemovingPassword by remember { mutableStateOf(false) }
   var showDisclosuresDialog by remember { mutableStateOf(false) }
   var showFeaturesHelpDialog by remember { mutableStateOf(false) }
+
+  // Partner NFC & QR Binding UI state
+  var showBindNfcDialog by remember { mutableStateOf(false) }
+  var capturedNfcUid by remember { mutableStateOf<String?>(null) }
+  var showVerifyNfcBindPwd by remember { mutableStateOf(false) }
+  var pendingNfcBindActionIsUnbind by remember { mutableStateOf(false) }
+  var partnerAuthError by remember { mutableStateOf<String?>(null) }
+  var isPartnerBusy by remember { mutableStateOf(false) }
+  var showVerifyQrAction by remember { mutableStateOf<String?>(null) } // "generate" | "revoke"
+  var generatedQrToken by remember { mutableStateOf<String?>(null) }
+
   var modifiedSettings by remember { mutableStateOf(false) }
   var highlightedId by remember { mutableStateOf<String?>(null) }
 
@@ -138,6 +166,7 @@ fun AccountabilityLockScreen(
         "app_lock" -> 3 to 0
         "schedule_lock" -> 3 to 220
         "cooldown" -> 4 to 0
+        "partner_nfc_qr" -> 5 to 0
         else -> null
       }
     }
@@ -186,7 +215,7 @@ fun AccountabilityLockScreen(
               color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
-              text = "Separate password, lock mode & repeating cooldowns.",
+              text = "Separate password, partner NFC/QR keys & cooldowns.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -260,9 +289,9 @@ fun AccountabilityLockScreen(
               subtitle =
                 when {
                   isActive && isAppLockOn ->
-                    "Full app lock is active. Opening Allagí and all of Advanced Settings require your Accountability Password. Re-locks immediately when you exit."
+                    "Full app lock is active. Opening Allagí and all of Advanced Settings require your Accountability Password or partner key. Re-locks immediately when you exit."
                   isActive && isScheduleLockOn ->
-                    "Per-schedule lock is active. Advanced Settings stays open, while this page, Device Setup, backup imports, and bypassable settings require your password."
+                    "Per-schedule lock is active. Advanced Settings stays open, while this page, Device Setup, backup imports, and bypassable settings require your password or partner key."
                   isActive ->
                     "Password saved. Pick App Accountability Lock or Schedule Accountability Lock below to enforce protection."
                   enabled ->
@@ -331,9 +360,9 @@ fun AccountabilityLockScreen(
                       hasAccPassword ->
                         "Separate from your Deactivation Password. Stored locally as a one-way salted PBKDF2 hash and never exported in backups."
                       !enabled ->
-                        "You can set a password now even while Accountability Lock is off. Modes and cooldown options below activate once turned on."
+                        "You can set a password now even while Accountability Lock is off. Modes, partner NFC/QR binding, and cooldown options below activate once turned on."
                       else ->
-                        "Lock modes and cooldown controls below stay locked until you create a separate Accountability Password."
+                        "Lock modes and partner binding below stay locked until you create a separate Accountability Password."
                     },
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -495,7 +524,7 @@ fun AccountabilityLockScreen(
                       )
                       Text(
                         text =
-                          "On by default. While App Accountability Lock is active, your regular Deactivation Password is temporarily paused (not erased) and the Accountability Password is required instead.",
+                          "On by default. While App Accountability Lock is active, your regular Deactivation Password is temporarily paused (not erased) and the Accountability Password or partner key is required instead.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                       )
@@ -537,7 +566,7 @@ fun AccountabilityLockScreen(
                 SettingsToggleRow(
                   title = "Schedule Accountability Lock",
                   subtitle =
-                    "Adds a per-schedule Accountability Lock switch. Keeps Advanced Settings accessible for safe options while requiring your password anytime for tagged schedules, linked lists, Device Setup, and bypassable settings.",
+                    "Adds a per-schedule Accountability Lock switch. Keeps Advanced Settings accessible for safe options while requiring your password or partner key anytime for tagged schedules, linked lists, Device Setup, and bypassable settings.",
                   checked = isScheduleLockOn,
                   enabled = subControlsEnabled,
                   testTag = "schedule_accountability_lock_switch",
@@ -569,7 +598,7 @@ fun AccountabilityLockScreen(
                       )
                       Text(
                         text =
-                          "On by default. While a protected schedule is running, your regular Deactivation Password will not stop it — the Accountability Password is required instead. Turning this off also locks Deactivation Password edits behind your Accountability Password.",
+                          "On by default. While a protected schedule is running, your regular Deactivation Password will not stop it — the Accountability Password or partner key is required instead.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                       )
@@ -604,7 +633,249 @@ fun AccountabilityLockScreen(
         )
       }
 
-      // 5. Backup rules & full disclosures review
+      // 5. Partner NFC Chip & QR Code Binding
+      item(key = "partner_nfc_qr", contentType = "partner_nfc_qr_card") {
+        val isHighlighted = highlightedId == "partner_nfc_qr"
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border =
+            BorderStroke(
+              if (isHighlighted) 2.dp else 1.dp,
+              if (isHighlighted) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            ),
+          modifier = Modifier.fillMaxWidth().testTag("partner_nfc_qr_card"),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp).alpha(if (hasAccPassword) 1f else 0.55f),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Nfc,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = "Partner NFC Chip & QR Key Binding",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
+            Text(
+              text =
+                "Bind an NFC chip or printable QR code to your Accountability Password so a parent or accountability partner can authorize unlocks instantly by tapping the chip or showing the QR key instead of typing.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            // Partner NFC Binding row
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.surfaceContainerLow,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text =
+                        if (preferences.hasAccountabilityNfcTag) "Partner NFC Chip Bound"
+                        else "Bind Partner NFC Chip",
+                      style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                      text =
+                        when {
+                          !hasAccPassword -> "Set an Accountability Password first."
+                          !hasNfcHardware -> "NFC hardware not detected on this device."
+                          !isNfcEnabled -> "Turn on NFC in Android system settings to scan a chip."
+                          preferences.hasAccountabilityNfcTag ->
+                            "Only a salted hash of your partner's NFC tag UID is stored."
+                          else -> "Tap any NFC tag or keycard to bind it to your accountability lock."
+                        },
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  StatusPill(
+                    text = if (preferences.hasAccountabilityNfcTag) "BOUND" else "UNSET",
+                    containerColor =
+                      if (preferences.hasAccountabilityNfcTag) MaterialTheme.colorScheme.primaryContainer
+                      else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor =
+                      if (preferences.hasAccountabilityNfcTag) MaterialTheme.colorScheme.onPrimaryContainer
+                      else MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+
+                if (preferences.hasAccountabilityNfcTag) {
+                  AdaptiveButtonRow(
+                    first = { btnMod ->
+                      OutlinedButton(
+                        onClick = {
+                          capturedNfcUid = null
+                          partnerAuthError = null
+                          showBindNfcDialog = true
+                        },
+                        enabled = hasAccPassword && hasNfcHardware,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = btnMod.testTag("replace_partner_nfc_button"),
+                      ) {
+                        SingleLineFitText("Replace Chip")
+                      }
+                    },
+                    second = { btnMod ->
+                      OutlinedButton(
+                        onClick = {
+                          partnerAuthError = null
+                          pendingNfcBindActionIsUnbind = true
+                          showVerifyNfcBindPwd = true
+                        },
+                        enabled = hasAccPassword,
+                        colors =
+                          ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                          ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = btnMod.testTag("unbind_partner_nfc_button"),
+                      ) {
+                        SingleLineFitText("Unbind Chip")
+                      }
+                    },
+                  )
+                } else {
+                  OutlinedButton(
+                    onClick = {
+                      capturedNfcUid = null
+                      partnerAuthError = null
+                      showBindNfcDialog = true
+                    },
+                    enabled = hasAccPassword && hasNfcHardware,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("bind_partner_nfc_button"),
+                  ) {
+                    Icon(Icons.Filled.Nfc, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    SingleLineFitText("Bind NFC Chip")
+                  }
+                }
+              }
+            }
+
+            // Partner QR Key row
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.surfaceContainerLow,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text =
+                        if (preferences.hasAccountabilityQrCode) "Partner QR Key Active"
+                        else "Bind Partner QR Key",
+                      style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                      text =
+                        if (preferences.hasAccountabilityQrCode) {
+                          "Share or print the generated QR image for your partner. Regenerating replaces the old QR key immediately."
+                        } else {
+                          "Generates a unique encrypted QR key that your partner can hold on their phone or print out."
+                        },
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  StatusPill(
+                    text = if (preferences.hasAccountabilityQrCode) "ACTIVE" else "UNSET",
+                    containerColor =
+                      if (preferences.hasAccountabilityQrCode) MaterialTheme.colorScheme.primaryContainer
+                      else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor =
+                      if (preferences.hasAccountabilityQrCode) MaterialTheme.colorScheme.onPrimaryContainer
+                      else MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+
+                if (preferences.hasAccountabilityQrCode) {
+                  AdaptiveButtonRow(
+                    first = { btnMod ->
+                      OutlinedButton(
+                        onClick = {
+                          partnerAuthError = null
+                          showVerifyQrAction = "generate"
+                        },
+                        enabled = hasAccPassword,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = btnMod.testTag("regenerate_partner_qr_button"),
+                      ) {
+                        SingleLineFitText("New QR Key")
+                      }
+                    },
+                    second = { btnMod ->
+                      OutlinedButton(
+                        onClick = {
+                          partnerAuthError = null
+                          showVerifyQrAction = "revoke"
+                        },
+                        enabled = hasAccPassword,
+                        colors =
+                          ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                          ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = btnMod.testTag("revoke_partner_qr_button"),
+                      ) {
+                        SingleLineFitText("Revoke QR")
+                      }
+                    },
+                  )
+                } else {
+                  OutlinedButton(
+                    onClick = {
+                      partnerAuthError = null
+                      showVerifyQrAction = "generate"
+                    },
+                    enabled = hasAccPassword,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("generate_partner_qr_button"),
+                  ) {
+                    Icon(Icons.Filled.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    SingleLineFitText("Generate Partner QR Key")
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // 6. Backup rules, Partner Trust Policy (#28) & full disclosures review
       item(key = "disclosures", contentType = "disclosures_card") {
         Surface(
           shape = MaterialTheme.shapes.large,
@@ -627,14 +898,29 @@ fun AccountabilityLockScreen(
                 modifier = Modifier.size(18.dp),
               )
               Text(
-                text = "Backup Rules & Disclosures",
+                text = "Partner Trust Policy & Disclosures",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary,
               )
             }
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text =
+                  "No Offline Recovery Codes: Do not enable Accountability Mode unless you can reliably reach your accountability partner and trust them to hold your password, NFC chip, or QR key. There is intentionally no master reset or emergency bypass code.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(10.dp),
+              )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
             Text(
               text =
-                "Exported JSON backups never include your Accountability Password, Accountability settings, cooldown preferences, or per-schedule accountability tags. Importing a backup requires your Accountability Password while active.",
+                "Exported JSON backups never include your Accountability Password, partner NFC/QR hashes, or accountability settings. Importing a backup requires your Accountability Password or partner key while active.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -665,14 +951,206 @@ fun AccountabilityLockScreen(
     AccountabilityFeaturesHelpDialog(onDismiss = { showFeaturesHelpDialog = false })
   }
 
+  if (showBindNfcDialog) {
+    DisposableEffect(Unit) {
+      AccountabilityTokenCoordinator.registerCaptureConsumer()
+      onDispose { AccountabilityTokenCoordinator.unregisterCaptureConsumer() }
+    }
+    LaunchedEffect(Unit) {
+      AccountabilityTokenCoordinator.scannedNfcUid.collect { uid ->
+        capturedNfcUid = uid
+      }
+    }
+    AlertDialog(
+      onDismissRequest = { showBindNfcDialog = false },
+      icon = {
+        Icon(
+          imageVector = Icons.Filled.Nfc,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+        )
+      },
+      title = { Text("Tap Partner NFC Chip") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            text =
+              if (capturedNfcUid == null) {
+                "Hold the partner's NFC tag, sticker, or keycard against the back of your phone."
+              } else {
+                "NFC chip detected (${capturedNfcUid?.take(4)}••••)! Confirm with your Accountability Password to bind it."
+              },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            showBindNfcDialog = false
+            pendingNfcBindActionIsUnbind = false
+            partnerAuthError = null
+            showVerifyNfcBindPwd = true
+          },
+          enabled = !capturedNfcUid.isNullOrBlank(),
+          modifier = Modifier.testTag("confirm_nfc_chip_captured_button"),
+        ) {
+          Text("Continue Binding")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showBindNfcDialog = false }) { Text("Cancel") }
+      },
+    )
+  }
+
+  if (showVerifyNfcBindPwd) {
+    VerifyPasswordDialog(
+      title =
+        if (pendingNfcBindActionIsUnbind) "Unbind Partner NFC Chip" else "Bind Partner NFC Chip",
+      subtitle =
+        if (pendingNfcBindActionIsUnbind) {
+          "Verify your Accountability Password to remove the bound NFC chip."
+        } else {
+          "Verify your Accountability Password to finish binding this NFC chip."
+        },
+      confirmLabel = if (pendingNfcBindActionIsUnbind) "Unbind" else "Bind Chip",
+      isDestructive = pendingNfcBindActionIsUnbind,
+      isAccountabilityPassword = true,
+      errorMessage = partnerAuthError,
+      isVerifying = isPartnerBusy,
+      onDismiss = {
+        showVerifyNfcBindPwd = false
+        partnerAuthError = null
+      },
+      onConfirm = { candidate ->
+        isPartnerBusy = true
+        if (pendingNfcBindActionIsUnbind) {
+          onUnbindNfcTag(candidate) { err ->
+            isPartnerBusy = false
+            if (err == null) {
+              modifiedSettings = true
+              showVerifyNfcBindPwd = false
+            } else {
+              partnerAuthError = err
+            }
+          }
+        } else {
+          onBindNfcTag(capturedNfcUid.orEmpty(), candidate) { err ->
+            isPartnerBusy = false
+            if (err == null) {
+              modifiedSettings = true
+              showVerifyNfcBindPwd = false
+            } else {
+              partnerAuthError = err
+            }
+          }
+        }
+      },
+    )
+  }
+
+  val qrAction = showVerifyQrAction
+  if (qrAction != null) {
+    VerifyPasswordDialog(
+      title = if (qrAction == "revoke") "Revoke Partner QR Key" else "Generate Partner QR Key",
+      subtitle =
+        if (qrAction == "revoke") {
+          "Enter your Accountability Password to revoke the active partner QR key."
+        } else {
+          "Enter your Accountability Password to generate a printable/shareable partner QR key."
+        },
+      confirmLabel = if (qrAction == "revoke") "Revoke" else "Generate Key",
+      isDestructive = qrAction == "revoke",
+      isAccountabilityPassword = true,
+      errorMessage = partnerAuthError,
+      isVerifying = isPartnerBusy,
+      onDismiss = {
+        showVerifyQrAction = null
+        partnerAuthError = null
+      },
+      onConfirm = { candidate ->
+        isPartnerBusy = true
+        if (qrAction == "revoke") {
+          onRevokeQrToken(candidate) { err ->
+            isPartnerBusy = false
+            if (err == null) {
+              modifiedSettings = true
+              showVerifyQrAction = null
+            } else {
+              partnerAuthError = err
+            }
+          }
+        } else {
+          onGenerateQrToken(candidate) { err, rawToken ->
+            isPartnerBusy = false
+            if (err == null && rawToken != null) {
+              modifiedSettings = true
+              showVerifyQrAction = null
+              generatedQrToken = rawToken
+            } else {
+              partnerAuthError = err ?: "Could not generate QR key."
+            }
+          }
+        }
+      },
+    )
+  }
+
+  val activeQrPayload = generatedQrToken
+  if (activeQrPayload != null) {
+    AlertDialog(
+      onDismissRequest = { generatedQrToken = null },
+      icon = {
+        Icon(
+          imageVector = Icons.Filled.QrCode2,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+        )
+      },
+      title = { Text("Partner QR Key Ready") },
+      text = {
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          QrCodePreviewBox(payload = activeQrPayload, size = 210.dp)
+          Text(
+            text =
+              "Have your accountability partner photograph, scan, or save this QR PNG. Once closed, the plain key is not stored—only a secure hash remains.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            QrCodeCodec.shareQrBitmap(context, activeQrPayload, "Allagi Partner QR Key")
+          },
+          modifier = Modifier.testTag("share_partner_qr_button"),
+        ) {
+          Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.size(6.dp))
+          Text("Share PNG")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { generatedQrToken = null }) { Text("Done") }
+      },
+    )
+  }
+
   if (showEnableMasterWarning) {
     AccountabilityWarningDialog(
       title = "Enable Accountability Lock?",
       intro =
-        "Warning: once a password is set, you can lose access to the following without it:",
+        "Warning: once a password is set, you can lose access to the following without your partner:",
       bulletPoints = ACCOUNTABILITY_FULL_DISCLOSURE_BULLETS,
       checkboxLabel =
-        "I understand what gets locked behind this password and that there is no offline recovery if I forget it.",
+        "I understand what gets locked and that I should only enable Accountability Mode with a partner I can reach and trust.",
       confirmLabel = "Enable Accountability Lock",
       testTagPrefix = "acc_master_warning",
       onDismiss = { showEnableMasterWarning = false },
@@ -697,7 +1175,7 @@ fun AccountabilityLockScreen(
       title = { Text("Turn Off Accountability Lock?") },
       text = {
         Text(
-          "This will stop gating Allagí, Advanced Settings, Device Setup, backup imports, and protected schedules. Your saved Accountability Password stays stored unless you also tap Remove Password. If your regular Deactivation Password was paused, it will resume automatically."
+          "This will stop gating Allagí, Advanced Settings, Device Setup, backup imports, and protected schedules. Your saved Accountability Password and bound partner NFC/QR stay stored unless removed. If your regular Deactivation Password was paused, it will resume automatically."
         )
       },
       confirmButton = {
@@ -723,21 +1201,21 @@ fun AccountabilityLockScreen(
     AccountabilityWarningDialog(
       title = "Enable App Accountability Lock?",
       intro =
-        "Once turned on, Allagí cannot be used without first entering your Accountability Password.",
+        "Once turned on, Allagí cannot be used without first verifying your Accountability Password or bound partner NFC/QR key.",
       bulletPoints =
         buildList {
           add(
-            "Opening Allagí requires entering your Accountability Password before any screen can be viewed or changed."
+            "Opening Allagí requires entering your Accountability Password (or tapping/scanning the bound partner NFC/QR key) before any screen can be viewed or changed."
           )
           add(
-            "All of Advanced Settings and Device Setup require your Accountability Password and re-lock immediately on exit."
+            "All of Advanced Settings and Device Setup require accountability verification and re-lock immediately on exit."
           )
           add(
             "Screen rotation will not force you to re-enter the password, and you can finish configuring settings during this visit."
           )
           if (preferences.pauseDeactivationPasswordForAppLock) {
             add(
-              "Because \"Pause Deactivation Password\" is ON, your regular Deactivation Password will be temporarily paused (not deleted) and unlocking early requires the Accountability Password."
+              "Because \"Pause Deactivation Password\" is ON, your regular Deactivation Password will be temporarily paused (not deleted) and unlocking early requires the Accountability Password or partner key."
             )
           }
           if (switchingFromSchedule) {
@@ -747,7 +1225,7 @@ fun AccountabilityLockScreen(
           }
         },
       checkboxLabel =
-        "I have saved my Accountability Password and understand Allagí and Advanced Settings will lock behind it.",
+        "I have shared my password or partner NFC/QR key safely and understand Allagí will lock behind it.",
       confirmLabel = "Enable App Lock",
       testTagPrefix = "acc_app_lock_warning",
       onDismiss = { showEnableAppLockWarning = false },
@@ -768,17 +1246,17 @@ fun AccountabilityLockScreen(
       bulletPoints =
         buildList {
           add(
-            "Any schedule you tag with Accountability Lock requires the Accountability Password to turn off, edit, or delete at any time — whether active or inactive."
+            "Any schedule you tag with Accountability Lock requires the Accountability Password or partner key to turn off, edit, or delete at any time — whether active or inactive."
           )
           add(
-            "App lists linked to an enabled protected schedule (and changing the Default List if inherited) also require the Accountability Password at any time."
+            "App lists linked to an enabled protected schedule (and changing the Default List if inherited) also require the Accountability Password or partner key anytime."
           )
           add(
-            "Advanced Settings stays accessible for safe preferences, while this page, Device Setup, and bypassable settings (Multi-Day off, Guard Settings off, Face Unlock off, Auto-Lock off, Wait-until-close on, Emergency/Keyboards on) require the Accountability Password anytime."
+            "Advanced Settings stays accessible for safe preferences, while this page, Device Setup, and bypassable settings require accountability verification anytime."
           )
           if (preferences.blockDeactivationPasswordForSchedules) {
             add(
-              "While a protected schedule is active, your regular Deactivation Password will not stop it — the Accountability Password is required instead."
+              "While a protected schedule is active, your regular Deactivation Password will not stop it — the Accountability Password or partner key is required instead."
             )
           }
           if (switchingFromApp) {
@@ -788,7 +1266,7 @@ fun AccountabilityLockScreen(
           }
         },
       checkboxLabel =
-        "I understand protected schedules, linked app lists, and bypassable settings cannot be weakened without my Accountability Password.",
+        "I understand protected schedules, linked app lists, and bypassable settings cannot be weakened without my partner.",
       confirmLabel = "Enable Schedule Lock",
       testTagPrefix = "acc_schedule_lock_warning",
       onDismiss = { showEnableScheduleLockWarning = false },
@@ -834,12 +1312,15 @@ fun AccountabilityLockScreen(
     VerifyPasswordDialog(
       title = "Remove Accountability Password",
       subtitle =
-        "Enter your current Accountability Password to remove it. Removing it turns off App and Schedule Accountability Lock modes until you set a new password.",
+        "Verify your current Accountability Password (or partner key) to remove it. Removing it turns off App and Schedule Accountability Lock modes until you set a new password.",
       confirmLabel = "Remove Password",
       isDestructive = true,
       isAccountabilityPassword = true,
       errorMessage = removeError,
       isVerifying = isRemovingPassword,
+      hasBoundNfc = preferences.hasAccountabilityNfcTag,
+      hasBoundQr = preferences.hasAccountabilityQrCode,
+      onVerifyPartnerToken = onVerifyPartnerToken,
       onDismiss = {
         showRemovePasswordDialog = false
         removeError = null

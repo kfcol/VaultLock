@@ -15,10 +15,13 @@ import com.example.domain.LockEvaluator
 import com.example.domain.PermissionStatusHelper
 import com.example.domain.formatDurationHuman
 import com.example.domain.formatMinutesAsTime
+import java.util.concurrent.ConcurrentHashMap
 
 object ScheduleReminderNotifier {
 
   const val CHANNEL_ID = "vaultlock_schedule_reminders"
+
+  private val lastNotifiedOccurrenceBySchedule = ConcurrentHashMap<Long, Long>()
 
   fun ensureChannel(context: Context) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -42,8 +45,15 @@ object ScheduleReminderNotifier {
     context: Context,
     schedule: ScheduleEntity,
     is24Hour: Boolean = false,
+    targetStartMillis: Long = 0L,
+    nowMillis: Long = System.currentTimeMillis(),
   ) {
     if (!PermissionStatusHelper.areNotificationsGranted(context)) return
+    if (targetStartMillis > 0L) {
+      val prevStart = lastNotifiedOccurrenceBySchedule[schedule.id]
+      if (prevStart == targetStartMillis) return
+      lastNotifiedOccurrenceBySchedule[schedule.id] = targetStartMillis
+    }
     ensureChannel(context)
 
     val openAppIntent =
@@ -61,7 +71,13 @@ object ScheduleReminderNotifier {
     val scheduleName = schedule.label.ifBlank { "Scheduled Lock" }
     val startText = formatMinutesAsTime(schedule.startMinutes, is24Hour = is24Hour)
     val endText = formatMinutesAsTime(schedule.endMinutes, is24Hour = is24Hour)
-    val leadText = formatLeadTime(schedule.reminderMinutesBefore)
+    val accurateLeadMinutes =
+      if (targetStartMillis > nowMillis) {
+        (((targetStartMillis - nowMillis) + 30_000L) / 60_000L).toInt().coerceAtLeast(1)
+      } else {
+        schedule.reminderMinutesBefore.coerceAtLeast(1)
+      }
+    val leadText = formatLeadTime(accurateLeadMinutes)
     val multiDayNote =
       if (schedule.isMultiDay) {
         " (${formatDurationHuman(LockEvaluator.totalDurationMinutes(schedule))} multi-day)"

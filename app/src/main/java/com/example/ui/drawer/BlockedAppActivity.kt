@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LockOpen
@@ -38,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,18 +54,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.VaultLockApp
+import com.example.data.AllowlistEnforcementAction
 import com.example.data.ScheduleEntity
 import com.example.data.VaultLockPreferences
 import com.example.domain.AccountabilityAttemptLimiter
 import com.example.domain.AccountabilityLockPolicy
 import com.example.domain.ActiveLockState
+import com.example.domain.FocusStatsCalculator
 import com.example.domain.LockEvaluator
 import com.example.domain.RequiredPasswordKind
 import com.example.domain.formatRemainingMillis
 import com.example.domain.formatTimestampAsTime
 import com.example.domain.resolveIs24Hour
-import java.util.Calendar
 import com.example.service.LockSessionForegroundService
+import com.example.service.NotificationMuteController
 import com.example.service.ScreenLockController
 import com.example.service.VaultLockAccessibilityService
 import com.example.ui.components.AppIconThumbnail
@@ -73,6 +77,7 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
 import com.example.ui.theme.VaultLockTheme
 import com.example.ui.widget.VaultLockWidgetUpdater
+import java.util.Calendar
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -81,13 +86,14 @@ class BlockedAppActivity : ComponentActivity() {
 
   private var blockedPackage by mutableStateOf("")
   private var explicitListName by mutableStateOf<String?>(null)
+  private var explicitReasonSubtitle by mutableStateOf<String?>(null)
+  private var showDrawerButtonExtra by mutableStateOf(false)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
 
-    blockedPackage = intent?.getStringExtra(EXTRA_BLOCKED_PACKAGE).orEmpty()
-    explicitListName = intent?.getStringExtra(EXTRA_LIST_NAME)?.takeIf { it.isNotBlank() }
+    readExtras(intent)
 
     val app = application as VaultLockApp
     setContent {
@@ -104,7 +110,17 @@ class BlockedAppActivity : ComponentActivity() {
           app = app,
           blockedPackage = blockedPackage,
           explicitListName = explicitListName,
+          explicitReasonSubtitle = explicitReasonSubtitle,
+          showDrawerButtonExtra = showDrawerButtonExtra,
           preferences = prefs,
+          onOpenDrawer = {
+            startActivity(
+              Intent(this, AllowedLauncherActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+              }
+            )
+            finishAndRemoveTask()
+          },
           onReturnHome = { returnToHomeAndFinish() },
           onDeactivatedAll = { returnToHomeAndFinish() },
         )
@@ -115,8 +131,15 @@ class BlockedAppActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    blockedPackage = intent.getStringExtra(EXTRA_BLOCKED_PACKAGE).orEmpty()
-    explicitListName = intent.getStringExtra(EXTRA_LIST_NAME)?.takeIf { it.isNotBlank() }
+    readExtras(intent)
+  }
+
+  private fun readExtras(intent: Intent?) {
+    blockedPackage = intent?.getStringExtra(EXTRA_BLOCKED_PACKAGE).orEmpty()
+    explicitListName = intent?.getStringExtra(EXTRA_LIST_NAME)?.takeIf { it.isNotBlank() }
+    explicitReasonSubtitle =
+      intent?.getStringExtra(EXTRA_REASON_SUBTITLE)?.takeIf { it.isNotBlank() }
+    showDrawerButtonExtra = intent?.getBooleanExtra(EXTRA_SHOW_DRAWER_BUTTON, false) == true
   }
 
   override fun onStart() {
@@ -152,6 +175,8 @@ class BlockedAppActivity : ComponentActivity() {
   companion object {
     const val EXTRA_BLOCKED_PACKAGE = "extra_blocked_package"
     const val EXTRA_LIST_NAME = "extra_list_name"
+    const val EXTRA_REASON_SUBTITLE = "extra_reason_subtitle"
+    const val EXTRA_SHOW_DRAWER_BUTTON = "extra_show_drawer_button"
 
     @Volatile
     var isVisible: Boolean = false
@@ -168,7 +193,10 @@ private fun BlockedAppPopupContent(
   app: VaultLockApp,
   blockedPackage: String,
   explicitListName: String?,
+  explicitReasonSubtitle: String?,
+  showDrawerButtonExtra: Boolean,
   preferences: VaultLockPreferences,
+  onOpenDrawer: () -> Unit,
   onReturnHome: () -> Unit,
   onDeactivatedAll: () -> Unit,
 ) {
@@ -179,12 +207,22 @@ private fun BlockedAppPopupContent(
   var activeScheduleIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
   var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
   var hasEvaluatedOnce by remember { mutableStateOf(false) }
+  var todayAttempts by remember { mutableIntStateOf(0) }
 
   var showDeactivateDialog by remember { mutableStateOf(false) }
   var passwordError by remember { mutableStateOf<String?>(null) }
   var isVerifying by remember { mutableStateOf(false) }
 
-  BackHandler { onReturnHome() }
+  BackHandler {
+    if (showDrawerButtonExtra ||
+      activeState.resolvedAllowlistAction(preferences.allowlistEnforcementAction) ==
+        AllowlistEnforcementAction.LOCKED_POPUP_AND_DRAWER
+    ) {
+      onOpenDrawer()
+    } else {
+      onReturnHome()
+    }
+  }
 
   LaunchedEffect(blockedPackage) {
     while (isActive) {
@@ -194,12 +232,22 @@ private fun BlockedAppPopupContent(
       val schedules = app.repository.getEnabledSchedules()
       val appLists = app.repository.getAppLists()
       val prefs = app.repository.getPreferences()
+      val dayKey = FocusStatsCalculator.dayKeyForMillis(now)
+      todayAttempts =
+        app.repository.getLockDayStats().firstOrNull { it.dayKey == dayKey }?.blockedAttempts ?: 0
       val cal = Calendar.getInstance().apply { timeInMillis = now }
       enabledSchedules = schedules
       activeScheduleIds =
         schedules
           .asSequence()
-          .filter { LockEvaluator.isScheduleActiveAt(it, cal, prefs.allowExtendedLockDuration) }
+          .filter {
+            LockEvaluator.isScheduleActiveAt(
+              it,
+              cal,
+              prefs.allowExtendedLockDuration,
+              prefs.vacationPauseUntilMillis,
+            )
+          }
           .map { it.id }
           .toSet()
       val evaluated =
@@ -213,11 +261,12 @@ private fun BlockedAppPopupContent(
           lockNowSelectedListId = prefs.lockNowAppListId,
           defaultAppListId = prefs.defaultAppListId,
           allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+          vacationPauseUntilMillis = prefs.vacationPauseUntilMillis,
         )
       activeState = evaluated
       nowMillis = now
       hasEvaluatedOnce = true
-      if (!evaluated.isAnyLockActive) {
+      if (!evaluated.isAnyLockActive && explicitReasonSubtitle == null) {
         onReturnHome()
         break
       }
@@ -247,6 +296,7 @@ private fun BlockedAppPopupContent(
             schedule = activeState.activeSchedule!!,
             nowMillis = nowMillis,
             allowExtendedLockDuration = preferences.allowExtendedLockDuration,
+            vacationPauseUntilMillis = preferences.vacationPauseUntilMillis,
           )
         else -> 0L
       }
@@ -268,6 +318,7 @@ private fun BlockedAppPopupContent(
               nowMillis = nowMillis,
               allowExtendedLockDuration = preferences.allowExtendedLockDuration,
               is24Hour = is24Hour,
+              vacationPauseUntilMillis = preferences.vacationPauseUntilMillis,
             )
           "$label • $untilText"
         }
@@ -275,7 +326,17 @@ private fun BlockedAppPopupContent(
       }
     }
 
+  val showDrawerCta =
+    showDrawerButtonExtra ||
+      (!activeState.isBlocklistMode &&
+        activeState.resolvedAllowlistAction(preferences.allowlistEnforcementAction) ==
+          AllowlistEnforcementAction.LOCKED_POPUP_AND_DRAWER)
+
   val displayListName = activeState.activeListName ?: explicitListName
+  val customTitle = preferences.blockedPopupTitle.trim()
+  val customMessage = preferences.blockedPopupMessage.trim()
+  val headlineTitle =
+    if (customTitle.isNotBlank()) customTitle else "$appLabel is blocked"
 
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
@@ -288,14 +349,26 @@ private fun BlockedAppPopupContent(
       Column(
         modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
-        StatusPill(
-          text = "APP BLOCKED",
-          containerColor = MaterialTheme.colorScheme.errorContainer,
-          contentColor = MaterialTheme.colorScheme.onErrorContainer,
-          dotColor = MaterialTheme.colorScheme.error,
-        )
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          StatusPill(
+            text = if (showDrawerCta) "PHONE LOCKED" else "APP BLOCKED",
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            dotColor = MaterialTheme.colorScheme.error,
+          )
+          if (preferences.blockedPopupShowAttempts && todayAttempts > 0) {
+            StatusPill(
+              text = "$todayAttempts attempts today",
+              containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+              contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
 
         Surface(
           shape = RoundedCornerShape(24.dp),
@@ -326,14 +399,35 @@ private fun BlockedAppPopupContent(
           verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           Text(
-            text = "$appLabel is blocked",
+            text = headlineTitle,
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground,
             textAlign = TextAlign.Center,
             modifier = Modifier.testTag("blocked_app_title"),
           )
-          if (!displayListName.isNullOrBlank()) {
+          if (explicitReasonSubtitle != null) {
+            Text(
+              text = explicitReasonSubtitle,
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.error,
+              textAlign = TextAlign.Center,
+            )
+          } else if (customMessage.isNotBlank()) {
+            Text(
+              text = customMessage,
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              textAlign = TextAlign.Center,
+            )
+          } else if (showDrawerCta) {
+            Text(
+              text = "The phone is currently locked. $appLabel is not in your Allowed Apps list.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              textAlign = TextAlign.Center,
+            )
+          } else if (!displayListName.isNullOrBlank()) {
             Text(
               text = "Blocked by \"$displayListName\"",
               style = MaterialTheme.typography.bodyMedium,
@@ -393,93 +487,112 @@ private fun BlockedAppPopupContent(
           }
         }
 
-        Button(
-          onClick = onReturnHome,
-          shape = RoundedCornerShape(16.dp),
-          modifier = Modifier.fillMaxWidth().height(54.dp).testTag("blocked_app_return_home_button"),
-        ) {
-          Icon(Icons.Filled.Home, contentDescription = null, modifier = Modifier.size(20.dp))
-          Spacer(Modifier.width(8.dp))
-          SingleLineFitText(
-            text = "Return to Home",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-          )
-        }
-
-        val requiredDeactivateKind =
-          AccountabilityLockPolicy.requiredPasswordForActiveDeactivation(
-            prefs = preferences,
-            schedules = enabledSchedules,
-            activeScheduleIds = activeScheduleIds,
-          )
-        val allowUnprotectedHold =
-          AccountabilityLockPolicy.canUseUnprotectedBlockedPopupDeactivate(
-            prefs = preferences,
-            schedules = enabledSchedules,
-            activeScheduleIds = activeScheduleIds,
-          )
-
-        if (requiredDeactivateKind != RequiredPasswordKind.NONE) {
-          val isAcc = requiredDeactivateKind == RequiredPasswordKind.ACCOUNTABILITY
-          OutlinedButton(
-            onClick = {
-              passwordError = null
-              showDeactivateDialog = true
-            },
-            colors =
-              ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
-            shape = RoundedCornerShape(14.dp),
-            modifier =
-              Modifier.fillMaxWidth().height(48.dp).testTag("blocked_app_deactivate_button"),
+        if (showDrawerCta) {
+          Button(
+            onClick = onOpenDrawer,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().height(56.dp).testTag("blocked_app_open_drawer_button"),
           ) {
-            Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(Icons.Filled.Apps, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
             SingleLineFitText(
-              text =
-                if (isAcc) "Deactivate Active Locks (Accountability)"
-                else "Deactivate Active Locks (Password)"
+              text = "Go to Allowed Apps Drawer",
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.SemiBold,
             )
           }
-        } else if (hasEvaluatedOnce && allowUnprotectedHold) {
-          HoldToActionButton(
-            idleText = "Hold 2.5s to Deactivate Active",
-            holdingText = "Keep holding to deactivate...",
-            onCompleted = {
-              scope.launch {
-                val freshPrefs = app.repository.getPreferences()
-                val freshSchedules = app.repository.getEnabledSchedules()
-                val freshCal = Calendar.getInstance()
-                val freshActiveIds =
-                  freshSchedules
-                    .asSequence()
-                    .filter {
-                      LockEvaluator.isScheduleActiveAt(
-                        it,
-                        freshCal,
-                        freshPrefs.allowExtendedLockDuration,
-                      )
-                    }
-                    .map { it.id }
-                    .toSet()
-                if (
-                  AccountabilityLockPolicy.canUseUnprotectedBlockedPopupDeactivate(
-                    prefs = freshPrefs,
-                    schedules = freshSchedules,
-                    activeScheduleIds = freshActiveIds,
-                  )
-                ) {
-                  deactivateActiveNow(app, freshPrefs, "Deactivated Active")
-                  onDeactivatedAll()
-                } else {
-                  passwordError = null
-                  showDeactivateDialog = true
+        } else {
+          Button(
+            onClick = onReturnHome,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().height(54.dp).testTag("blocked_app_return_home_button"),
+          ) {
+            Icon(Icons.Filled.Home, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            SingleLineFitText(
+              text = "Return to Home",
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+
+        if (!activeState.isStrictNoCancel) {
+          val requiredDeactivateKind =
+            AccountabilityLockPolicy.requiredPasswordForActiveDeactivation(
+              prefs = preferences,
+              schedules = enabledSchedules,
+              activeScheduleIds = activeScheduleIds,
+            )
+          val allowUnprotectedHold =
+            AccountabilityLockPolicy.canUseUnprotectedBlockedPopupDeactivate(
+              prefs = preferences,
+              schedules = enabledSchedules,
+              activeScheduleIds = activeScheduleIds,
+            )
+
+          if (requiredDeactivateKind != RequiredPasswordKind.NONE) {
+            val isAcc = requiredDeactivateKind == RequiredPasswordKind.ACCOUNTABILITY
+            OutlinedButton(
+              onClick = {
+                passwordError = null
+                showDeactivateDialog = true
+              },
+              colors =
+                ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+              shape = RoundedCornerShape(14.dp),
+              modifier =
+                Modifier.fillMaxWidth().height(48.dp).testTag("blocked_app_deactivate_button"),
+            ) {
+              Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(8.dp))
+              SingleLineFitText(
+                text =
+                  if (isAcc) "Deactivate Active Locks (Accountability)"
+                  else "Deactivate Active Locks (Password)"
+              )
+            }
+          } else if (hasEvaluatedOnce && allowUnprotectedHold) {
+            HoldToActionButton(
+              idleText = "Hold 2.5s to Deactivate Active",
+              holdingText = "Keep holding to deactivate...",
+              onCompleted = {
+                scope.launch {
+                  val freshPrefs = app.repository.getPreferences()
+                  val freshSchedules = app.repository.getEnabledSchedules()
+                  val freshCal = Calendar.getInstance()
+                  val freshActiveIds =
+                    freshSchedules
+                      .asSequence()
+                      .filter {
+                        LockEvaluator.isScheduleActiveAt(
+                          it,
+                          freshCal,
+                          freshPrefs.allowExtendedLockDuration,
+                          freshPrefs.vacationPauseUntilMillis,
+                        )
+                      }
+                      .map { it.id }
+                      .toSet()
+                  if (
+                    AccountabilityLockPolicy.canUseUnprotectedBlockedPopupDeactivate(
+                      prefs = freshPrefs,
+                      schedules = freshSchedules,
+                      activeScheduleIds = freshActiveIds,
+                    )
+                  ) {
+                    deactivateActiveNow(app, freshPrefs, "Deactivated Active")
+                    onDeactivatedAll()
+                  } else {
+                    passwordError = null
+                    showDeactivateDialog = true
+                  }
                 }
-              }
-            },
-            modifier = Modifier.testTag("blocked_app_hold_deactivate_button"),
-          )
+              },
+              modifier = Modifier.testTag("blocked_app_hold_deactivate_button"),
+            )
+          }
         }
       }
     }
@@ -520,7 +633,12 @@ private fun BlockedAppPopupContent(
             freshSchedules
               .asSequence()
               .filter {
-                LockEvaluator.isScheduleActiveAt(it, freshCal, freshPrefs.allowExtendedLockDuration)
+                LockEvaluator.isScheduleActiveAt(
+                  it,
+                  freshCal,
+                  freshPrefs.allowExtendedLockDuration,
+                  freshPrefs.vacationPauseUntilMillis,
+                )
               }
               .map { it.id }
               .toSet()
@@ -570,10 +688,7 @@ private suspend fun deactivateActiveNow(
     else "Deactivated Active",
 ) {
   ScreenLockController.setDeferredScheduleLockPending(false)
-  val result =
-    app.repository.deactivateCurrentlyActiveLocksAndSchedules(
-      endReason = endReason
-    )
+  val result = app.repository.deactivateCurrentlyActiveLocksAndSchedules(endReason = endReason)
   result.deactivatedScheduleIds.forEach {
     ScreenLockController.cancelScheduleAlarm(app, it)
   }
@@ -582,11 +697,18 @@ private suspend fun deactivateActiveNow(
     schedules = result.remainingEnabledSchedules,
     lockAtScheduleStart = preferences.lockAtScheduleStart,
     allowExtendedLockDuration = preferences.allowExtendedLockDuration,
+    vacationPauseUntilMillis = preferences.vacationPauseUntilMillis,
   )
   ScreenLockController.syncKeyguardBiometricRestriction(
     context = app,
     lockActive = false,
     disableFaceUnlock = preferences.disableFaceUnlockWhileLocked,
+  )
+  NotificationMuteController.syncOnStateChange(
+    context = app,
+    activeState = ActiveLockState(),
+    prefs = preferences,
+    nowMillis = System.currentTimeMillis(),
   )
   LockSessionForegroundService.stop(app)
   VaultLockAccessibilityService.requestFloatingButtonSync()

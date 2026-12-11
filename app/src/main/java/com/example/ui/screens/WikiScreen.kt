@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SettingsSuggest
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.UnfoldLess
 import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.filled.ViewList
@@ -980,6 +981,7 @@ private fun wikiIconFor(key: WikiIconKey): ImageVector =
     WikiIconKey.STATS -> Icons.Filled.QueryStats
     WikiIconKey.PASSWORD -> Icons.Filled.Key
     WikiIconKey.ACCOUNTABILITY -> Icons.Filled.AdminPanelSettings
+    WikiIconKey.PREFERENCES -> Icons.Filled.Tune
     WikiIconKey.COSMETICS -> Icons.Filled.Palette
     WikiIconKey.ADVANCED_RULES -> Icons.Filled.SettingsSuggest
     WikiIconKey.BACKUP_PRIVACY -> Icons.Filled.Backup

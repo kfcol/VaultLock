@@ -1,0 +1,680 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.location.LocationManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Nfc
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.example.data.AppListEntity
+import com.example.data.ContextTriggerActionKind
+import com.example.data.ContextTriggerEntity
+import com.example.data.ContextTriggerExitBehavior
+import com.example.data.ContextTriggerType
+import com.example.domain.AccountabilityTokenCoordinator
+import com.example.domain.PermissionStatusHelper
+import com.example.domain.QrCodeCodec
+import com.example.domain.formatDurationCompact
+import com.example.service.ContextTriggerMonitor
+import com.example.ui.ExpansionUiState
+import com.example.ui.VaultLockUiState
+import com.example.ui.components.AdaptiveButtonRow
+import com.example.ui.components.BackToTopButton
+import com.example.ui.components.QrCodePreviewBox
+import com.example.ui.components.QrScannerDialog
+import com.example.ui.components.SingleLineFitText
+import com.example.ui.components.StatusPill
+import kotlinx.coroutines.launch
+
+@Composable
+fun ContextTriggersScreen(
+  uiState: VaultLockUiState,
+  expansionState: ExpansionUiState,
+  onBack: () -> Unit,
+  onSaveTrigger: (ContextTriggerEntity) -> Unit,
+  onToggleTrigger: (Long, Boolean) -> Unit,
+  onDeleteTrigger: (Long) -> Unit,
+  onShowMessage: (String) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val context = LocalContext.current
+  val triggers = expansionState.contextTriggers
+  var showAddDialog by remember { mutableStateOf(false) }
+  var previewQrTrigger by remember { mutableStateOf<ContextTriggerEntity?>(null) }
+
+  val listState = rememberLazyListState()
+  val scope = rememberCoroutineScope()
+  val showBackToTop by remember { derivedStateOf { listState.firstVisibleItemIndex > 2 } }
+
+  BackHandler(onBack = onBack)
+
+  Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    LazyColumn(
+      state = listState,
+      modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
+      contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      item(key = "top_bar") {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          IconButton(
+            onClick = onBack,
+            modifier = Modifier.testTag("context_triggers_back_button"),
+          ) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+              contentDescription = "Back",
+            )
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Context & NFC/QR Triggers",
+              style = MaterialTheme.typography.headlineMedium,
+              color = MaterialTheme.colorScheme.onBackground,
+            )
+            Text(
+              text = "Wi-Fi, Geofence, Bedtime Charging, NFC & QR automation.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          FilledTonalButton(
+            onClick = { showAddDialog = true },
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.testTag("add_context_trigger_button"),
+          ) {
+            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.size(4.dp))
+            SingleLineFitText("Add")
+          }
+        }
+      }
+
+      if (triggers.isEmpty()) {
+        item(key = "empty_triggers") {
+          Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(22.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Bolt,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(34.dp),
+              )
+              Text(
+                text = "No Context Triggers Yet",
+                style = MaterialTheme.typography.titleMedium,
+              )
+              Text(
+                text =
+                  "Automatically start or toggle focus locks when joining office/campus Wi-Fi, entering a geofence, plugging in at bedtime, tapping an NFC chip, or scanning a QR trigger.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        }
+      } else {
+        items(triggers, key = { "trigger_${it.id}" }) { trigger ->
+          val listName =
+            trigger.appListId?.let { id -> uiState.appLists.firstOrNull { it.id == id }?.name }
+          ContextTriggerCard(
+            trigger = trigger,
+            listName = listName,
+            onToggle = { onToggleTrigger(trigger.id, it) },
+            onDelete = { onDeleteTrigger(trigger.id) },
+            onPreviewQr = { previewQrTrigger = trigger },
+          )
+        }
+      }
+
+      item(key = "bottom_spacer") { Spacer(Modifier.height(48.dp)) }
+    }
+
+    BackToTopButton(
+      visible = showBackToTop,
+      onClick = { scope.launch { listState.animateScrollToItem(0) } },
+      modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
+    )
+  }
+
+  if (showAddDialog) {
+    AddContextTriggerDialog(
+      appLists = uiState.appLists,
+      onShowMessage = onShowMessage,
+      onDismiss = { showAddDialog = false },
+      onSave = { trigger ->
+        showAddDialog = false
+        onSaveTrigger(trigger)
+      },
+    )
+  }
+
+  val qrTrig = previewQrTrigger
+  if (qrTrig != null) {
+    AlertDialog(
+      onDismissRequest = { previewQrTrigger = null },
+      icon = {
+        Icon(
+          imageVector = Icons.Filled.QrCode2,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+        )
+      },
+      title = { Text(qrTrig.label) },
+      text = {
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          QrCodePreviewBox(payload = qrTrig.triggerKey, size = 200.dp)
+          Text(
+            text = qrTrig.triggerKey,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            QrCodeCodec.shareQrBitmap(context, qrTrig.triggerKey, "Trigger QR: ${qrTrig.label}")
+          }
+        ) {
+          Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.size(6.dp))
+          Text("Share PNG")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { previewQrTrigger = null }) { Text("Close") }
+      },
+    )
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ContextTriggerCard(
+  trigger: ContextTriggerEntity,
+  listName: String?,
+  onToggle: (Boolean) -> Unit,
+  onDelete: () -> Unit,
+  onPreviewQr: () -> Unit,
+) {
+  val (typeIcon, typeLabel) =
+    when (trigger.triggerType) {
+      ContextTriggerType.WIFI_SSID -> Icons.Filled.Wifi to "Wi-Fi"
+      ContextTriggerType.GEOFENCE -> Icons.Filled.LocationOn to "Geofence"
+      ContextTriggerType.NFC_TAG -> Icons.Filled.Nfc to "NFC Tag"
+      ContextTriggerType.QR_CODE -> Icons.Filled.QrCode2 to "QR Code"
+      else -> Icons.Filled.BatteryChargingFull to "Bedtime Charge"
+    }
+  val actionLabel =
+    when (trigger.actionKind) {
+      ContextTriggerActionKind.UNLOCK_SESSION -> "Unlock"
+      ContextTriggerActionKind.TOGGLE_LOCK -> "Toggle Lock"
+      else -> "Start ${formatDurationCompact(trigger.lockDurationMinutes)}"
+    }
+
+  Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = MaterialTheme.colorScheme.surfaceContainer,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    modifier = Modifier.fillMaxWidth().testTag("context_trigger_${trigger.id}"),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+          modifier = Modifier.weight(1f).padding(end = 8.dp),
+        ) {
+          StatusPill(
+            text = typeLabel,
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+          )
+          StatusPill(
+            text = actionLabel,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          if (!listName.isNullOrBlank()) {
+            StatusPill(
+              text = listName,
+              containerColor = MaterialTheme.colorScheme.secondaryContainer,
+              contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+          }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Switch(checked = trigger.enabled, onCheckedChange = onToggle)
+          IconButton(onClick = onDelete) {
+            Icon(
+              imageVector = Icons.Filled.DeleteOutline,
+              contentDescription = "Delete trigger",
+              tint = MaterialTheme.colorScheme.error,
+            )
+          }
+        }
+      }
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(
+          imageVector = typeIcon,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(18.dp),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+          Text(text = trigger.label, style = MaterialTheme.typography.titleMedium)
+          if (trigger.triggerKey.isNotBlank()) {
+            Text(
+              text = trigger.triggerKey,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+      if (trigger.triggerType == ContextTriggerType.QR_CODE && trigger.triggerKey.isNotBlank()) {
+        OutlinedButton(onClick = onPreviewQr, shape = RoundedCornerShape(10.dp)) {
+          Icon(Icons.Filled.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.size(6.dp))
+          Text("Show / Share Trigger QR")
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AddContextTriggerDialog(
+  appLists: List<AppListEntity>,
+  onShowMessage: (String) -> Unit,
+  onDismiss: () -> Unit,
+  onSave: (ContextTriggerEntity) -> Unit,
+) {
+  val context = LocalContext.current
+  var label by remember { mutableStateOf("") }
+  var triggerType by remember { mutableStateOf(ContextTriggerType.WIFI_SSID) }
+  var triggerKey by remember { mutableStateOf("") }
+  var actionKind by remember { mutableStateOf(ContextTriggerActionKind.START_LOCK) }
+  var exitBehavior by remember { mutableStateOf(ContextTriggerExitBehavior.UNLOCK_ON_EXIT) }
+  var durationMins by remember { mutableIntStateOf(60) }
+  var selectedListId by remember { mutableStateOf<Long?>(null) }
+  var showQrScanner by remember { mutableStateOf(false) }
+
+  val locationPermLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      if (granted) {
+        if (triggerType == ContextTriggerType.WIFI_SSID) {
+          val ssid = ContextTriggerMonitor.readConnectedWifiSsid(context)
+          if (!ssid.isNullOrBlank()) triggerKey = ssid
+          else onShowMessage("Connect to a Wi-Fi network first or type the SSID.")
+        } else if (triggerType == ContextTriggerType.GEOFENCE) {
+          val loc = readLastLocation(context)
+          if (loc != null) triggerKey = ContextTriggerMonitor.formatGeofenceKey(loc.first, loc.second, 200)
+          else onShowMessage("Location unavailable right now. Enter lat,lng,radius manually.")
+        }
+      } else {
+        onShowMessage("Location permission is needed to detect Wi-Fi SSID or GPS coordinates.")
+      }
+    }
+
+  if (triggerType == ContextTriggerType.NFC_TAG) {
+    DisposableEffect(triggerType) {
+      AccountabilityTokenCoordinator.registerCaptureConsumer()
+      onDispose { AccountabilityTokenCoordinator.unregisterCaptureConsumer() }
+    }
+    LaunchedEffect(triggerType) {
+      AccountabilityTokenCoordinator.scannedNfcUid.collect { uid ->
+        triggerKey = uid
+      }
+    }
+  }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Add Context Trigger") },
+    text = {
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        OutlinedTextField(
+          value = label,
+          onValueChange = { label = it },
+          label = { Text("Trigger Name") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth().testTag("trigger_label_input"),
+        )
+
+        Text("Trigger Type", style = MaterialTheme.typography.labelLarge)
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          listOf(
+            ContextTriggerType.WIFI_SSID to "Wi-Fi SSID",
+            ContextTriggerType.GEOFENCE to "Geofence",
+            ContextTriggerType.NFC_TAG to "NFC Chip",
+            ContextTriggerType.QR_CODE to "QR Code",
+            ContextTriggerType.CHARGING_BEDTIME to "Bedtime Charge",
+          ).forEach { (type, textLabel) ->
+            FilterChip(
+              selected = triggerType == type,
+              onClick = {
+                triggerType = type
+                triggerKey =
+                  if (type == ContextTriggerType.QR_CODE) {
+                    QrCodeCodec.generateTriggerKey(label.ifBlank { "focus" })
+                  } else {
+                    ""
+                  }
+              },
+              label = { Text(textLabel) },
+            )
+          }
+        }
+
+        if (triggerType != ContextTriggerType.CHARGING_BEDTIME) {
+          OutlinedTextField(
+            value = triggerKey,
+            onValueChange = { triggerKey = it },
+            label = {
+              Text(
+                when (triggerType) {
+                  ContextTriggerType.WIFI_SSID -> "Wi-Fi Name (SSID)"
+                  ContextTriggerType.GEOFENCE -> "lat,lng,radiusMeters"
+                  ContextTriggerType.NFC_TAG -> "NFC Tag UID (tap chip to fill)"
+                  else -> "QR Code Payload"
+                }
+              )
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("trigger_key_input"),
+          )
+        }
+
+        when (triggerType) {
+          ContextTriggerType.WIFI_SSID -> {
+            OutlinedButton(
+              onClick = {
+                if (PermissionStatusHelper.hasLocationPermission(context)) {
+                  val ssid = ContextTriggerMonitor.readConnectedWifiSsid(context)
+                  if (!ssid.isNullOrBlank()) triggerKey = ssid
+                  else onShowMessage("No active Wi-Fi SSID found.")
+                } else {
+                  locationPermLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                }
+              },
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Icon(Icons.Filled.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.size(6.dp))
+              Text("Use Current Wi-Fi")
+            }
+          }
+          ContextTriggerType.GEOFENCE -> {
+            OutlinedButton(
+              onClick = {
+                if (PermissionStatusHelper.hasLocationPermission(context)) {
+                  val loc = readLastLocation(context)
+                  if (loc != null) triggerKey = ContextTriggerMonitor.formatGeofenceKey(loc.first, loc.second, 200)
+                  else onShowMessage("GPS fix unavailable yet.")
+                } else {
+                  locationPermLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                }
+              },
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Icon(Icons.Filled.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.size(6.dp))
+              Text("Use Current Location (200m)")
+            }
+          }
+          ContextTriggerType.NFC_TAG -> {
+            Text(
+              text = "Hold an NFC chip near your device right now to fill its UID automatically.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.primary,
+            )
+          }
+          ContextTriggerType.QR_CODE -> {
+            AdaptiveButtonRow(
+              first = { m ->
+                OutlinedButton(
+                  onClick = { triggerKey = QrCodeCodec.generateTriggerKey(label.ifBlank { "focus" }) },
+                  modifier = m,
+                ) {
+                  SingleLineFitText("Generate Key")
+                }
+              },
+              second = { m ->
+                OutlinedButton(onClick = { showQrScanner = true }, modifier = m) {
+                  SingleLineFitText("Scan Existing")
+                }
+              },
+            )
+          }
+          else -> {
+            Text(
+              text = "Automatically triggers if the phone starts charging between 9:00 PM and 7:00 AM.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+
+        Text("Action", style = MaterialTheme.typography.labelLarge)
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          listOf(
+            ContextTriggerActionKind.START_LOCK to "Start Lock",
+            ContextTriggerActionKind.TOGGLE_LOCK to "Toggle Lock",
+            ContextTriggerActionKind.UNLOCK_SESSION to "Unlock",
+          ).forEach { (kind, actionName) ->
+            FilterChip(
+              selected = actionKind == kind,
+              onClick = { actionKind = kind },
+              label = { Text(actionName) },
+            )
+          }
+        }
+
+        if (actionKind != ContextTriggerActionKind.UNLOCK_SESSION) {
+          Text("Lock Duration", style = MaterialTheme.typography.labelLarge)
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            listOf(30, 60, 120, 240).forEach { mins ->
+              FilterChip(
+                selected = durationMins == mins,
+                onClick = { durationMins = mins },
+                label = { Text(formatDurationCompact(mins)) },
+              )
+            }
+          }
+        }
+
+        if (triggerType == ContextTriggerType.WIFI_SSID || triggerType == ContextTriggerType.GEOFENCE) {
+          Text("When Leaving Wi-Fi / Zone", style = MaterialTheme.typography.labelLarge)
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            listOf(
+              ContextTriggerExitBehavior.UNLOCK_ON_EXIT to "Unlock on Exit (if unprotected)",
+              ContextTriggerExitBehavior.STAY_LOCKED to "Keep Lock Timer Running",
+            ).forEach { (beh, behLabel) ->
+              FilterChip(
+                selected = exitBehavior == beh,
+                onClick = { exitBehavior = beh },
+                label = { Text(behLabel) },
+              )
+            }
+          }
+        }
+
+        if (appLists.isNotEmpty()) {
+          Text("Optional App List", style = MaterialTheme.typography.labelLarge)
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            FilterChip(
+              selected = selectedListId == null,
+              onClick = { selectedListId = null },
+              label = { Text("Current") },
+            )
+            appLists.forEach { list ->
+              FilterChip(
+                selected = selectedListId == list.id,
+                onClick = { selectedListId = list.id },
+                label = { Text(list.name) },
+              )
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      val needsKey = triggerType != ContextTriggerType.CHARGING_BEDTIME
+      Button(
+        onClick = {
+          onSave(
+            ContextTriggerEntity(
+              label = label.trim().ifBlank { triggerType },
+              triggerType = triggerType,
+              enabled = true,
+              appListId = selectedListId,
+              triggerKey = triggerKey.trim(),
+              exitBehavior = exitBehavior,
+              lockDurationMinutes = durationMins,
+              actionKind = actionKind,
+            )
+          )
+        },
+        enabled = !needsKey || triggerKey.trim().isNotEmpty(),
+        modifier = Modifier.testTag("save_context_trigger_button"),
+      ) {
+        Text("Save Trigger")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text("Cancel") }
+    },
+  )
+
+  if (showQrScanner) {
+    QrScannerDialog(
+      title = "Scan Trigger QR",
+      subtitle = "Scan any QR code to bind it to this automation trigger.",
+      onDismiss = { showQrScanner = false },
+      onScanned = { scanned ->
+        showQrScanner = false
+        triggerKey = scanned
+      },
+    )
+  }
+}
+
+@SuppressLint("MissingPermission")
+private fun readLastLocation(context: Context): Pair<Double, Double>? {
+  if (!PermissionStatusHelper.hasLocationPermission(context)) return null
+  val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+  val loc =
+    runCatching { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull()
+      ?: runCatching { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
+      ?: return null
+  return loc.latitude to loc.longitude
+}

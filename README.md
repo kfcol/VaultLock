@@ -2,7 +2,7 @@
 
 **True Software Lockout for Android** — a strict, privacy-first, 100% offline focus and digital wellbeing app built with Kotlin, Jetpack Compose, and Material 3.
 
-![Version](https://img.shields.io/badge/version-v2.2.0-blue)
+![Version](https://img.shields.io/badge/version-v2.3.0-blue)
 ![Platform](https://img.shields.io/badge/Android-7.0%2B%20(API%2024--36)-3DDC84)
 ![Stack](https://img.shields.io/badge/Kotlin-Jetpack%20Compose%20%2B%20M3-7F52FF)
 ![Offline](https://img.shields.io/badge/Privacy-100%25%20Offline-success)
@@ -18,7 +18,8 @@
 - **Flexible App Lists**:
   - **Allowlist Mode (Screen Lock)**: Only selected essentials stay usable; opening anything else triggers an instant hardware screen lock (or routes back to your Allowed Apps Drawer).
   - **Blocklist Mode**: Keep your phone open normally while blocking specific distracting apps with either an overlay popup or an instant screen lock.
-- **Recurring Schedules**: Configure weekday or overnight lockout windows, pre-start reminders, automatic lock start, optional *"wait until current app closes"* delay, and optional password protection to disable active schedules.
+  - **Organize & Bulk Delete**: Hold any list card to drag it into a custom saved order, or hold and release to select multiple lists and delete them together.
+- **Recurring Schedules**: Configure weekday or overnight lockout windows, pre-start reminders, automatic lock start, optional *"wait until current app closes"* delay, optional password protection to disable active schedules, plus long-press drag-to-reorder and multi-select batch delete (safely skipping active running schedules).
 - **Widgets & Quick Settings Tile**: Start focus locks directly from your home screen or Android's Quick Settings shade.
 
 ### Allowed Apps Drawer
@@ -37,11 +38,11 @@
 
 ### Insights, Personalization & Guidance
 - **Screen Time & Lock Stats**: Event-accurate usage tracking (`Today` / `7 Days` / `30 Days`), `7d` / `14d` daily lock activity chart, baseline comparisons, persisted timeframe picks, and a **Tracked Apps** exclusion filter.
-- **Themes & Adaptive Icons**: Dynamic Color (Android 12+), Light, Dark, Warm, Sith, and a 5-slot **Custom Theme** palette editor with starter presets. Enable **Match App Icon to Theme** to choose from 22 bundled adaptive launcher icons (with deferred *Restart / Later* confirmation instead of force-closing mid-use).
+- **Themes & Custom Icons**: Dynamic Color (Android 12+), Light, Dark, Warm, Sith, and a 5-slot **Custom Theme** palette editor with starter presets. Toggle **Custom Icons** (or tap the mini icon preview next to the switch on *any* theme) to choose from 22 bundled adaptive launcher icons or *Match Active Theme*—with a deferred *Restart / Later* prompt that drops you right back into Cosmetics with App Theme expanded when restarting.
 - **Unified Search Across Every Screen**: All 6 search bars (Change Log, In-App Wiki, Settings, App List Editor, Tracked Apps, Allowed Apps Drawer) feature short single-line placeholders, pinned controls while active, two-tier text highlighting, auto-scroll to exact matches, and wrap-around previous/next (`▲` / `▼`) arrows with `X of Y` counters.
 - **Built-In 13-Chapter Offline Wiki**: Detailed guide right inside the app (*Settings → App Wiki*) with clickable deep-link pills that jump straight to any referenced setting or tab—and return you right back to your exact spot in the Wiki when you press Back.
-- **First-Launch Tutorial & Full Change Log**: Modernized 7-step welcome tour plus a complete searchable release history from `v0.1.0` through `v2.2.0`.
-- **Local JSON Backup & Restore**: Export and import lists, schedules, drawer layouts, and preferences locally (private password hashes are excluded from exports; imports require the Accountability Password when enabled).
+- **First-Launch Tutorial & Full Change Log**: Modernized 7-step welcome tour plus a complete searchable release history from `v0.1.0` through `v2.3.0`.
+- **Local JSON Backup & Restore**: Export and import lists, schedules (including custom sort order), drawer layouts, and preferences locally (private password hashes are excluded from exports; imports require the Accountability Password when enabled).
 
 ---
 
@@ -50,9 +51,9 @@
 Every push triggers the **Build Allagi APK** workflow (`.github/workflows/build-apk.yml`), which runs the full JVM unit test suite and publishes a consistently signed debug APK:
 
 1. Open the **Actions** tab in this repository.
-2. Select the latest successful **Build Allagi APK** run (e.g., `Allagi v2.2.0`).
-3. Scroll to **Artifacts** and download **`Allagi-v2.2.0-debug-apk`**.
-4. Extract and install **`Allagi-v2.2.0-debug.apk`** on your Android 7.0+ device.
+2. Select the latest successful **Build Allagi APK** run (e.g., `Allagi v2.3.0`).
+3. Scroll to **Artifacts** and download **`Allagi-v2.3.0-debug-apk`**.
+4. Extract and install **`Allagi-v2.3.0-debug.apk`** on your Android 7.0+ device.
 
 > **Updating in place:** Because GitHub Actions signs builds using the same persistent keystore (`DEBUG_KEYSTORE_BASE64` secret or `debug.keystore.base64`), newer APKs install cleanly over older versions without wiping your schedules or lists.
 
@@ -123,7 +124,7 @@ Store the base64-encoded `debug.keystore` as the **`DEBUG_KEYSTORE_BASE64`** rep
 ## Tech Stack
 
 - **Language & UI:** Kotlin, Jetpack Compose, Material Design 3, Navigation Compose
-- **Persistence:** Room (SQLite, schema v10) with KSP, Jetpack DataStore Preferences
+- **Persistence:** Room (SQLite, schema v11) with KSP, Jetpack DataStore Preferences
 - **Concurrency:** Kotlin Coroutines & Flow
 - **Security:** Salted PBKDF2-HMAC-SHA256 one-way password hashing
 - **Android Components:** `AccessibilityService`, `ForegroundService`, `TileService`, `AppWidgetProvider`, `UsageStatsManager`, `AlarmManager`, `DeviceAdminReceiver`

@@ -26,6 +26,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Nfc
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -37,11 +39,14 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +62,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.domain.AccountabilityTokenCoordinator
 
 /**
  * Full-screen Accountability Password gate used for:
@@ -74,6 +80,9 @@ fun AccountabilityPasswordGateScreen(
   onBack: () -> Unit,
   onVerifyPassword: (candidate: String, onResult: (String?) -> Unit) -> Unit,
   onUnlocked: () -> Unit,
+  hasBoundNfc: Boolean = false,
+  hasBoundQr: Boolean = false,
+  onVerifyPartnerToken: ((String, Boolean, (String?, String?) -> Unit) -> Unit)? = null,
   testTagPrefix: String = "accountability_gate",
   modifier: Modifier = Modifier,
 ) {
@@ -81,6 +90,33 @@ fun AccountabilityPasswordGateScreen(
   var showPassword by remember { mutableStateOf(false) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
   var isVerifying by remember { mutableStateOf(false) }
+  var showQrScanner by remember { mutableStateOf(false) }
+
+  val partnerAuthEnabled = onVerifyPartnerToken != null && (hasBoundNfc || hasBoundQr)
+
+  if (partnerAuthEnabled && hasBoundNfc) {
+    DisposableEffect(Unit) {
+      AccountabilityTokenCoordinator.registerCaptureConsumer()
+      onDispose { AccountabilityTokenCoordinator.unregisterCaptureConsumer() }
+    }
+    LaunchedEffect(Unit) {
+      AccountabilityTokenCoordinator.scannedNfcUid.collect { uid ->
+        if (!isVerifying) {
+          isVerifying = true
+          errorMessage = null
+          onVerifyPartnerToken?.invoke(uid, true) { err, _ ->
+            isVerifying = false
+            if (err == null) {
+              password = ""
+              onUnlocked()
+            } else {
+              errorMessage = err
+            }
+          }
+        }
+      }
+    }
+  }
 
   BackHandler(enabled = true) {
     if (!isVerifying) onBack()
@@ -228,17 +264,84 @@ fun AccountabilityPasswordGateScreen(
               Spacer(Modifier.size(8.dp))
               Text(if (isVerifying) "Verifying..." else confirmLabel)
             }
+
+            if (partnerAuthEnabled) {
+              if (hasBoundNfc) {
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.Nfc,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.secondary,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                      text = "Tap partner's bound NFC chip to unlock without typing",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                  }
+                }
+              }
+              if (hasBoundQr) {
+                OutlinedButton(
+                  onClick = { showQrScanner = true },
+                  enabled = !isVerifying,
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.fillMaxWidth().testTag("${testTagPrefix}_scan_qr_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.QrCodeScanner,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Spacer(Modifier.size(8.dp))
+                  Text("Scan Partner QR Key")
+                }
+              }
+            }
           }
         }
 
         Text(
-          text = "Your regular Deactivation Password will not open this lock. There is no offline password recovery.",
+          text =
+            "Your regular Deactivation Password will not open this lock. There is no recovery code — only use Accountability Mode with a trusted friend or partner.",
           style = MaterialTheme.typography.labelSmall,
           textAlign = TextAlign.Center,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
     }
+  }
+
+  if (showQrScanner && onVerifyPartnerToken != null) {
+    QrScannerDialog(
+      title = "Scan Partner QR Key",
+      subtitle = "Scan or pick your accountability partner's QR key to unlock.",
+      onDismiss = { showQrScanner = false },
+      onScanned = { raw ->
+        showQrScanner = false
+        isVerifying = true
+        errorMessage = null
+        onVerifyPartnerToken(raw, false) { err, _ ->
+          isVerifying = false
+          if (err == null) {
+            password = ""
+            onUnlocked()
+          } else {
+            errorMessage = err
+          }
+        }
+      },
+    )
   }
 }
 

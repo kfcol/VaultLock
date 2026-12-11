@@ -1,7 +1,14 @@
 package com.example.ui.drawer
 
 import android.app.KeyguardManager
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -22,6 +29,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +41,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -43,13 +53,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddAlert
+import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FlashlightOff
+import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -64,6 +79,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -78,14 +94,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.AnnotatedString
-import com.example.domain.SearchMatchEngine
-import com.example.ui.components.UnifiedSearchBar
-import com.example.ui.components.activeRangeForField
-import com.example.ui.components.buildHighlightedText
-import com.example.ui.components.rememberSearchHighlightColors
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,10 +105,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.VaultLockApp
 import com.example.data.AllowlistScope
+import com.example.data.AppListMode
+import com.example.data.DailyAppUsageEntity
 import com.example.data.InstalledAppInfo
 import com.example.data.ScheduleEntity
 import com.example.data.VaultLockPreferences
-import com.example.domain.AccountabilityAttemptLimiter
 import com.example.domain.AccountabilityLockPolicy
 import com.example.domain.ActiveLockState
 import com.example.domain.DrawerFolderSection
@@ -106,24 +119,38 @@ import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
 import com.example.domain.LockEvaluator
 import com.example.domain.RequiredPasswordKind
 import com.example.domain.STANDARD_MAX_DURATION_MINUTES
+import com.example.domain.SearchMatchEngine
+import com.example.domain.UsageBudgetEvaluator
 import com.example.domain.formatRemainingMillis
-import java.util.Calendar
+import com.example.domain.resolveIs24Hour
 import com.example.service.LockSessionForegroundService
+import com.example.service.NotificationMuteController
 import com.example.service.ScreenLockController
 import com.example.service.VaultLockAccessibilityService
 import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.AppIconThumbnail
 import com.example.ui.components.BackToTopButton
 import com.example.ui.components.SingleLineFitText
+import com.example.ui.components.StatusPill
+import com.example.ui.components.UnifiedSearchBar
 import com.example.ui.components.VerifyPasswordDialog
+import com.example.ui.components.activeRangeForField
+import com.example.ui.components.buildHighlightedText
+import com.example.ui.components.rememberSearchHighlightColors
 import com.example.ui.theme.VaultLockTheme
 import com.example.ui.widget.VaultLockWidgetUpdater
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class AllowedLauncherActivity : ComponentActivity() {
 
@@ -171,8 +198,11 @@ class AllowedLauncherActivity : ComponentActivity() {
           forcePreview = forcePreview,
           autoOpenDeactivateDialog = openDeactivatePrompt,
           onConsumedAutoDeactivate = { openDeactivatePrompt = false },
-          onLaunchPackage = { pkg, profileListId -> launchPackageCleanly(app, pkg, profileListId) },
+          onLaunchPackage = { pkg, profileListId, isPreview ->
+            launchPackageCleanly(app, pkg, profileListId, isPreview)
+          },
           onLaunchDialer = { launchDialerCleanly() },
+          onQuickDial = { number -> launchQuickDialNumber(number) },
           onDeactivatedAll = { finishAfterDeactivation() },
           onClose = { finish() },
         )
@@ -221,22 +251,107 @@ class AllowedLauncherActivity : ComponentActivity() {
     super.onDestroy()
   }
 
-  private fun launchPackageCleanly(app: VaultLockApp, packageName: String, profileListId: Long) {
-    val launchIntent = packageManager.getLaunchIntentForPackage(packageName) ?: return
-    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-    launchWithOptionalKeyguardDismiss(
-      intent = launchIntent,
-      targetPackage = packageName,
-      onLaunched = {
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-          app.repository.recordDrawerAppLaunch(profileListId, packageName)
+  private fun launchPackageCleanly(
+    app: VaultLockApp,
+    packageName: String,
+    profileListId: Long,
+    isPreviewMode: Boolean,
+  ) {
+    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+      val now = System.currentTimeMillis()
+      val prefs = app.repository.getPreferences()
+      val list = if (profileListId > 0L) app.repository.getAppListById(profileListId) else null
+      val dayKey = UsageBudgetEvaluator.budgetDayKey(now, prefs.dailyBudgetResetHour)
+      val usageRec = app.expansionStore.getDailyAppUsage(packageName, dayKey)
+
+      if (!isPreviewMode && list != null) {
+        val eval =
+          UsageBudgetEvaluator.evaluatePackageForList(
+            packageName = packageName,
+            list = list,
+            isPackageInList = true,
+            usageTodayMillis = usageRec?.usedMillis ?: 0L,
+            usageRecord = usageRec,
+            launchLimitsFeatureEnabled = prefs.dailyLaunchLimitsFeatureEnabled,
+            nowMillis = now,
+          )
+        if (eval.isBlockedNow) {
+          val reason =
+            if (eval.isLaunchLimitExceeded) {
+              "Daily launch limit reached (${eval.launchesToday}/${eval.launchLimit})"
+            } else {
+              "Daily time budget reached (${eval.usedMinutesToday}m / ${eval.budgetMinutes}m)"
+            }
+          withContext(Dispatchers.Main) {
+            runCatching {
+              startActivity(
+                Intent(this@AllowedLauncherActivity, BlockedAppActivity::class.java).apply {
+                  addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                  putExtra(BlockedAppActivity.EXTRA_BLOCKED_PACKAGE, packageName)
+                  putExtra(BlockedAppActivity.EXTRA_LIST_NAME, list.name)
+                  putExtra(BlockedAppActivity.EXTRA_REASON_SUBTITLE, reason)
+                }
+              )
+            }
+          }
+          return@launch
         }
-      },
-    )
+        if (eval.isPauseRequired || list.resolvedListMode() == AppListMode.PAUSE_TO_OPEN) {
+          if (eval.isPauseRequired) {
+            withContext(Dispatchers.Main) {
+              runCatching {
+                startActivity(
+                  Intent(this@AllowedLauncherActivity, PausePromptActivity::class.java).apply {
+                    addFlags(
+                      Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    )
+                    putExtra(PausePromptActivity.EXTRA_PACKAGE_NAME, packageName)
+                    putExtra(PausePromptActivity.EXTRA_LIST_ID, list.id)
+                  }
+                )
+              }
+            }
+            return@launch
+          }
+        }
+      }
+
+      val launchIntent = packageManager.getLaunchIntentForPackage(packageName) ?: return@launch
+      launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+      withContext(Dispatchers.Main) {
+        launchWithOptionalKeyguardDismiss(
+          intent = launchIntent,
+          targetPackage = packageName,
+          onLaunched = {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+              app.repository.recordDrawerAppLaunch(profileListId, packageName)
+              val prev =
+                app.expansionStore.getDailyAppUsage(packageName, dayKey)
+                  ?: DailyAppUsageEntity(packageName = packageName, dayKey = dayKey)
+              app.expansionStore.upsertDailyAppUsage(
+                prev.copy(launchCount = prev.launchCount + 1, lastLaunchEventMs = now)
+              )
+            }
+          },
+        )
+      }
+    }
   }
 
   private fun launchDialerCleanly() {
     val dialIntent = Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    launchWithOptionalKeyguardDismiss(intent = dialIntent, targetPackage = null)
+  }
+
+  private fun launchQuickDialNumber(phoneNumber: String) {
+    val cleaned = phoneNumber.trim()
+    if (cleaned.isEmpty()) return
+    val dialIntent =
+      Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(cleaned)}")).addFlags(
+        Intent.FLAG_ACTIVITY_NEW_TASK
+      )
     launchWithOptionalKeyguardDismiss(intent = dialIntent, targetPackage = null)
   }
 
@@ -325,6 +440,7 @@ class AllowedLauncherActivity : ComponentActivity() {
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AllowedDrawerContent(
   app: VaultLockApp,
@@ -332,12 +448,15 @@ private fun AllowedDrawerContent(
   forcePreview: Boolean,
   autoOpenDeactivateDialog: Boolean,
   onConsumedAutoDeactivate: () -> Unit,
-  onLaunchPackage: (String, Long) -> Unit,
+  onLaunchPackage: (String, Long, Boolean) -> Unit,
   onLaunchDialer: () -> Unit,
+  onQuickDial: (String) -> Unit,
   onDeactivatedAll: () -> Unit,
   onClose: () -> Unit,
 ) {
+  val context = LocalContext.current
   val scope = rememberCoroutineScope()
+  val partnerUnlockNonce = remember { UUID.randomUUID().toString() }
   var scopedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
   var activeState by remember { mutableStateOf(ActiveLockState()) }
   var isLoadingDrawerApps by remember { mutableStateOf(true) }
@@ -405,7 +524,14 @@ private fun AllowedDrawerContent(
       activeScheduleIds =
         schedules
           .asSequence()
-          .filter { LockEvaluator.isScheduleActiveAt(it, cal, prefs.allowExtendedLockDuration) }
+          .filter {
+            LockEvaluator.isScheduleActiveAt(
+              it,
+              cal,
+              prefs.allowExtendedLockDuration,
+              prefs.vacationPauseUntilMillis,
+            )
+          }
           .map { it.id }
           .toSet()
       val evaluated =
@@ -419,6 +545,7 @@ private fun AllowedDrawerContent(
           lockNowSelectedListId = prefs.lockNowAppListId,
           defaultAppListId = prefs.defaultAppListId,
           allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+          vacationPauseUntilMillis = prefs.vacationPauseUntilMillis,
         )
 
       val listsById = appLists.associateBy { it.id }
@@ -472,9 +599,21 @@ private fun AllowedDrawerContent(
     }
   }
 
-  LaunchedEffect(autoOpenDeactivateDialog, canPasswordDeactivate, activeState.isAnyLockActive) {
+  LaunchedEffect(
+    autoOpenDeactivateDialog,
+    canPasswordDeactivate,
+    activeState.isAnyLockActive,
+    activeState.isStrictNoCancel,
+  ) {
     if (autoOpenDeactivateDialog) {
-      if (canPasswordDeactivate && activeState.isAnyLockActive) {
+      if (activeState.isStrictNoCancel) {
+        Toast.makeText(
+          app,
+          "Strict No-Cancel is active until this lock finishes.",
+          Toast.LENGTH_LONG,
+        ).show()
+        onConsumedAutoDeactivate()
+      } else if (canPasswordDeactivate && activeState.isAnyLockActive) {
         deactivateError = null
         showDeactivateDialog = true
         onConsumedAutoDeactivate()
@@ -585,10 +724,13 @@ private fun AllowedDrawerContent(
       scopedApps.size > 6 &&
       activeFolder == null
 
+  val canShowExtendButtons = activeState.isLockNowActive && preferences.extendActiveLockEnabled
+  val canShowDeactivateOrStrictRow =
+    activeState.isAnyLockActive && (activeState.isStrictNoCancel || canPasswordDeactivate)
   val drawerPrefixCount =
-    (if (activeState.isLockNowActive) 1 else 0) +
+    (if (canShowExtendButtons) 1 else 0) +
       (if (allowEmergencyAndKeyboards) 1 else 0) +
-      (if (activeState.isAnyLockActive && canPasswordDeactivate) 1 else 0) +
+      (if (canShowDeactivateOrStrictRow) 1 else 0) +
       (if (preferences.floatingDrawerButtonEnabled && !activeState.isBlocklistMode && !isPreviewMode) 1 else 0)
 
   val drawerSearchables =
@@ -771,6 +913,12 @@ private fun AllowedDrawerContent(
           }
         }
 
+        DrawerHudHeaderStrip(
+          preferences = preferences,
+          activeState = activeState,
+          onQuickDial = onQuickDial,
+        )
+
         if (showDrawerSearchBar) {
           UnifiedSearchBar(
             query = searchQuery,
@@ -797,8 +945,8 @@ private fun AllowedDrawerContent(
             contentPadding = PaddingValues(bottom = 20.dp),
             modifier = Modifier.fillMaxSize(),
           ) {
-          // Quick Extend Lock actions while Lock Now is active
-          if (activeState.isLockNowActive) {
+          // Quick Extend Lock actions while Lock Now is active (#5)
+          if (canShowExtendButtons) {
             item(
               span = { GridItemSpan(maxLineSpan) },
               key = "drawer_extend_controls",
@@ -808,6 +956,15 @@ private fun AllowedDrawerContent(
                 first = { btnMod ->
                   FilledTonalButton(
                     onClick = {
+                      val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                      if (preferences.extendActiveLockRequireUnlocked && km?.isKeyguardLocked == true) {
+                        Toast.makeText(
+                          app,
+                          "Unlock your phone first before extending an active lock.",
+                          Toast.LENGTH_SHORT,
+                        ).show()
+                        return@FilledTonalButton
+                      }
                       scope.launch {
                         val maxCap =
                           if (preferences.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
@@ -840,6 +997,15 @@ private fun AllowedDrawerContent(
                 second = { btnMod ->
                   FilledTonalButton(
                     onClick = {
+                      val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                      if (preferences.extendActiveLockRequireUnlocked && km?.isKeyguardLocked == true) {
+                        Toast.makeText(
+                          app,
+                          "Unlock your phone first before extending an active lock.",
+                          Toast.LENGTH_SHORT,
+                        ).show()
+                        return@FilledTonalButton
+                      }
                       scope.launch {
                         val maxCap =
                           if (preferences.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
@@ -892,7 +1058,38 @@ private fun AllowedDrawerContent(
             }
           }
 
-          if (activeState.isAnyLockActive && canPasswordDeactivate) {
+          if (activeState.isAnyLockActive && activeState.isStrictNoCancel) {
+            item(
+              span = { GridItemSpan(maxLineSpan) },
+              key = "drawer_strict_no_cancel",
+              contentType = "drawer_control_block",
+            ) {
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth().testTag("drawer_strict_no_cancel_notice"),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Icon(
+                    Icons.Filled.Security,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Text(
+                    text = "Strict No-Cancel is active until this lock finishes.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                  )
+                }
+              }
+            }
+          } else if (activeState.isAnyLockActive && canPasswordDeactivate) {
             item(
               span = { GridItemSpan(maxLineSpan) },
               key = "drawer_deactivate_all",
@@ -1151,7 +1348,7 @@ private fun AllowedDrawerContent(
               ) { appInfo ->
                 DrawerAppTile(
                   appInfo = appInfo,
-                  onClick = { onLaunchPackage(appInfo.packageName, activeProfileListId) },
+                  onClick = { onLaunchPackage(appInfo.packageName, activeProfileListId, isPreviewMode) },
                   modifier = Modifier.animateItem(),
                 )
               }
@@ -1229,7 +1426,7 @@ private fun AllowedDrawerContent(
                           activeRange = activeRangeForField(activeDrawerMatch, itemKey, "label"),
                         ),
                       isActiveMatch = activeDrawerMatch?.itemKey == itemKey,
-                      onClick = { onLaunchPackage(topItem.app.packageName, activeProfileListId) },
+                      onClick = { onLaunchPackage(topItem.app.packageName, activeProfileListId, isPreviewMode) },
                       modifier = Modifier.animateItem(),
                     )
                   }
@@ -1322,7 +1519,7 @@ private fun AllowedDrawerContent(
                         activeRange = activeRangeForField(activeDrawerMatch, itemKey, "label"),
                       ),
                     isActiveMatch = activeDrawerMatch?.itemKey == itemKey,
-                    onLaunch = { onLaunchPackage(appInfo.packageName, activeProfileListId) },
+                    onLaunch = { onLaunchPackage(appInfo.packageName, activeProfileListId, isPreviewMode) },
                     modifier = Modifier.animateItem(),
                   )
                 }
@@ -1389,6 +1586,18 @@ private fun AllowedDrawerContent(
       isAccountabilityPassword = isAcc,
       errorMessage = deactivateError,
       isVerifying = isVerifying,
+      hasBoundNfc = preferences.hasAccountabilityNfcTag,
+      hasBoundQr = preferences.hasAccountabilityQrCode,
+      onVerifyPartnerToken = { token, isNfc, cb ->
+        scope.launch {
+          val err = app.expansionStore.verifyAccountabilityNfcOrQrWithCooldown(token, isNfc)
+          if (err != null) {
+            cb(err, null)
+          } else {
+            cb(null, "$partnerUnlockNonce:${if (isNfc) "NFC" else "QR"}:$token")
+          }
+        }
+      },
       onDismiss = {
         showDeactivateDialog = false
         deactivateError = null
@@ -1404,7 +1613,12 @@ private fun AllowedDrawerContent(
             freshSchedules
               .asSequence()
               .filter {
-                LockEvaluator.isScheduleActiveAt(it, freshCal, freshPrefs.allowExtendedLockDuration)
+                LockEvaluator.isScheduleActiveAt(
+                  it,
+                  freshCal,
+                  freshPrefs.allowExtendedLockDuration,
+                  freshPrefs.vacationPauseUntilMillis,
+                )
               }
               .map { it.id }
               .toSet()
@@ -1416,8 +1630,22 @@ private fun AllowedDrawerContent(
             )
           val verifyError: String? =
             when (freshKind) {
-              RequiredPasswordKind.ACCOUNTABILITY ->
-                app.repository.verifyAccountabilityPasswordWithCooldown(candidate)
+              RequiredPasswordKind.ACCOUNTABILITY -> {
+                val prefix = "$partnerUnlockNonce:"
+                if (candidate.startsWith(prefix)) {
+                  val rest = candidate.removePrefix(prefix)
+                  val sep = rest.indexOf(':')
+                  if (sep > 0) {
+                    val isNfc = rest.substring(0, sep) == "NFC"
+                    val token = rest.substring(sep + 1)
+                    app.expansionStore.verifyAccountabilityNfcOrQrWithCooldown(token, isNfc)
+                  } else {
+                    app.repository.verifyAccountabilityPasswordWithCooldown(candidate)
+                  }
+                } else {
+                  app.repository.verifyAccountabilityPasswordWithCooldown(candidate)
+                }
+              }
               RequiredPasswordKind.DEACTIVATION -> {
                 if (app.repository.verifyDeactivationPassword(candidate)) null
                 else "Incorrect deactivation password."
@@ -1445,11 +1673,18 @@ private fun AllowedDrawerContent(
             schedules = result.remainingEnabledSchedules,
             lockAtScheduleStart = preferences.lockAtScheduleStart,
             allowExtendedLockDuration = preferences.allowExtendedLockDuration,
+            vacationPauseUntilMillis = freshPrefs.vacationPauseUntilMillis,
           )
           ScreenLockController.syncKeyguardBiometricRestriction(
             context = app,
             lockActive = false,
             disableFaceUnlock = preferences.disableFaceUnlockWhileLocked,
+          )
+          NotificationMuteController.syncOnStateChange(
+            context = app,
+            activeState = ActiveLockState(),
+            prefs = freshPrefs,
+            nowMillis = System.currentTimeMillis(),
           )
           LockSessionForegroundService.stop(app)
           VaultLockAccessibilityService.requestFloatingButtonSync()
@@ -1461,6 +1696,223 @@ private fun AllowedDrawerContent(
         }
       },
     )
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DrawerHudHeaderStrip(
+  preferences: VaultLockPreferences,
+  activeState: ActiveLockState,
+  onQuickDial: (String) -> Unit,
+) {
+  val context = LocalContext.current
+  val hasCameraFlash =
+    remember(context) {
+      context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)
+    }
+  val pinnedNumbers =
+    remember(preferences.drawerPinnedDialNumbers) {
+      preferences.drawerPinnedDialNumbers
+        .split(',', '\n', ';')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .take(5)
+    }
+  val showCountdownChip = preferences.drawerShowCountdown && activeState.isAnyLockActive
+  val showTorch = preferences.drawerShowTorchToggle && hasCameraFlash
+  val showClockBattery = preferences.drawerShowClockBattery
+
+  if (!showClockBattery && !showCountdownChip && !showTorch && pinnedNumbers.isEmpty()) {
+    return
+  }
+
+  val is24Hour = resolveIs24Hour(context, preferences.timeFormatPreference)
+  val clockAndBattery by
+    produceState(
+      initialValue = "" to 0,
+      key1 = showClockBattery,
+      key2 = is24Hour,
+    ) {
+      if (!showClockBattery) return@produceState
+      val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+      val fmt = SimpleDateFormat(if (is24Hour) "HH:mm" else "h:mm a", Locale.getDefault())
+      while (isActive) {
+        val timeText = fmt.format(Date())
+        val bmPct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+        val pct =
+          if (bmPct in 0..100) {
+            bmPct
+          } else {
+            val sticky = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val lvl = sticky?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = sticky?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+            if (lvl >= 0 && scale > 0) ((lvl * 100f) / scale).toInt().coerceIn(0, 100) else 0
+          }
+        value = timeText to pct
+        delay(15_000L)
+      }
+    }
+
+  val liveRemainingMillis by
+    produceState(
+      initialValue = 0L,
+      key1 = showCountdownChip,
+      key2 = activeState,
+      key3 = preferences.allowExtendedLockDuration,
+    ) {
+      if (!showCountdownChip) return@produceState
+      while (isActive) {
+        val now = System.currentTimeMillis()
+        val rem =
+          when {
+            activeState.isLockNowActive -> (activeState.lockNowEndTimeMillis - now).coerceAtLeast(0L)
+            activeState.activeSchedule != null ->
+              LockEvaluator.computeActiveScheduleRemainingMillis(
+                schedule = activeState.activeSchedule!!,
+                nowMillis = now,
+                allowExtendedLockDuration = preferences.allowExtendedLockDuration,
+                vacationPauseUntilMillis = preferences.vacationPauseUntilMillis,
+              )
+            else -> 0L
+          }
+        value = rem
+        if (rem == 0L) break
+        delay(1000L)
+      }
+    }
+
+  var torchEnabled by remember { mutableStateOf(false) }
+  val cameraManager =
+    remember(context, showTorch) {
+      if (showTorch) context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager else null
+    }
+  val flashCameraId =
+    remember(cameraManager) {
+      runCatching {
+        cameraManager?.cameraIdList?.firstOrNull { id ->
+          cameraManager.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) ==
+            true
+        }
+      }.getOrNull()
+    }
+  DisposableEffect(flashCameraId, cameraManager) {
+    onDispose {
+      if (torchEnabled && flashCameraId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        runCatching { cameraManager?.setTorchMode(flashCameraId, false) }
+      }
+    }
+  }
+
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color = MaterialTheme.colorScheme.surfaceContainer,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    modifier = Modifier.fillMaxWidth().testTag("drawer_hud_strip"),
+  ) {
+    FlowRow(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      if (showClockBattery && clockAndBattery.first.isNotEmpty()) {
+        StatusPill(
+          text =
+            if (clockAndBattery.second > 0) "${clockAndBattery.first} • ${clockAndBattery.second}%"
+            else clockAndBattery.first,
+          containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+          contentColor = MaterialTheme.colorScheme.onSurface,
+        )
+      }
+      if (showCountdownChip && liveRemainingMillis > 0L) {
+        StatusPill(
+          text =
+            if (activeState.isStrictNoCancel) "${formatRemainingMillis(liveRemainingMillis)} • STRICT"
+            else "${formatRemainingMillis(liveRemainingMillis)} left",
+          containerColor = MaterialTheme.colorScheme.primaryContainer,
+          contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+      }
+      if (showTorch && flashCameraId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        Surface(
+          onClick = {
+            val next = !torchEnabled
+            val ok =
+              runCatching {
+                cameraManager?.setTorchMode(flashCameraId, next)
+                true
+              }.getOrDefault(false)
+            if (ok) {
+              torchEnabled = next
+            } else {
+              Toast.makeText(context, "Unable to toggle flashlight", Toast.LENGTH_SHORT).show()
+            }
+          },
+          shape = RoundedCornerShape(999.dp),
+          color =
+            if (torchEnabled) MaterialTheme.colorScheme.tertiaryContainer
+            else MaterialTheme.colorScheme.surfaceContainerHigh,
+          border =
+            BorderStroke(
+              1.dp,
+              if (torchEnabled) MaterialTheme.colorScheme.tertiary
+              else MaterialTheme.colorScheme.outlineVariant,
+            ),
+          modifier = Modifier.testTag("drawer_hud_torch_button"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Icon(
+              imageVector =
+                if (torchEnabled) Icons.Filled.FlashlightOn else Icons.Filled.FlashlightOff,
+              contentDescription = if (torchEnabled) "Turn flashlight off" else "Turn flashlight on",
+              tint =
+                if (torchEnabled) MaterialTheme.colorScheme.onTertiaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(15.dp),
+            )
+            Text(
+              text = if (torchEnabled) "Flashlight On" else "Flashlight",
+              style = MaterialTheme.typography.labelMedium,
+              color =
+                if (torchEnabled) MaterialTheme.colorScheme.onTertiaryContainer
+                else MaterialTheme.colorScheme.onSurface,
+            )
+          }
+        }
+      }
+      pinnedNumbers.forEachIndexed { idx, number ->
+        Surface(
+          onClick = { onQuickDial(number) },
+          shape = RoundedCornerShape(999.dp),
+          color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+          modifier = Modifier.testTag("drawer_quick_dial_$idx"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Call,
+              contentDescription = "Dial $number",
+              tint = MaterialTheme.colorScheme.onSecondaryContainer,
+              modifier = Modifier.size(14.dp),
+            )
+            Text(
+              text = number,
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+          }
+        }
+      }
+    }
   }
 }
 

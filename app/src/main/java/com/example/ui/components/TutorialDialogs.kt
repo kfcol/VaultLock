@@ -93,65 +93,65 @@ private val TUTORIAL_STEPS =
     ),
     TutorialStep(
       icon = Icons.AutoMirrored.Filled.FormatListBulleted,
-      title = "Allowlists & Blocklists",
-      summary = "Build reusable app lists once and star your favorite as Default.",
+      title = "Allowlists, Blocklists & Budgets",
+      summary = "Build reusable app lists with optional budgets, Pause-to-Open & color tags.",
       points =
         listOf(
-          TutorialPoint("Allowlist Mode", "Strict lockout: only switched-on apps stay usable via your Allowed Drawer."),
-          TutorialPoint("Blocklist Mode", "Normal phone use except switched-on apps, which close silently with a Home exit or Fullscreen Popup."),
-          TutorialPoint("Fast Picker Tools", "Use pinned search with highlighted match arrows, Most Used / A–Z sort, and inline Edit Drawer Layout."),
+          TutorialPoint("Allowlist & Blocklist", "Choose strict lockouts, specific app blocking, or calming Pause-to-Open delays with optional daily budgets."),
+          TutorialPoint("Flexible Actions", "Default locks the phone screen outside allowed apps, or choose Drawer-redirect / Locked Popup + Drawer in Preferences."),
+          TutorialPoint("Fast Picker & Organize", "Search with highlighted match arrows, sort by Most Used / A–Z, and hold cards to reorder or multi-select delete."),
         ),
     ),
     TutorialStep(
       icon = Icons.Filled.Lock,
-      title = "Quick Lock & Navigation",
-      summary = "Start instant focus locks anytime and glide through the app.",
+      title = "Quick Lock, Presets & Widgets",
+      summary = "Start instant focus locks with Focus Presets, Strict No-Cancel & 5 widgets.",
       points =
         listOf(
-          TutorialPoint("Lock Now & Multi-Day", "Pick a list and duration up to 24 hours—or up to 30 days with Extended Lock Duration enabled."),
+          TutorialPoint("Strict No-Cancel & Extend", "Enable Strict No-Cancel for unbreakable commitment locks, or extend normal sessions while unlocked."),
           TutorialPoint("Swipe or Jump", "Swipe sideways between the 5 main tabs, or tap any bottom bar button to jump immediately."),
-          TutorialPoint("Widgets & Quick Tile", "Launch locks from configurable home screen widgets or the Android Quick Settings tile."),
+          TutorialPoint("Widgets & Quick Tile", "Launch locks from 5 configurable home screen widgets or the Android Quick Settings tile."),
         ),
     ),
     TutorialStep(
       icon = Icons.Filled.Schedule,
-      title = "Recurring Schedules",
-      summary = "Automate daily, weekday, or overnight focus windows.",
+      title = "Schedules, Filters & Contexts",
+      summary = "Automate recurring windows, Vacation Pause, web filters & smart triggers.",
       points =
         listOf(
-          TutorialPoint("Per-Schedule Lists", "Attach an existing Allowlist/Blocklist or create one inline, with optional pre-schedule reminders."),
-          TutorialPoint("Seamless Handover", "Overlapping Lock Now sessions hand over smoothly to active schedules and survive device reboots."),
-          TutorialPoint("Active Safeguards", "Running schedules wait until you leave Allagí (optional) and must be turned off before deleting."),
+          TutorialPoint("Smart Schedules", "Attach lists, enable exact pre-schedule reminders, Skip Next occurrence, or Vacation Pause anytime."),
+          TutorialPoint("Filters & Contexts", "Block Shorts/Reels & domains offline, or auto-lock via Wi-Fi, GPS geofences, NFC, QR & charging."),
+          TutorialPoint("Safeguards & Reorder", "Hold schedule cards to drag into custom order or multi-select delete; active schedules must be turned off first."),
         ),
     ),
     TutorialStep(
       icon = Icons.Filled.ViewList,
-      title = "Allowed Apps Drawer",
+      title = "Allowed Apps Drawer & HUD",
       summary = "Open only your approved apps during strict Allowlist locks.",
       points =
         listOf(
           TutorialPoint("Notification & Floating Button", "Always reachable from your lock notification—plus an optional draggable Floating Button in Cosmetics."),
-          TutorialPoint("Folders & Hidden Items", "Customize per-list folders, hide rarely used utility apps, sort, and search with match highlighting."),
+          TutorialPoint("Folders, Clock & Speed Dial", "Customize per-list folders, hide utility apps, and toggle clock, battery, flashlight & speed-dial contacts."),
         ),
     ),
     TutorialStep(
       icon = Icons.Filled.QueryStats,
-      title = "Stats & Screen Time",
-      summary = "Track focus streaks, blocked taps, and reclaimed screen time.",
+      title = "Stats, Heat Map & Records",
+      summary = "Track focus streaks, 12-week heat map, personal bests & screen time.",
       points =
         listOf(
-          TutorialPoint("Persistent Filters", "Your chosen Today / 7d / 30d window and clickable 7d / 14d lock chart stay saved across restarts."),
+          TutorialPoint("Clean Dashboard + Details", "Tap View Heat Map & Records on demand to view your 12-week activity grid and personal milestones."),
           TutorialPoint("Tracked Apps Filter", "All apps (including Allagí) count by default—switch off any app to exclude it from your donut chart."),
         ),
     ),
     TutorialStep(
       icon = Icons.Filled.Palette,
-      title = "Security, Themes & App Wiki",
-      summary = "Harden active locks, personalize Allagí, and explore the full guide.",
+      title = "Preferences, Accountability & Wiki",
+      summary = "Personalize Allagí, harden active locks, and explore the full guide.",
       points =
         listOf(
-          TutorialPoint("Passwords & Accountability Lock", "Add a Deactivation Password, or enable strict Accountability Lock (App vs. Schedule modes, salted PBKDF2 hash & custom cooldowns up to 24h)."),
-          TutorialPoint("Themes, Icons & Backups", "Pick from 6 themes (plus Custom 5-slot palettes), match your home screen icon from 22 adaptive icons, inspect the Lock Event Log, and export JSON backups."),
+          TutorialPoint("Passwords & Partner NFC/QR", "Set a Deactivation Password or Accountability Lock (with bindable NFC chips & QR keys, notification snoozing & tamper audit)."),
+          TutorialPoint("Preferences, Cosmetics & Backups", "Use Settings → Preferences for convenience toggles, Cosmetics for 6 themes & 22 custom icons, plus CSV logs & JSON backups."),
           TutorialPoint("Built-In App Wiki", "Need deeper steps later? Open the searchable App Wiki anytime in Settings or Device Setup—with clickable links straight to every setting."),
         ),
     ),
@@ -474,7 +474,7 @@ fun InitialLockSettingsDialog(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text(
-          text = "Review and adjust your lock behavior settings below. You can change any of these anytime in Settings → Advanced Settings.",
+          text = "Review and adjust your lock behavior settings below. You can change any of these anytime in Settings → Preferences or Advanced Settings.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

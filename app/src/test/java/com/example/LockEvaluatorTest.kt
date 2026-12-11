@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.data.AllowlistEnforcementAction
 import com.example.data.AllowlistScope
 import com.example.data.AppFilterMode
 import com.example.data.AppListEntity
@@ -546,15 +547,17 @@ class LockEvaluatorTest {
   @Test
   fun changelogCatalogIncludesLatestVersionAndDefaultsMatchRequirements() {
     val entries = com.example.domain.ChangelogCatalog.entries
-    assertEquals(23, entries.size)
+    assertEquals(25, entries.size)
     assertEquals(entries.size, entries.map { it.versionLabel }.toSet().size)
     assertTrue(entries.all { it.versionLabel.matches(Regex("v\\d+\\.\\d+\\.\\d+")) })
     assertTrue(entries.all { it.dateLabel.isNotBlank() && it.highlights.isNotEmpty() })
 
     val latest = entries.first()
-    assertEquals("v2.2.0", latest.versionLabel)
+    assertEquals("v2.4.0", latest.versionLabel)
     assertTrue(latest.isLatest)
     assertEquals(1, entries.count { it.isLatest })
+    assertTrue(entries.any { it.versionLabel == "v2.3.0" && !it.isLatest })
+    assertTrue(entries.any { it.versionLabel == "v2.2.0" && !it.isLatest })
     assertTrue(entries.any { it.versionLabel == "v2.1.0" && !it.isLatest })
     assertTrue(entries.any { it.versionLabel == "v2.0.0" && !it.isLatest })
     assertTrue(entries.any { it.versionLabel == "v1.13.0" && !it.isLatest })
@@ -593,6 +596,14 @@ class LockEvaluatorTest {
     assertEquals(7, defaultPrefs.statsChartDays)
     assertFalse(defaultPrefs.themedAppIconEnabled)
     assertEquals(null, defaultPrefs.customAppIconKey)
+    assertTrue(defaultPrefs.extendActiveLockEnabled)
+    assertTrue(defaultPrefs.extendActiveLockRequireUnlocked)
+    assertTrue(defaultPrefs.strictNoCancelFeatureEnabled)
+    assertFalse(defaultPrefs.dailyLaunchLimitsFeatureEnabled)
+    assertFalse(defaultPrefs.autoBlockNewInstallsEnabled)
+    assertFalse(defaultPrefs.appOpenBiometricLockEnabled)
+    assertEquals(10, defaultPrefs.lockEventLogLimit)
+    assertEquals(AllowlistEnforcementAction.LOCK_SCREEN, defaultPrefs.allowlistEnforcementAction)
     assertEquals(
       com.example.data.BlocklistBlockAction.FULLSCREEN_POPUP,
       com.example.data.BlocklistBlockAction.fromStorageKey(null),
@@ -747,5 +758,87 @@ class LockEvaluatorTest {
     assertFalse(afterLockNowExpires.isBlocklistMode)
     assertTrue(afterLockNowExpires.isScreenLockModeActive)
     assertEquals(10L, afterLockNowExpires.activeListId)
+  }
+
+  @Test
+  fun vacationPauseDateBoundsSkipNextAndStrictActionOverrideWorkAccurately() {
+    val satDay = calendarAt(2026, Calendar.NOVEMBER, 14, 14, 0)
+    val satEpochDay = LockEvaluator.epochDayForMillis(satDay.timeInMillis, satDay.timeZone)
+    val bounded =
+      ScheduleEntity(
+        id = 71L,
+        label = "Exam Prep",
+        daysMask = Weekday.ALL_DAYS_MASK,
+        startMinutes = 9 * 60,
+        endMinutes = 17 * 60,
+        enabled = true,
+        startDateEpochDay = satEpochDay,
+        endDateEpochDay = satEpochDay + 1L,
+        allowlistActionOverride = AllowlistEnforcementAction.OPEN_DRAWER.storageKey,
+      )
+
+    // Before start date -> inactive; on start date -> active; 2 days later -> inactive
+    assertFalse(
+      LockEvaluator.isScheduleActiveAt(bounded, calendarAt(2026, Calendar.NOVEMBER, 13, 14, 0))
+    )
+    assertTrue(LockEvaluator.isScheduleActiveAt(bounded, satDay))
+    assertFalse(
+      LockEvaluator.isScheduleActiveAt(bounded, calendarAt(2026, Calendar.NOVEMBER, 16, 14, 0))
+    )
+
+    // Vacation pause suppresses schedule while active, resumes after pause expires
+    assertFalse(
+      LockEvaluator.isScheduleActiveAt(
+        bounded,
+        satDay,
+        vacationPauseUntilMillis = satDay.timeInMillis + 60_000L,
+      )
+    )
+    assertTrue(
+      LockEvaluator.isScheduleActiveAt(
+        bounded,
+        satDay,
+        vacationPauseUntilMillis = satDay.timeInMillis - 60_000L,
+      )
+    )
+
+    // Skip Next Occurrence suppresses Saturday 9:00..17:00 window when skipUntilMillis covers Sat 17:00
+    val skippedSchedule =
+      bounded.copy(skipUntilMillis = calendarAt(2026, Calendar.NOVEMBER, 14, 17, 0).timeInMillis)
+    assertFalse(LockEvaluator.isScheduleActiveAt(skippedSchedule, satDay))
+    assertTrue(
+      LockEvaluator.isScheduleActiveAt(skippedSchedule, calendarAt(2026, Calendar.NOVEMBER, 15, 10, 0))
+    )
+
+    // Resolved allowlist action uses schedule override when set, otherwise global default
+    val strictSession =
+      LockSessionEntity(
+        endTimeMillis = satDay.timeInMillis + 30 * 60_000L,
+        startedAtMillis = satDay.timeInMillis,
+        durationMinutes = 30,
+        isStrictNoCancel = true,
+      )
+    val stateWithLockNow =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = strictSession,
+        schedules = listOf(bounded),
+        nowMillis = satDay.timeInMillis,
+      )
+    assertTrue(stateWithLockNow.isStrictNoCancel)
+    assertEquals(
+      AllowlistEnforcementAction.OPEN_DRAWER,
+      stateWithLockNow.resolvedAllowlistAction(AllowlistEnforcementAction.LOCK_SCREEN),
+    )
+
+    val stateWithoutOverride =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = strictSession,
+        schedules = listOf(bounded.copy(allowlistActionOverride = null)),
+        nowMillis = satDay.timeInMillis,
+      )
+    assertEquals(
+      AllowlistEnforcementAction.LOCKED_POPUP_AND_DRAWER,
+      stateWithoutOverride.resolvedAllowlistAction(AllowlistEnforcementAction.LOCKED_POPUP_AND_DRAWER),
+    )
   }
 }

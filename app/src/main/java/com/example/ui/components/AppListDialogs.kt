@@ -1,7 +1,11 @@
 package com.example.ui.components
 
+import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.os.Build
 import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -35,8 +39,13 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -51,7 +60,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -73,13 +81,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.example.domain.SearchMatchEngine
-import kotlinx.coroutines.delay
 import com.example.data.AllowlistScope
 import com.example.data.AppListEntity
+import com.example.data.AppListMode
+import com.example.data.BudgetExceededAction
 import com.example.data.DrawerAppConfigEntity
 import com.example.data.InstalledAppInfo
+import com.example.domain.SearchMatchEngine
 import com.example.domain.formatDurationCompact
+import com.example.domain.formatMinutesAsTime
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val SETTINGS_GUARD_PACKAGES =
@@ -122,6 +133,82 @@ private fun formatAppUsageLabel(usageMillis: Long, launchCount: Int): String? =
     else -> null
   }
 
+data class AppListEditorResult(
+  val name: String,
+  val isBlocklistMode: Boolean,
+  val selectedPackages: Set<String>,
+  val setAsDefault: Boolean,
+  val listMode: AppListMode,
+  val dailyBudgetMinutes: Int,
+  val budgetAction: BudgetExceededAction,
+  val dailyLaunchLimit: Int,
+  val maxMinutesPerLaunch: Int,
+  val pauseBeforeOpenSeconds: Int,
+  val pauseDurationChoices: String,
+  val pauseCustomMessage: String,
+  val colorTagKey: String?,
+  val iconTagKey: String?,
+)
+
+enum class SmartAppCategory(val label: String) {
+  ALL("All"),
+  SOCIAL("Social"),
+  VIDEO("Video"),
+  GAMES("Games"),
+  BROWSERS("Browsers"),
+  SHOPPING("Shopping"),
+}
+
+private val SOCIAL_TOKENS = listOf(
+  "instagram", "facebook", "katana", "orca", "whatsapp", "snapchat", "twitter", "x.",
+  "reddit", "threads", "barcelona", "discord", "telegram", "signal", "pinterest", "linkedin",
+  "tiktok", "musically", "tumblr", "wechat", "line.", "viber", "messenger", "bluesky",
+)
+
+private val VIDEO_TOKENS = listOf(
+  "youtube", "netflix", "twitch", "hulu", "disney", "primevideo", "avod", "max.", "hbo",
+  "peacock", "vimeo", "crunchyroll", "plex", "spotify", "pandora", "reels", "shorts",
+)
+
+private val BROWSER_TOKENS = listOf(
+  "chrome", "firefox", "mozilla", "browser", "opera", "brave", "duckduckgo", "edge",
+  "emmx", "vivaldi", "kiwi", "samsung.android.app.sbrowser", "arc.", "torbrowser",
+)
+
+private val SHOPPING_TOKENS = listOf(
+  "amazon", "mShop", "ebay", "walmart", "target", "etsy", "shein", "temu", "aliexpress",
+  "bestbuy", "costco", "shopify", "shop", "poshmark", "mercari", "instacart", "doordash",
+  "ubereats",
+)
+
+private val GAME_TOKENS = listOf(
+  "game", "roblox", "minecraft", "supercell", "clash", "brawlstars", "pubg", "fortnite",
+  "genshin", "candycrush", "king.", "niantic", "pokemon", "chess", "zynga", "ea.",
+  "gameloft", "unity", "riotgames",
+)
+
+private fun resolveSmartCategory(context: Context, packageName: String, label: String): Set<SmartAppCategory> {
+  val hay = "${packageName.lowercase()} ${label.lowercase()}"
+  val result = HashSet<SmartAppCategory>(3)
+  if (SOCIAL_TOKENS.any { hay.contains(it) }) result.add(SmartAppCategory.SOCIAL)
+  if (VIDEO_TOKENS.any { hay.contains(it) }) result.add(SmartAppCategory.VIDEO)
+  if (BROWSER_TOKENS.any { hay.contains(it) }) result.add(SmartAppCategory.BROWSERS)
+  if (SHOPPING_TOKENS.any { hay.contains(it) }) result.add(SmartAppCategory.SHOPPING)
+  if (GAME_TOKENS.any { hay.contains(it) }) result.add(SmartAppCategory.GAMES)
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    runCatching {
+      val info = context.packageManager.getApplicationInfo(packageName, 0)
+      when (info.category) {
+        ApplicationInfo.CATEGORY_SOCIAL -> result.add(SmartAppCategory.SOCIAL)
+        ApplicationInfo.CATEGORY_VIDEO, ApplicationInfo.CATEGORY_AUDIO ->
+          result.add(SmartAppCategory.VIDEO)
+        ApplicationInfo.CATEGORY_GAME -> result.add(SmartAppCategory.GAMES)
+      }
+    }
+  }
+  return result
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppListEditorDialog(
@@ -136,6 +223,8 @@ fun AppListEditorDialog(
   usageMillisByPackage: Map<String, Long> = emptyMap(),
   drawerAppConfigs: Map<String, DrawerAppConfigEntity> = emptyMap(),
   hasUsageAccess: Boolean = false,
+  dailyLaunchLimitsFeatureEnabled: Boolean = false,
+  dailyBudgetResetHour: Int = 0,
   onEditDrawerLayout: ((Long) -> Unit)? = null,
   onCreateAndEditDrawerLayout: ((
     name: String,
@@ -144,6 +233,7 @@ fun AppListEditorDialog(
     setAsDefault: Boolean,
   ) -> Unit)? = null,
   onDismiss: () -> Unit,
+  onSaveExtended: ((AppListEditorResult) -> Unit)? = null,
   onSave: (
     name: String,
     isBlocklistMode: Boolean,
@@ -153,9 +243,44 @@ fun AppListEditorDialog(
 ) {
   val context = LocalContext.current
   var name by remember(initialList?.id) { mutableStateOf(initialList?.name ?: "") }
-  var isBlocklistMode by remember(initialList?.id) {
-    mutableStateOf(initialList?.isBlocklistMode ?: false)
+  var listMode by remember(initialList?.id) {
+    mutableStateOf(initialList?.resolvedListMode() ?: AppListMode.ALLOWLIST)
   }
+  val isBlocklistMode = listMode == AppListMode.BLOCKLIST
+  val isPauseMode = listMode == AppListMode.PAUSE_TO_OPEN
+  var dailyBudgetMinutes by remember(initialList?.id) {
+    mutableIntStateOf((initialList?.dailyBudgetMinutes ?: 0).coerceIn(0, 720))
+  }
+  var budgetAction by remember(initialList?.id) {
+    mutableStateOf(initialList?.resolvedBudgetAction() ?: BudgetExceededAction.BLOCKLIST)
+  }
+  var dailyLaunchLimit by remember(initialList?.id) {
+    mutableIntStateOf((initialList?.dailyLaunchLimit ?: 0).coerceIn(0, 200))
+  }
+  var maxMinutesPerLaunch by remember(initialList?.id) {
+    mutableIntStateOf((initialList?.maxMinutesPerLaunch ?: 0).coerceIn(0, 240))
+  }
+  var pauseBeforeOpenSeconds by remember(initialList?.id) {
+    mutableIntStateOf((initialList?.pauseBeforeOpenSeconds ?: 10).coerceIn(3, 60))
+  }
+  var pauseDurationChoices by remember(initialList?.id) {
+    mutableStateOf(initialList?.pauseDurationChoices?.ifBlank { "2,5,10,15" } ?: "2,5,10,15")
+  }
+  var pauseCustomMessage by remember(initialList?.id) {
+    mutableStateOf(initialList?.pauseCustomMessage ?: "")
+  }
+  var colorTagKey by remember(initialList?.id) { mutableStateOf(initialList?.colorTagKey) }
+  var iconTagKey by remember(initialList?.id) { mutableStateOf(initialList?.iconTagKey) }
+  var showRulesAndTags by remember(initialList?.id) {
+    mutableStateOf(
+      (initialList?.dailyBudgetMinutes ?: 0) > 0 ||
+        (initialList?.dailyLaunchLimit ?: 0) > 0 ||
+        (initialList?.maxMinutesPerLaunch ?: 0) > 0 ||
+        initialList?.colorTagKey != null ||
+        initialList?.iconTagKey != null
+    )
+  }
+
   var setAsDefault by remember(initialList?.id, isInitiallyDefault, isFirstListEver) {
     mutableStateOf(if (initialList == null) isFirstListEver else isInitiallyDefault)
   }
@@ -165,14 +290,26 @@ fun AppListEditorDialog(
   var searchQuery by remember { mutableStateOf("") }
   var showSystemApps by remember { mutableStateOf(false) }
   var showSelectedOnly by remember { mutableStateOf(false) }
+  var selectedCategory by remember { mutableStateOf(SmartAppCategory.ALL) }
   var sortMode by remember { mutableStateOf(AppListSortMode.ALPHABETICAL) }
   var showListTypesHelp by remember { mutableStateOf(false) }
 
+  val categoryMap = remember(installedApps) {
+    installedApps.associate { app ->
+      app.packageName to resolveSmartCategory(context, app.packageName, app.label)
+    }
+  }
+
+  val tagColor = resolveCardTagColor(colorTagKey)
+  val modeAccentColor =
+    when (listMode) {
+      AppListMode.BLOCKLIST -> MaterialTheme.colorScheme.error
+      AppListMode.PAUSE_TO_OPEN -> MaterialTheme.colorScheme.tertiary
+      AppListMode.ALLOWLIST -> MaterialTheme.colorScheme.secondary
+    }
   val accentColor by
     animateColorAsState(
-      targetValue =
-        if (isBlocklistMode) MaterialTheme.colorScheme.error
-        else MaterialTheme.colorScheme.secondary,
+      targetValue = tagColor ?: modeAccentColor,
       animationSpec = tween(220),
       label = "list_editor_accent",
     )
@@ -185,6 +322,7 @@ fun AppListEditorDialog(
       searchTokens,
       showSystemApps,
       showSelectedOnly,
+      selectedCategory,
       selectedPackages,
       sortMode,
       usageMillisByPackage,
@@ -194,13 +332,16 @@ fun AppListEditorDialog(
         installedApps.filter { app ->
           val matchesSystem = showSystemApps || !app.isSystemApp
           val matchesSelected = !showSelectedOnly || selectedPackages.contains(app.packageName)
+          val matchesCat =
+            selectedCategory == SmartAppCategory.ALL ||
+              (categoryMap[app.packageName]?.contains(selectedCategory) == true)
           val matchesQuery =
             searchTokens.isEmpty() ||
               run {
                 val haystack = "${app.label} ${app.packageName}".lowercase()
                 searchTokens.all { haystack.contains(it) }
               }
-          matchesSystem && matchesSelected && matchesQuery
+          matchesSystem && matchesSelected && matchesCat && matchesQuery
         }
       sortAppsForListEditor(
         apps = matching,
@@ -211,7 +352,7 @@ fun AppListEditorDialog(
     }
 
   val canEditDrawerLayout =
-    !isBlocklistMode &&
+    listMode == AppListMode.ALLOWLIST &&
       ((initialList != null && onEditDrawerLayout != null) ||
         (initialList == null && onCreateAndEditDrawerLayout != null))
 
@@ -221,7 +362,7 @@ fun AppListEditorDialog(
       searchQuery,
       guardAndroidSettings,
       alwaysAllowedPackages,
-      isBlocklistMode,
+      listMode,
       selectedPackages,
       sortMode,
     ) {
@@ -232,11 +373,11 @@ fun AppListEditorDialog(
         itemFields = { app ->
           val isAlwaysAllowed = alwaysAllowedPackages.contains(app.packageName)
           val isChecked =
-            if (isBlocklistMode) !isAlwaysAllowed && selectedPackages.contains(app.packageName)
+            if (isBlocklistMode || isPauseMode) !isAlwaysAllowed && selectedPackages.contains(app.packageName)
             else isAlwaysAllowed || selectedPackages.contains(app.packageName)
           val isSettingsGuarded =
             guardAndroidSettings && SETTINGS_GUARD_PACKAGES.contains(app.packageName)
-          val showsPackageName = !isSettingsGuarded && !isAlwaysAllowed && !(isBlocklistMode && isChecked)
+          val showsPackageName = !isSettingsGuarded && !isAlwaysAllowed && !((isBlocklistMode || isPauseMode) && isChecked)
           buildList {
             add("label" to app.label)
             if (showsPackageName) {
@@ -249,8 +390,8 @@ fun AppListEditorDialog(
     }
 
   val effectiveSelectedCount =
-    remember(selectedPackages, alwaysAllowedPackages, isBlocklistMode) {
-      if (isBlocklistMode) {
+    remember(selectedPackages, alwaysAllowedPackages, isBlocklistMode, isPauseMode) {
+      if (isBlocklistMode || isPauseMode) {
         selectedPackages.count { !alwaysAllowedPackages.contains(it) }
       } else {
         selectedPackages.size
@@ -285,8 +426,14 @@ fun AppListEditorDialog(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.weight(1f),
           ) {
+            val modeIcon =
+              when (listMode) {
+                AppListMode.BLOCKLIST -> Icons.Filled.Block
+                AppListMode.PAUSE_TO_OPEN -> Icons.Filled.HourglassTop
+                AppListMode.ALLOWLIST -> Icons.Filled.CheckCircle
+              }
             Icon(
-              imageVector = if (isBlocklistMode) Icons.Filled.Block else Icons.Filled.CheckCircle,
+              imageVector = resolveCardTagIcon(iconTagKey) ?: modeIcon,
               contentDescription = null,
               tint = accentColor,
             )
@@ -298,8 +445,11 @@ fun AppListEditorDialog(
               )
               Text(
                 text =
-                  if (isBlocklistMode) "$effectiveSelectedCount blocked"
-                  else "$effectiveSelectedCount allowed",
+                  when (listMode) {
+                    AppListMode.BLOCKLIST -> "$effectiveSelectedCount blocked"
+                    AppListMode.PAUSE_TO_OPEN -> "$effectiveSelectedCount pause-prompted"
+                    AppListMode.ALLOWLIST -> "$effectiveSelectedCount allowed"
+                  },
                 style = MaterialTheme.typography.labelMedium,
                 color = accentColor,
               )
@@ -348,14 +498,13 @@ fun AppListEditorDialog(
             }
         }
 
-        // Items preceding app rows in LazyColumn:
-        // password_notice? + list_name + list_type_toggle + default_list_toggle +
-        // edit_drawer_layout_action? + filter_chips + bulk_actions
         val appRowBaseIndex =
           (if (requiresPasswordToSave) 1 else 0) +
-            3 +
+            3 + // list_name, list_type_toggle, rules_tags_card
+            (if (isPauseMode) 1 else 0) +
+            1 + // default_list_toggle
             (if (canEditDrawerLayout) 1 else 0) +
-            2
+            2 // filter_chips, bulk_actions
 
         LaunchedEffect(searchQuery, searchMatches) {
           if (searchQuery.isBlank() || searchMatches.isEmpty()) {
@@ -491,69 +640,264 @@ fun AppListEditorDialog(
             )
           }
 
-          // Allowlist <-> Blocklist Toggle
+          // 3-Way List Mode Selector (Allowlist / Blocklist / Pause-to-Open)
           item(key = "list_type_toggle") {
             Surface(
               shape = RoundedCornerShape(14.dp),
-              color =
-                if (isBlocklistMode) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
-                else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+              color = MaterialTheme.colorScheme.surfaceContainerHigh,
               border = BorderStroke(1.dp, accentColor.copy(alpha = 0.65f)),
-              modifier =
-                Modifier.fillMaxWidth()
-                  .clip(RoundedCornerShape(14.dp))
-                  .clickable { isBlocklistMode = !isBlocklistMode }
-                  .testTag("list_editor_type_toggle_card"),
+              modifier = Modifier.fillMaxWidth().testTag("list_editor_type_toggle_card"),
             ) {
-              Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                Text(
+                  text = "List Enforcement Mode",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                FlowRow(
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  AppListMode.entries.forEach { mode ->
+                    FilterChip(
+                      selected = listMode == mode,
+                      onClick = { listMode = mode },
+                      label = { SingleLineFitText(mode.displayLabel) },
+                      modifier = Modifier.testTag("list_mode_${mode.storageKey}_chip"),
+                    )
+                  }
+                }
+                Text(
+                  text =
+                    when (listMode) {
+                      AppListMode.ALLOWLIST ->
+                        "Only switched-on apps are allowed; all other apps enforce the active lock action."
+                      AppListMode.BLOCKLIST ->
+                        "Only switched-on apps are blocked; all other normal apps stay usable."
+                      AppListMode.PAUSE_TO_OPEN ->
+                        "Switched-on apps stay usable, but show a mindful pause countdown and unlock timer first."
+                    },
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
+
+          if (isPauseMode) {
+            item(key = "pause_mode_options") {
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Column(
+                  modifier = Modifier.fillMaxWidth().padding(12.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Text(
+                    text = "Pause-to-Open Friction Settings",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                  Text(
+                    text = "Breathing Delay Before Opening",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                  FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(5, 10, 15, 30).forEach { sec ->
+                      FilterChip(
+                        selected = pauseBeforeOpenSeconds == sec,
+                        onClick = { pauseBeforeOpenSeconds = sec },
+                        label = { Text("${sec}s") },
+                      )
+                    }
+                  }
+                  OutlinedTextField(
+                    value = pauseDurationChoices,
+                    onValueChange = { pauseDurationChoices = it },
+                    label = { Text("Unlock Duration Choices (minutes CSV)") },
+                    placeholder = { Text("2,5,10,15") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                  )
+                  OutlinedTextField(
+                    value = pauseCustomMessage,
+                    onValueChange = { pauseCustomMessage = it },
+                    label = { Text("Custom Prompt Message (optional)") },
+                    placeholder = { Text("Do you really want to open this right now?") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                  )
+                }
+              }
+            }
+          }
+
+          // Collapsible Budgets, Launch Limits & Tags
+          item(key = "rules_tags_card") {
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color = MaterialTheme.colorScheme.surfaceContainerHigh,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                  modifier =
+                    Modifier.fillMaxWidth()
+                      .clip(RoundedCornerShape(14.dp))
+                      .clickable { showRulesAndTags = !showRulesAndTags }
+                      .padding(horizontal = 12.dp, vertical = 10.dp)
+                      .testTag("list_editor_rules_tags_toggle"),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
                   Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
                   ) {
-                    Text(
-                      text = if (isBlocklistMode) "Blocklist Mode" else "Allowlist Mode",
-                      style = MaterialTheme.typography.titleSmall,
-                      fontWeight = FontWeight.SemiBold,
+                    Icon(
+                      imageVector = Icons.Filled.Timer,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(18.dp),
                     )
-                    StatusPill(
-                      text = if (isBlocklistMode) "BLOCKLIST" else "ALLOWLIST",
-                      containerColor =
-                        if (isBlocklistMode) MaterialTheme.colorScheme.errorContainer
-                        else MaterialTheme.colorScheme.secondaryContainer,
-                      contentColor =
-                        if (isBlocklistMode) MaterialTheme.colorScheme.onErrorContainer
-                        else MaterialTheme.colorScheme.onSecondaryContainer,
-                      dotColor = accentColor,
-                    )
+                    Column {
+                      Text(
+                        text = "Budgets, Launch Limits & Card Tags",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                      )
+                      val activeBits =
+                        buildList {
+                          if (dailyBudgetMinutes > 0) add("${dailyBudgetMinutes}m/day budget")
+                          if (dailyLaunchLimit > 0) add("${dailyLaunchLimit}x opens/day")
+                          if (maxMinutesPerLaunch > 0) add("${maxMinutesPerLaunch}m/open")
+                          if (colorTagKey != null || iconTagKey != null) add("Tagged")
+                        }
+                      Text(
+                        text =
+                          if (activeBits.isEmpty()) "Optional • Tap to set daily time limits or tags"
+                          else activeBits.joinToString(" • "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
                   }
-                  Text(
-                    text =
-                      if (isBlocklistMode) {
-                        "Only switched-on apps are blocked; all others stay usable."
-                      } else {
-                        "Only switched-on apps are allowed; all others lock the screen."
-                      },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  Icon(
+                    imageVector =
+                      if (showRulesAndTags) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = if (showRulesAndTags) "Collapse" else "Expand",
                   )
                 }
-                Switch(
-                  checked = isBlocklistMode,
-                  onCheckedChange = { isBlocklistMode = it },
-                  colors =
-                    SwitchDefaults.colors(
-                      checkedThumbColor = MaterialTheme.colorScheme.onError,
-                      checkedTrackColor = MaterialTheme.colorScheme.error,
-                      uncheckedThumbColor = MaterialTheme.colorScheme.onSecondary,
-                      uncheckedTrackColor = MaterialTheme.colorScheme.secondary,
-                    ),
-                  modifier = Modifier.testTag("list_editor_type_switch"),
-                )
+
+                AnimatedVisibility(visible = showRulesAndTags) {
+                  Column(
+                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                  ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                    Text(
+                      text = "Daily App Time Budget (per app on this list)",
+                      style = MaterialTheme.typography.labelLarge,
+                    )
+                    FlowRow(
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                      verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                      listOf(0, 15, 30, 60, 120).forEach { mins ->
+                        FilterChip(
+                          selected = dailyBudgetMinutes == mins,
+                          onClick = { dailyBudgetMinutes = mins },
+                          label = { Text(if (mins == 0) "Off" else formatDurationCompact(mins)) },
+                        )
+                      }
+                      IconButton(
+                        onClick = { dailyBudgetMinutes = (dailyBudgetMinutes - 5).coerceAtLeast(0) },
+                        modifier = Modifier.size(36.dp),
+                      ) {
+                        Icon(Icons.Filled.Remove, contentDescription = "Decrease budget")
+                      }
+                      IconButton(
+                        onClick = { dailyBudgetMinutes = (dailyBudgetMinutes + 5).coerceAtMost(720) },
+                        modifier = Modifier.size(36.dp),
+                      ) {
+                        Icon(Icons.Filled.Add, contentDescription = "Increase budget")
+                      }
+                    }
+                    if (dailyBudgetMinutes > 0) {
+                      Text(
+                        text =
+                          "Cap: ${formatDurationCompact(dailyBudgetMinutes)}/day • Resets daily at ${formatMinutesAsTime(dailyBudgetResetHour * 60, is24Hour = false)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                      )
+                      FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        BudgetExceededAction.entries.forEach { act ->
+                          FilterChip(
+                            selected = budgetAction == act,
+                            onClick = { budgetAction = act },
+                            label = { SingleLineFitText(act.displayLabel) },
+                          )
+                        }
+                      }
+                    }
+
+                    if (dailyLaunchLimitsFeatureEnabled || dailyLaunchLimit > 0 || maxMinutesPerLaunch > 0) {
+                      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                      Text(
+                        text = "Daily Launch Limit (opens per day)",
+                        style = MaterialTheme.typography.labelLarge,
+                      )
+                      FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                      ) {
+                        listOf(0, 3, 5, 10, 15).forEach { limit ->
+                          FilterChip(
+                            selected = dailyLaunchLimit == limit,
+                            onClick = { dailyLaunchLimit = limit },
+                            label = { Text(if (limit == 0) "Off" else "${limit}x/day") },
+                          )
+                        }
+                      }
+                      Text(
+                        text = "Max Minutes Per Single Open",
+                        style = MaterialTheme.typography.labelLarge,
+                      )
+                      FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                      ) {
+                        listOf(0, 5, 10, 15, 30).forEach { mins ->
+                          FilterChip(
+                            selected = maxMinutesPerLaunch == mins,
+                            onClick = { maxMinutesPerLaunch = mins },
+                            label = { Text(if (mins == 0) "Unlimited" else "${mins}m") },
+                          )
+                        }
+                      }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    CardTagPickerSection(
+                      selectedColorKey = colorTagKey,
+                      selectedIconKey = iconTagKey,
+                      onSelectColorKey = { colorTagKey = it },
+                      onSelectIconKey = { iconTagKey = it },
+                    )
+                  }
+                }
               }
             }
           }
@@ -639,9 +983,7 @@ fun AppListEditorDialog(
             }
           }
 
-
-
-          // Filter Chips & Usage Access Note
+          // Filter Chips, Smart Category Quick-Filters & Usage Access Note
           item(key = "filter_chips") {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
               FlowRow(
@@ -653,8 +995,11 @@ fun AppListEditorDialog(
                   onClick = { showSelectedOnly = !showSelectedOnly },
                   label = {
                     SingleLineFitText(
-                      if (isBlocklistMode) "Blocked Only ($effectiveSelectedCount)"
-                      else "Allowed Only ($effectiveSelectedCount)"
+                      when (listMode) {
+                        AppListMode.BLOCKLIST -> "Blocked Only ($effectiveSelectedCount)"
+                        AppListMode.PAUSE_TO_OPEN -> "Paused Only ($effectiveSelectedCount)"
+                        AppListMode.ALLOWLIST -> "Allowed Only ($effectiveSelectedCount)"
+                      }
                     )
                   },
                 )
@@ -663,6 +1008,19 @@ fun AppListEditorDialog(
                   onClick = { showSystemApps = !showSystemApps },
                   label = { SingleLineFitText("System Apps") },
                 )
+              }
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                SmartAppCategory.entries.forEach { cat ->
+                  FilterChip(
+                    selected = selectedCategory == cat,
+                    onClick = { selectedCategory = cat },
+                    label = { SingleLineFitText(cat.label) },
+                    modifier = Modifier.testTag("list_category_${cat.name.lowercase()}"),
+                  )
+                }
               }
 
               if (sortMode == AppListSortMode.MOST_USED && !hasUsageAccess) {
@@ -714,7 +1072,12 @@ fun AppListEditorDialog(
                   onClick = {
                     val visibleSet = filteredApps.map { it.packageName }.toSet()
                     selectedPackages =
-                      if (queryLower.isEmpty() && !showSystemApps && !showSelectedOnly) {
+                      if (
+                        queryLower.isEmpty() &&
+                          !showSystemApps &&
+                          !showSelectedOnly &&
+                          selectedCategory == SmartAppCategory.ALL
+                      ) {
                         emptySet()
                       } else {
                         selectedPackages - visibleSet
@@ -760,7 +1123,7 @@ fun AppListEditorDialog(
             ) { appInfo ->
               val isAlwaysAllowed = alwaysAllowedPackages.contains(appInfo.packageName)
               val isChecked =
-                if (isBlocklistMode) {
+                if (isBlocklistMode || isPauseMode) {
                   !isAlwaysAllowed && selectedPackages.contains(appInfo.packageName)
                 } else {
                   isAlwaysAllowed || selectedPackages.contains(appInfo.packageName)
@@ -829,6 +1192,8 @@ fun AppListEditorDialog(
                         isAlwaysAllowed -> "Pre-allowed exemption"
                         isBlocklistMode && isChecked ->
                           if (usageHint != null) "$usageHint • Blocked" else "Blocked"
+                        isPauseMode && isChecked ->
+                          if (usageHint != null) "$usageHint • Pause prompt" else "Pause-to-open"
                         usageHint != null -> "$usageHint • ${appInfo.packageName}"
                         else -> appInfo.packageName
                       }
@@ -836,7 +1201,7 @@ fun AppListEditorDialog(
                       if (
                         !isSettingsGuarded &&
                           !isAlwaysAllowed &&
-                          !(isBlocklistMode && isChecked) &&
+                          !((isBlocklistMode || isPauseMode) && isChecked) &&
                           usageHint != null
                       ) {
                         usageHint.length + 3
@@ -850,7 +1215,7 @@ fun AppListEditorDialog(
                         (it.first + subtitlePrefixLen)..(it.last + subtitlePrefixLen)
                       }
                     val showsPackageName =
-                      !isSettingsGuarded && !isAlwaysAllowed && !(isBlocklistMode && isChecked)
+                      !isSettingsGuarded && !isAlwaysAllowed && !((isBlocklistMode || isPauseMode) && isChecked)
                     Text(
                       text =
                         if (showsPackageName && searchTokens.isNotEmpty()) {
@@ -868,6 +1233,7 @@ fun AppListEditorDialog(
                         when {
                           isSettingsGuarded || (isBlocklistMode && isChecked) ->
                             MaterialTheme.colorScheme.error
+                          isPauseMode && isChecked -> MaterialTheme.colorScheme.tertiary
                           isAlwaysAllowed -> MaterialTheme.colorScheme.primary
                           usageHint != null -> MaterialTheme.colorScheme.secondary
                           else -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -911,9 +1277,29 @@ fun AppListEditorDialog(
           Spacer(Modifier.size(8.dp))
           Button(
             onClick = {
-              val resolvedName =
-                name.trim().ifBlank { if (isBlocklistMode) "Blocklist" else "Allowlist" }
-              onSave(resolvedName, isBlocklistMode, selectedPackages, setAsDefault)
+              val resolvedName = name.trim().ifBlank { listMode.displayLabel }
+              val result =
+                AppListEditorResult(
+                  name = resolvedName,
+                  isBlocklistMode = isBlocklistMode,
+                  selectedPackages = selectedPackages,
+                  setAsDefault = setAsDefault,
+                  listMode = listMode,
+                  dailyBudgetMinutes = dailyBudgetMinutes,
+                  budgetAction = budgetAction,
+                  dailyLaunchLimit = dailyLaunchLimit,
+                  maxMinutesPerLaunch = maxMinutesPerLaunch,
+                  pauseBeforeOpenSeconds = pauseBeforeOpenSeconds,
+                  pauseDurationChoices = pauseDurationChoices.trim().ifBlank { "2,5,10,15" },
+                  pauseCustomMessage = pauseCustomMessage.trim(),
+                  colorTagKey = colorTagKey,
+                  iconTagKey = iconTagKey,
+                )
+              if (onSaveExtended != null) {
+                onSaveExtended(result)
+              } else {
+                onSave(resolvedName, isBlocklistMode, selectedPackages, setAsDefault)
+              }
             },
             colors =
               ButtonDefaults.buttonColors(
@@ -1046,9 +1432,14 @@ fun AppListPickerDialog(
             items(appLists, key = { it.id }) { list ->
               val isSelected = selectedListId == list.id
               val isDefault = defaultAppListId == list.id
+              val mode = list.resolvedListMode()
               val outlineColor =
-                if (list.isBlocklistMode) MaterialTheme.colorScheme.error
-                else MaterialTheme.colorScheme.secondary
+                resolveCardTagColor(list.colorTagKey)
+                  ?: when (mode) {
+                    AppListMode.BLOCKLIST -> MaterialTheme.colorScheme.error
+                    AppListMode.PAUSE_TO_OPEN -> MaterialTheme.colorScheme.tertiary
+                    AppListMode.ALLOWLIST -> MaterialTheme.colorScheme.secondary
+                  }
               val count =
                 allowedPackagesByScope[AllowlistScope.listScopeKey(list.id)]?.size ?: 0
 
@@ -1056,12 +1447,8 @@ fun AppListPickerDialog(
                 onClick = { onSelectList(list.id) },
                 shape = RoundedCornerShape(14.dp),
                 color =
-                  if (isSelected) {
-                    if (list.isBlocklistMode) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
-                    else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
-                  } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                  },
+                  if (isSelected) outlineColor.copy(alpha = 0.16f)
+                  else MaterialTheme.colorScheme.surfaceContainerLow,
                 border =
                   BorderStroke(
                     width = if (isSelected) 2.dp else 1.25.dp,
@@ -1074,9 +1461,14 @@ fun AppListPickerDialog(
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                  val modeIcon =
+                    when (mode) {
+                      AppListMode.BLOCKLIST -> Icons.Filled.Block
+                      AppListMode.PAUSE_TO_OPEN -> Icons.Filled.HourglassTop
+                      AppListMode.ALLOWLIST -> Icons.Filled.CheckCircle
+                    }
                   Icon(
-                    imageVector =
-                      if (list.isBlocklistMode) Icons.Filled.Block else Icons.Filled.CheckCircle,
+                    imageVector = resolveCardTagIcon(list.iconTagKey) ?: modeIcon,
                     contentDescription = null,
                     tint = outlineColor,
                     modifier = Modifier.size(20.dp),
@@ -1104,8 +1496,11 @@ fun AppListPickerDialog(
                     }
                     Text(
                       text =
-                        if (list.isBlocklistMode) "Blocklist • $count blocked"
-                        else "Allowlist • $count allowed",
+                        when (mode) {
+                          AppListMode.BLOCKLIST -> "Blocklist • $count blocked"
+                          AppListMode.PAUSE_TO_OPEN -> "Pause to Open • $count paused"
+                          AppListMode.ALLOWLIST -> "Allowlist • $count allowed"
+                        },
                       style = MaterialTheme.typography.bodySmall,
                       color = outlineColor,
                     )

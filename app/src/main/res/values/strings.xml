@@ -14,5 +14,19 @@
     <string name="qs_tile_label">Allagí Lock</string>
     <string name="widget_compact_label">Allagí Quick Button (1×1)</string>
     <string name="widget_wide_label">Allagí Lock Bar (3×1)</string>
+    <string name="widget_status_label">Allagí Live Status (2×2)</string>
+    <string name="widget_presets_label">Allagí Quick Presets (4×1)</string>
+    <string name="widget_streak_label">Allagí Streak &amp; Focus (2×2)</string>
     <string name="widget_configure_title">Configure Lock Widget</string>
+    <string name="shortcut_quick_lock_short">Quick Lock</string>
+    <string name="shortcut_quick_lock_long">Start a Quick Lock</string>
+    <string name="shortcut_open_drawer_short">Allowed Apps</string>
+    <string name="shortcut_open_drawer_long">Open Allowed Apps Drawer</string>
+    <string name="shortcut_schedules_short">Schedules</string>
+    <string name="shortcut_schedules_long">View Lock Schedules</string>
+    <string name="shortcut_stats_short">Stats</string>
+    <string name="shortcut_stats_long">View Focus Stats</string>
+    <string name="notification_mute_service_label">Allagí Notification Buffer</string>
+    <string name="released_notifications_channel_name">Released Focus Notifications</string>
+    <string name="released_notifications_channel_description">Notifications held during a lock or schedule and delivered once your focus session ends.</string>
 </resources>

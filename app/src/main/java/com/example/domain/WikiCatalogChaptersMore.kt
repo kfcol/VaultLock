@@ -72,29 +72,31 @@ internal fun securityAndReferenceWikiChapters(): List<WikiChapter> =
                 WikiActionLink("App Lock Mode", WikiDestination.AccountabilityLock("app_lock")),
                 WikiActionLink("Schedule Lock Mode", WikiDestination.AccountabilityLock("schedule_lock")),
               ),
-            warning = "Passwords are one-way hashed and CANNOT be recovered by Allagí. Device Setup and JSON backup imports are gated while Accountability Lock is active. Store your password with someone you trust or in a safe place.",
+            warning = "Passwords are one-way hashed and CANNOT be recovered offline by Allagí. Only enable Accountability Mode if you trust your partner to remain reachable and hold the password (or bound NFC/QR key) when you need it.",
           ),
           WikiSection(
             id = "acc_password",
-            heading = "Managing Your Accountability Password (Even While Off)",
+            heading = "Managing Your Accountability Password & Partner NFC / QR Keys",
             body =
-              "You can open the Accountability Lock settings page even when the main toggle is OFF to set up, change, or delete your password in advance. Other lock options remain grayed out until you turn Accountability Lock on.",
+              "You can open the Accountability Lock settings page even when the main toggle is OFF to set up, change, or delete your password in advance. Once a password is set, optionally bind a physical NFC chip or printable QR key so a trusted partner (like a parent or spouse) can authorize unlocks without typing the password every time.",
             steps =
               listOf(
                 "Open Advanced Settings → tap the Accountability Lock card.",
                 "Under Password Setup, enter and confirm at least 4 matching characters—the Save button enables only once both fields match (plus your current password when editing an existing one).",
-                "Tap the ? icon next to the toggle in Advanced Settings for a quick summary of App vs. Schedule Lock before enabling.",
+                "Under Partner NFC Chip & QR Key, tap a physical NFC tag to bind it or generate & share a Partner QR Key.",
+                "On any Accountability password prompt, tap your partner's bound NFC chip or tap Scan Partner QR Key to unlock.",
               ),
             links =
               listOf(
                 WikiActionLink("Accountability Password", WikiDestination.AccountabilityLock("password")),
+                WikiActionLink("Partner NFC & QR Keys", WikiDestination.AccountabilityLock("partner_nfc_qr")),
               ),
           ),
           WikiSection(
             id = "acc_protected",
             heading = "What Stays Protected Under Schedule Lock",
             body =
-              "Even in Schedule Lock mode, turning off security rules that could bypass a protected schedule always requires your Accountability Password: Multi-Day off, Guard Settings off, Face Unlock guard off, Auto-Lock at start off, Wait-until-close on, Emergency/Keyboards on, Lock Event Log clearing, Device Setup, and JSON backup imports.",
+              "Even in Schedule Lock mode, turning off security rules that could bypass a protected schedule always requires your Accountability Password (or partner key): Multi-Day off, Guard Settings off, Face Unlock guard off, Auto-Lock at start off, Wait-until-close on, Emergency/Keyboards on, Lock Event Log clearing, Device Setup, and JSON backup imports.",
             links =
               listOf(
                 WikiActionLink("Accountability Page", WikiDestination.AccountabilityLock()),
@@ -148,69 +150,87 @@ internal fun securityAndReferenceWikiChapters(): List<WikiChapter> =
           ),
           WikiSection(
             id = "ct_icons",
-            heading = "Match App Icon to Theme (22 Bundled Icons)",
+            heading = "Custom Icons (22 Bundled Adaptive Icons)",
             body =
-              "Turn on Match App Icon to Theme (off by default) to update the actual Allagí padlock icon on your phone's home screen to match your active theme. Includes 22 bundled adaptive icons covering every built-in theme, all 8 Custom starter presets, classic Black & White and White & Black, Onyx Blue, and extra color combos.",
+              "Turn on Custom Icons (off by default) to swap Allagí's home screen padlock icon on any app theme—not just Custom themes. Tap the mini icon badge next to the toggle to pick from 22 bundled adaptive color icons (covering every built-in theme, all 8 Custom starter presets, classic Black & White and White & Black, Onyx Blue, and 6 extra color combos) or choose Match Active Theme.",
             steps =
               listOf(
-                "Open Cosmetics → App Theme → toggle on Match App Icon to Theme.",
-                "For Custom themes, Allagí automatically picks the nearest-color icon—or you can manually choose any of the 22 icons.",
-                "When you change your icon, a popup asks if you want to Restart now or apply Later.",
-                "Choosing Restart applies the icon immediately. Choosing Later keeps you inside Allagí and swaps the icon automatically the next time you leave/close the app.",
+                "Open Cosmetics → App Theme and toggle on Custom Icons—or tap the mini icon preview right next to the toggle (even while off) to open the picker.",
+                "Choose any of the 22 bundled color icons to use with your current theme, or tap Match Active Theme to follow your theme automatically.",
+                "When your selected icon changes, a popup asks if you want to Restart now or apply Later.",
+                "Choosing Restart applies the icon immediately and brings you right back to Cosmetics with the App Theme section already open. Choosing Later applies the icon the next time you leave or close the app.",
               ),
             links =
               listOf(
-                WikiActionLink("Themed App Icon", WikiDestination.Cosmetics("themed_app_icon")),
+                WikiActionLink("Custom Icons", WikiDestination.Cosmetics("themed_app_icon")),
+                WikiActionLink("Compact Card Density", WikiDestination.Cosmetics("card_density")),
+                WikiActionLink("Blocked Screen Style", WikiDestination.Cosmetics("blocked_popup_customization")),
               ),
-            tip = "Because Android switches launcher icons via manifest activity aliases, changing the icon may briefly refresh your home screen launcher.",
+            tip = "Turning Custom Icons off restores the classic blue Allagí emblem while remembering your chosen color for the next time you turn it back on.",
           ),
         ),
     ),
     WikiChapter(
       id = "advanced_rules",
       number = 11,
-      title = "Advanced Rules & Lock Event Log",
-      shortChipLabel = "Advanced",
+      title = "Preferences, Automation & Filters",
+      shortChipLabel = "Prefs & Rules",
       categoryTag = "RULES",
-      summary = "System guards, Face Unlock block, engine options & forensic timeline",
+      summary = "Preferences page, Notification Muting, Web Filters, Triggers & Audit Log",
       iconKey = WikiIconKey.ADVANCED_RULES,
       sections =
         listOf(
           WikiSection(
-            id = "ar_guards",
-            heading = "System Guards & Safety Rules",
+            id = "ar_preferences",
+            heading = "Preferences (Everyday Convenience Settings)",
             body =
-              "Fine-tune how strictly Allagí locks down your device during active sessions:",
+              "Settings are split cleanly into Preferences (presets, time format, Strict No-Cancel, Extend Active Lock, app-open biometrics, haptics/chimes, new-install quarantine, and rolling Lock Event Log cap), Cosmetics, and Advanced Settings.",
+            links =
+              listOf(
+                WikiActionLink("Open Preferences", WikiDestination.Preferences()),
+                WikiActionLink("Zero Allowed Warning", WikiDestination.Preferences("warn_zero_allowed")),
+                WikiActionLink("Biometric App Lock", WikiDestination.Preferences("app_open_biometric")),
+                WikiActionLink("Auto-Block New Installs", WikiDestination.Preferences("auto_block_new_installs")),
+              ),
+          ),
+          WikiSection(
+            id = "ar_guards",
+            heading = "System Guards, Notification Muting, Filters & Triggers",
+            body =
+              "Harden active sessions and automate focus across contexts offline:",
             steps =
               listOf(
-                "Guard Android Settings: Blocks opening System Settings while locked so Accessibility or alarms cannot be revoked mid-session.",
-                "Disable Face Unlock while locked: Requires your PIN, pattern, or password instead of Face Unlock while locked (requires Device Admin enabled in Setup).",
-                "Allow Emergency Calls & Keyboards: Exempts emergency dialers and active keyboards so you can always place urgent calls and type inside allowed apps.",
-                "Warn on zero allowed apps: Prompts before starting an Allowlist lock with 0 selected apps.",
-                "Lock Engine Preference & Cooldown: Switch fallback behavior and tune enforcement cooldown timing.",
+                "Notification Muting & DND: Hold incoming alerts silently while locked and automatically re-post them natively once the lock finishes (or sync system DND).",
+                "Short-Form Feeds & Web Filters: Block YouTube Shorts, IG/FB Reels, TikTok feeds, domains, and URL keywords directly in mobile browsers.",
+                "Automated Context Triggers: Trigger locks on specific Wi-Fi networks, GPS zones, NFC chips, QR codes, or bedtime charging, plus Tasker/MacroDroid intents.",
+                "Guard Android Settings & Face Unlock Guard: Prevent bypassing permissions or Face Unlocking while a lock runs.",
               ),
             links =
               listOf(
+                WikiActionLink("Notification Muting", WikiDestination.AdvancedSettings("notification_mute")),
+                WikiActionLink("Short-Form & Web Filters", WikiDestination.ContentFilters),
+                WikiActionLink("Automated Context Triggers", WikiDestination.ContextTriggers),
+                WikiActionLink("Security & Tamper Audit", WikiDestination.SecurityAudit),
                 WikiActionLink("Guard Android Settings", WikiDestination.AdvancedSettings("guard_android_settings")),
                 WikiActionLink("Face Unlock Guard", WikiDestination.AdvancedSettings("face_unlock_guard")),
-                WikiActionLink("Zero Allowed Warning", WikiDestination.AdvancedSettings("warn_zero_allowed")),
                 WikiActionLink("Lock Engine Options", WikiDestination.AdvancedSettings("lock_engine")),
               ),
           ),
           WikiSection(
             id = "ar_event_log",
-            heading = "Lock Event Log (Forensic Timeline)",
+            heading = "Lock Event Log, Filter, CSV Export & Retention Cap",
             body =
-              "Wondering why your screen locked at a specific minute or which background app fired a block? The Lock Event Log records your last 10 lock sessions with exact timestamps, session source (Lock Now or Schedule), end reason, and a per-trigger timeline of every blocked app or system event.",
+              "Inspect recent lock sessions (rolling 10 sessions by default, configurable up to 100 or Unlimited in Preferences) with exact timestamps, event source filters, trigger timelines, and one-tap CSV export.",
             steps =
               listOf(
                 "Open Settings → Advanced Settings → Lock Event Log.",
-                "Tap any session card to expand its full trigger timeline.",
-                "Tap Clear Log to wipe history (requires your Accountability Password when Accountability Lock is enabled).",
+                "Tap any session card to expand its full trigger timeline or filter by trigger type.",
+                "Tap Export CSV to save your session history, or adjust retention cap in Preferences.",
               ),
             links =
               listOf(
                 WikiActionLink("Open Lock Event Log", WikiDestination.LockEventLog),
+                WikiActionLink("Log Retention Cap", WikiDestination.Preferences("lock_event_log_limit")),
               ),
           ),
         ),
@@ -307,8 +327,8 @@ internal fun securityAndReferenceWikiChapters(): List<WikiChapter> =
             id = "faq_icon_delay",
             heading = "App icon didn't change immediately",
             body =
-              "If you tapped Later on the restart prompt, Allagí intentionally waits until you leave or close the app before applying the icon so your session isn't interrupted. Open Cosmetics → App Theme to tap Apply & Restart now, or simply switch away from Allagí.",
-            links = listOf(WikiActionLink("Themed App Icon", WikiDestination.Cosmetics("themed_app_icon"))),
+              "If you tapped Later on the restart prompt, Allagí intentionally waits until you leave or close the app before applying the icon so your session isn't interrupted. Open Cosmetics → App Theme to tap Restart (which returns you right back to Cosmetics), or simply switch away from Allagí.",
+            links = listOf(WikiActionLink("Custom Icons", WikiDestination.Cosmetics("themed_app_icon"))),
           ),
           WikiSection(
             id = "faq_search_tips",

@@ -19,12 +19,27 @@ data class ScheduleEntity(
   val appListId: Long? = null,
   val extraDays: Int = 0,
   val requireAccountabilityPassword: Boolean = false,
+  val sortOrder: Int = Int.MAX_VALUE,
+  val startDateEpochDay: Long? = null,
+  val endDateEpochDay: Long? = null,
+  val skipUntilMillis: Long = 0L,
+  val allowlistActionOverride: String? = null,
+  val colorTagKey: String? = null,
+  val iconTagKey: String? = null,
 ) {
   val crossesMidnight: Boolean
     get() = startMinutes > endMinutes
 
   val isMultiDay: Boolean
     get() = extraDays > 0
+
+  val isOneTime: Boolean
+    get() = startDateEpochDay != null
+
+  fun resolvedAllowlistAction(default: AllowlistEnforcementAction): AllowlistEnforcementAction =
+    allowlistActionOverride?.let { key ->
+      AllowlistEnforcementAction.entries.firstOrNull { it.storageKey == key }
+    } ?: default
 }
 
 @Entity(tableName = "lock_session")
@@ -33,6 +48,7 @@ data class LockSessionEntity(
   val endTimeMillis: Long,
   val startedAtMillis: Long,
   val durationMinutes: Int,
+  val isStrictNoCancel: Boolean = false,
 ) {
   companion object {
     const val SINGLETON_ID = 1

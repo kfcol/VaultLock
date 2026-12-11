@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -92,6 +93,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.VaultLockPreferences
 import com.example.ui.VaultLockViewModel
+import com.example.ui.components.AppListEditorResult
 import com.example.ui.components.AppTutorialDialog
 import com.example.ui.components.InitialLockSettingsDialog
 import com.example.ui.components.SingleLineFitText
@@ -110,19 +112,44 @@ import com.example.ui.screens.SetupScreen
 import com.example.ui.screens.StatsAppFilterScreen
 import com.example.ui.screens.StatsScreen
 import android.app.Activity
+import android.app.KeyguardManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.IntentFilter
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.nfc.NdefMessage
+import android.nfc.NfcAdapter
+import android.nfc.Tag
+import android.os.Build
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material3.Button
+import androidx.core.content.ContextCompat
 import com.example.data.VaultLockRepository
 import com.example.domain.AccountabilityLockPolicy
+import com.example.domain.AccountabilityTokenCoordinator
 import com.example.domain.AppIconManager
 import com.example.domain.AppIconPreset
 import com.example.domain.LockEvaluator
 import com.example.domain.WikiDestination
+import com.example.service.ContextTriggerMonitor
 import com.example.service.ScreenLockController
 import com.example.ui.components.AccountabilityPasswordGateScreen
 import com.example.ui.components.IconRestartPromptDialog
 import com.example.ui.drawer.AllowedLauncherActivity
+import com.example.ui.screens.ContentFiltersScreen
+import com.example.ui.screens.ContextTriggersScreen
 import com.example.ui.screens.LockEventLogScreen
+import com.example.ui.screens.PreferencesSettingsScreen
+import com.example.ui.screens.SecurityAuditScreen
 import com.example.ui.screens.WikiScreen
 import com.example.ui.theme.VaultLockTheme
 import com.example.ui.theme.resolveIsDarkTheme
@@ -138,10 +165,14 @@ const val ROUTE_ALLOWLIST = "allowlist"
 const val ROUTE_STATS = "stats"
 const val ROUTE_SETUP = "setup"
 const val ROUTE_SETTINGS = "settings"
+const val ROUTE_PREFERENCES_SETTINGS = "preferences_settings"
 const val ROUTE_COSMETICS_SETTINGS = "cosmetics_settings"
 const val ROUTE_ADVANCED_SETTINGS = "advanced_settings"
 const val ROUTE_ACCOUNTABILITY_LOCK = "accountability_lock"
 const val ROUTE_LOCK_EVENT_LOG = "lock_event_log"
+const val ROUTE_SECURITY_AUDIT = "security_audit"
+const val ROUTE_CONTENT_FILTERS = "content_filters"
+const val ROUTE_CONTEXT_TRIGGERS = "context_triggers"
 const val ROUTE_DRAWER_ORGANIZER = "drawer_organizer"
 const val ROUTE_CHANGELOG = "changelog"
 const val ROUTE_WIKI = "wiki"
@@ -196,9 +227,19 @@ private val NAV_ITEMS =
   )
 
 class MainActivity : ComponentActivity() {
+  private var pendingCosmeticsScrollToState by mutableStateOf<String?>(null)
+  private var pendingShortcutActionState by mutableStateOf<String?>(null)
+  private var pendingTriggerBannerState by mutableStateOf<String?>(null)
+  private var nfcAdapter: NfcAdapter? = null
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    nfcAdapter = runCatching { NfcAdapter.getDefaultAdapter(this) }.getOrNull()
+    if (savedInstanceState == null) {
+      pendingCosmeticsScrollToState = AppIconManager.consumePendingCosmeticsReturn(this, intent)
+      handleIncomingShortcutOrNfc(intent)
+    }
     val app = application as VaultLockApp
     setContent {
       val prefs by
@@ -227,10 +268,120 @@ class MainActivity : ComponentActivity() {
         followSystemTheme = prefs.followSystemTheme,
         customThemePalette = prefs.customThemePalette,
       ) {
-        VaultLockRoot()
+        VaultLockRoot(
+          pendingCosmeticsScrollTo = pendingCosmeticsScrollToState,
+          onConsumePendingCosmeticsScrollTo = { pendingCosmeticsScrollToState = null },
+          pendingShortcutAction = pendingShortcutActionState,
+          onConsumePendingShortcutAction = { pendingShortcutActionState = null },
+          pendingTriggerMessage = pendingTriggerBannerState,
+          onConsumePendingTriggerMessage = { pendingTriggerBannerState = null },
+        )
       }
     }
   }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    AppIconManager.consumePendingCosmeticsReturn(this, intent)?.let { target ->
+      pendingCosmeticsScrollToState = target
+    }
+    handleIncomingShortcutOrNfc(intent)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    val adapter = nfcAdapter ?: return
+    runCatching {
+      val flags =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE
+        else 0
+      val pi =
+        PendingIntent.getActivity(
+          this,
+          0,
+          Intent(this, javaClass).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+          flags,
+        )
+      val filters =
+        arrayOf(
+          IntentFilter(NfcAdapter.ACTION_TAG_DISCOVERED),
+          IntentFilter(NfcAdapter.ACTION_NDEF_DISCOVERED),
+          IntentFilter(NfcAdapter.ACTION_TECH_DISCOVERED),
+        )
+      adapter.enableForegroundDispatch(this, pi, filters, null)
+    }
+  }
+
+  override fun onPause() {
+    super.onPause()
+    nfcAdapter?.let { adapter ->
+      runCatching { adapter.disableForegroundDispatch(this) }
+    }
+  }
+
+  private fun handleIncomingShortcutOrNfc(intent: Intent?) {
+    if (intent == null) return
+    val shortcutAction =
+      when (intent.action) {
+        "com.example.action.SHORTCUT_QUICK_LOCK" -> "QUICK_LOCK"
+        "com.example.action.SHORTCUT_DRAWER" -> "DRAWER"
+        "com.example.action.SHORTCUT_STATS" -> "STATS"
+        else -> intent.getStringExtra("extra_shortcut_action")
+      }
+    if (!shortcutAction.isNullOrBlank()) {
+      if (shortcutAction == "DRAWER") {
+        startActivity(
+          Intent(this, AllowedLauncherActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+      } else {
+        pendingShortcutActionState = shortcutAction
+      }
+    }
+
+    val action = intent.action
+    if (
+      action == NfcAdapter.ACTION_TAG_DISCOVERED ||
+        action == NfcAdapter.ACTION_NDEF_DISCOVERED ||
+        action == NfcAdapter.ACTION_TECH_DISCOVERED
+    ) {
+      val idBytes =
+        intent.getByteArrayExtra(NfcAdapter.EXTRA_ID)
+          ?: @Suppress("DEPRECATION")
+          intent.getParcelableExtra<Tag>(NfcAdapter.EXTRA_TAG)?.id
+      val uidHex = idBytes?.let { AccountabilityTokenCoordinator.bytesToHex(it) }.orEmpty()
+      val ndefText = extractFirstNdefText(intent)
+      val primaryPayload = uidHex.ifBlank { ndefText.orEmpty() }
+      if (primaryPayload.isNotBlank()) {
+        AccountabilityTokenCoordinator.emitNfcTagUid(primaryPayload)
+        if (!AccountabilityTokenCoordinator.hasActiveCaptureConsumer) {
+          ContextTriggerMonitor.handleNfcOrQrTriggerPayload(
+            context = applicationContext,
+            rawPayload = primaryPayload,
+            isNfc = true,
+          ) { resultMsg ->
+            pendingTriggerBannerState = resultMsg
+          }
+        }
+      }
+    }
+  }
+
+  private fun extractFirstNdefText(intent: Intent): String? =
+    runCatching {
+      @Suppress("DEPRECATION")
+      val rawMsgs = intent.getParcelableArrayExtra(NfcAdapter.EXTRA_NDEF_MESSAGES) ?: return null
+      for (raw in rawMsgs) {
+        val msg = raw as? NdefMessage ?: continue
+        for (record in msg.records) {
+          val payload = record.payload ?: continue
+          if (payload.isNotEmpty()) {
+            return String(payload, Charsets.UTF_8).trim()
+          }
+        }
+      }
+      null
+    }.getOrNull()
 
   override fun onStart() {
     super.onStart()
@@ -316,10 +467,19 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
+fun VaultLockRoot(
+  viewModel: VaultLockViewModel = viewModel(),
+  pendingCosmeticsScrollTo: String? = null,
+  onConsumePendingCosmeticsScrollTo: () -> Unit = {},
+  pendingShortcutAction: String? = null,
+  onConsumePendingShortcutAction: () -> Unit = {},
+  pendingTriggerMessage: String? = null,
+  onConsumePendingTriggerMessage: () -> Unit = {},
+) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val expansionState by viewModel.expansionState.collectAsStateWithLifecycle()
   val navController = rememberNavController()
   val navBackStackEntry by navController.currentBackStackEntryAsState()
   val currentDestination = navBackStackEntry?.destination
@@ -337,25 +497,128 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
     } else if (!isAppLockActive) {
       isAppUnlockedForSession = true
     } else if (!previous && isAppLockActive) {
-      // User just turned on App Accountability Lock from inside the app — allow finishing setup
-      // during this visit; next time they leave or reopen the app, the gate triggers.
       isAppUnlockedForSession = true
     }
     wasAppLockActive = isAppLockActive
   }
 
+  // App-Open Biometric / Device PIN Privacy Lock (#27)
+  val isBiometricLockOn = uiState.preferences.appOpenBiometricLockEnabled
+  var isBiometricUnlocked by rememberSaveable { mutableStateOf(false) }
+  var wasBiometricLockOn by rememberSaveable { mutableStateOf<Boolean?>(null) }
+  var biometricBackgroundedAtMs by rememberSaveable { mutableStateOf(0L) }
+  var awaitingKeyguardConfirm by remember { mutableStateOf(false) }
+  var biometricErrorText by remember { mutableStateOf<String?>(null) }
+
+  LaunchedEffect(uiState.preferencesLoaded, isBiometricLockOn) {
+    if (!uiState.preferencesLoaded) return@LaunchedEffect
+    val previous = wasBiometricLockOn
+    if (previous == null) {
+      isBiometricUnlocked = !isBiometricLockOn
+    } else if (!isBiometricLockOn) {
+      isBiometricUnlocked = true
+    } else if (!previous && isBiometricLockOn) {
+      isBiometricUnlocked = true
+    }
+    wasBiometricLockOn = isBiometricLockOn
+  }
+
+  val keyguardLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+      awaitingKeyguardConfirm = false
+      if (result.resultCode == Activity.RESULT_OK) {
+        biometricErrorText = null
+        isBiometricUnlocked = true
+      } else {
+        biometricErrorText = "Authentication cancelled."
+      }
+    }
+
+  val triggerDeviceBiometricAuth =
+    remember(context) {
+      {
+        biometricErrorText = null
+        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (km?.isDeviceSecure == false) {
+          isBiometricUnlocked = true
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+          val executor = ContextCompat.getMainExecutor(context)
+          val builder =
+            BiometricPrompt.Builder(context)
+              .setTitle("Unlock Allagí")
+              .setSubtitle("Verify your fingerprint, face, or device PIN")
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.setAllowedAuthenticators(
+              BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+          } else {
+            @Suppress("DEPRECATION")
+            builder.setDeviceCredentialAllowed(true)
+          }
+          val prompt = builder.build()
+          prompt.authenticate(
+            CancellationSignal(),
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+              override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                biometricErrorText = null
+                isBiometricUnlocked = true
+              }
+
+              override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_CANCELED) {
+                  biometricErrorText = errString?.toString() ?: "Authentication required."
+                }
+              }
+
+              override fun onAuthenticationFailed() {
+                biometricErrorText = "Not recognized. Try again."
+              }
+            },
+          )
+        } else {
+          @Suppress("DEPRECATION")
+          val confirmIntent = km?.createConfirmDeviceCredentialIntent("Unlock Allagí", "Verify device PIN or pattern")
+          if (confirmIntent != null) {
+            awaitingKeyguardConfirm = true
+            keyguardLauncher.launch(confirmIntent)
+          } else {
+            isBiometricUnlocked = true
+          }
+        }
+      }
+    }
+
   val systemInDark = isSystemInDarkTheme()
   val activeLauncherIcon by viewModel.activeLauncherIcon.collectAsStateWithLifecycle()
   val iconRestartPromptPreset by viewModel.iconRestartPromptPreset.collectAsStateWithLifecycle()
 
-  DisposableEffect(lifecycleOwner, context) {
+  DisposableEffect(lifecycleOwner, context, isBiometricLockOn, uiState.preferences.appOpenBiometricTimeoutSeconds) {
     val observer = LifecycleEventObserver { _, event ->
       when (event) {
-        Lifecycle.Event.ON_RESUME -> viewModel.refreshSystemStatus(context)
+        Lifecycle.Event.ON_RESUME -> {
+          viewModel.refreshSystemStatus(context)
+          if (isBiometricLockOn && isBiometricUnlocked && biometricBackgroundedAtMs > 0L) {
+            val elapsedMs = SystemClock.elapsedRealtime() - biometricBackgroundedAtMs
+            val timeoutMs = uiState.preferences.appOpenBiometricTimeoutSeconds * 1000L
+            biometricBackgroundedAtMs = 0L
+            if (timeoutMs == 0L || elapsedMs >= timeoutMs) {
+              isBiometricUnlocked = false
+            }
+          }
+        }
         Lifecycle.Event.ON_STOP -> {
           val changingConfigs = (context as? Activity)?.isChangingConfigurations == true
           if (!changingConfigs) {
             isAppUnlockedForSession = false
+            if (!awaitingKeyguardConfirm && isBiometricLockOn) {
+              biometricBackgroundedAtMs = SystemClock.elapsedRealtime()
+              if (uiState.preferences.appOpenBiometricTimeoutSeconds == 0) {
+                isBiometricUnlocked = false
+              }
+            }
           }
         }
         else -> Unit
@@ -363,6 +626,13 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
     }
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  LaunchedEffect(pendingTriggerMessage) {
+    val msg = pendingTriggerMessage ?: return@LaunchedEffect
+    onConsumePendingTriggerMessage()
+    snackbarHostState.currentSnackbarData?.dismiss()
+    snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
   }
 
   LaunchedEffect(Unit) {
@@ -440,6 +710,17 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
       }
     }
 
+  val openPreferencesScreen: (String?) -> Unit =
+    remember(navController) {
+      { scrollTo ->
+        val encoded = scrollTo?.takeIf { it.isNotBlank() }?.let(Uri::encode)
+        val route =
+          if (encoded != null) "$ROUTE_PREFERENCES_SETTINGS?scrollTo=$encoded"
+          else ROUTE_PREFERENCES_SETTINGS
+        navController.navigate(route) { launchSingleTop = true }
+      }
+    }
+
   val openCosmeticsScreen: (String?) -> Unit =
     remember(navController) {
       { scrollTo ->
@@ -477,6 +758,21 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
       }
     }
 
+  val openContentFiltersScreen =
+    remember(navController) {
+      { navController.navigate(ROUTE_CONTENT_FILTERS) { launchSingleTop = true } }
+    }
+
+  val openContextTriggersScreen =
+    remember(navController) {
+      { navController.navigate(ROUTE_CONTEXT_TRIGGERS) { launchSingleTop = true } }
+    }
+
+  val openSecurityAuditScreen =
+    remember(navController) {
+      { navController.navigate(ROUTE_SECURITY_AUDIT) { launchSingleTop = true } }
+    }
+
   val openDrawerOrganizerScreen: (Long?, String?) -> Unit =
     remember(navController) {
       { listId, scrollTo ->
@@ -503,6 +799,35 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
     }
 
   val showAppLockGate = uiState.preferencesLoaded && isAppLockActive && !isAppUnlockedForSession
+  val showBiometricGate =
+    uiState.preferencesLoaded && !showAppLockGate && isBiometricLockOn && !isBiometricUnlocked
+  var isChildListDragging by remember { mutableStateOf(false) }
+
+  LaunchedEffect(showBiometricGate) {
+    if (showBiometricGate) {
+      delay(120L)
+      triggerDeviceBiometricAuth()
+    }
+  }
+
+  LaunchedEffect(pendingShortcutAction, uiState.preferencesLoaded, showAppLockGate, showBiometricGate) {
+    val act = pendingShortcutAction ?: return@LaunchedEffect
+    if (!uiState.preferencesLoaded || showAppLockGate || showBiometricGate) return@LaunchedEffect
+    onConsumePendingShortcutAction()
+    when (act) {
+      "QUICK_LOCK" -> navigateToTab(ROUTE_LOCK_NOW)
+      "STATS" -> navigateToTab(ROUTE_STATS)
+    }
+  }
+
+  LaunchedEffect(pendingCosmeticsScrollTo, uiState.preferencesLoaded, showAppLockGate, showBiometricGate) {
+    val targetScrollTo = pendingCosmeticsScrollTo ?: return@LaunchedEffect
+    if (!uiState.preferencesLoaded || showAppLockGate || showBiometricGate) return@LaunchedEffect
+    onConsumePendingCosmeticsScrollTo()
+    val settingsIdx = NAV_ITEMS.indexOfFirst { it.route == ROUTE_SETTINGS }.takeIf { it >= 0 } ?: 4
+    pagerState.scrollToPage(settingsIdx)
+    openCosmeticsScreen(targetScrollTo)
+  }
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val useNavRail = maxWidth >= 600.dp
@@ -515,10 +840,14 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
           ROUTE_CHANGELOG,
           ROUTE_WIKI,
           ROUTE_PRIVACY_POLICY,
+          ROUTE_PREFERENCES_SETTINGS,
           ROUTE_COSMETICS_SETTINGS,
           ROUTE_ADVANCED_SETTINGS,
           ROUTE_ACCOUNTABILITY_LOCK,
           ROUTE_LOCK_EVENT_LOG,
+          ROUTE_SECURITY_AUDIT,
+          ROUTE_CONTENT_FILTERS,
+          ROUTE_CONTEXT_TRIGGERS,
           ROUTE_STATS_APP_FILTER,
         )
 
@@ -762,6 +1091,7 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               }
               HorizontalPager(
                 state = pagerState,
+                userScrollEnabled = !isChildListDragging,
                 beyondViewportPageCount = 1,
                 key = { NAV_ITEMS[it].route },
                 modifier = Modifier.weight(1f).fillMaxWidth().testTag("main_tabs_pager"),
@@ -778,7 +1108,7 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
                     onRelockScreenNow = viewModel::relockScreenNow,
                     onCancelPreLockCountdown = viewModel::cancelPreLockCountdown,
                     onLockImmediatelySkipCountdown = viewModel::lockImmediatelySkipCountdown,
-                    onExtendActiveLockNow = viewModel::extendActiveLockNow,
+                    onExtendActiveLockNow = viewModel.expansion::extendActiveLockNowChecked,
                     onConfirmFirstLockAndStart = viewModel::confirmFirstLockAndStartLockNow,
                     onSetWarnZeroAllowedApps = viewModel::setWarnZeroAllowedApps,
                     onCancelLockNowFree = viewModel::cancelLockNowSession,
@@ -789,6 +1119,50 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
                     onOpenAdvancedSettings = { openAdvancedSettingsScreen(null) },
                     onOpenDrawerOrganizer = { listId -> openDrawerOrganizerScreen(listId, null) },
                     onDismissNoPasswordNotice = { viewModel.setHasDismissedNoPasswordNotice(true) },
+                    onStartLockNowUntilClockTime = viewModel.expansion::startLockNowUntilClockTime,
+                    onCreateAppListExtended = { res, assignToLockNow, onCreated ->
+                      viewModel.createAppList(
+                        name = res.name,
+                        isBlocklistMode = res.isBlocklistMode,
+                        packages = res.selectedPackages,
+                        setAsDefault = res.setAsDefault,
+                        assignToLockNow = assignToLockNow,
+                        onCreated = onCreated,
+                        listMode = res.listMode,
+                        dailyBudgetMinutes = res.dailyBudgetMinutes,
+                        budgetAction = res.budgetAction,
+                        dailyLaunchLimit = res.dailyLaunchLimit,
+                        maxMinutesPerLaunch = res.maxMinutesPerLaunch,
+                        pauseBeforeOpenSeconds = res.pauseBeforeOpenSeconds,
+                        pauseDurationChoices = res.pauseDurationChoices,
+                        pauseCustomMessage = res.pauseCustomMessage,
+                        colorTagKey = res.colorTagKey,
+                        iconTagKey = res.iconTagKey,
+                      )
+                    },
+                    onVerifyAndUpdateAppListExtended = { listId, res, pwd, cb ->
+                      viewModel.verifyAndUpdateAppList(
+                        listId = listId,
+                        name = res.name,
+                        isBlocklistMode = res.isBlocklistMode,
+                        packages = res.selectedPackages,
+                        setAsDefault = res.setAsDefault,
+                        password = pwd,
+                        onResult = cb,
+                        listMode = res.listMode,
+                        dailyBudgetMinutes = res.dailyBudgetMinutes,
+                        budgetAction = res.budgetAction,
+                        dailyLaunchLimit = res.dailyLaunchLimit,
+                        maxMinutesPerLaunch = res.maxMinutesPerLaunch,
+                        pauseBeforeOpenSeconds = res.pauseBeforeOpenSeconds,
+                        pauseDurationChoices = res.pauseDurationChoices,
+                        pauseCustomMessage = res.pauseCustomMessage,
+                        colorTagKey = res.colorTagKey,
+                        iconTagKey = res.iconTagKey,
+                        updateTagsAndLimits = true,
+                      )
+                    },
+                    onVerifyPartnerToken = viewModel::authorizePartnerToken,
                     scrollResetToken = pageScrollResetTokens[page],
                   )
                 ROUTE_SCHEDULES ->
@@ -817,6 +1191,58 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
                     onOpenSetup = openSetupScreen,
                     onOpenAdvancedSettings = { openAdvancedSettingsScreen(null) },
                     onOpenDrawerOrganizer = { listId -> openDrawerOrganizerScreen(listId, null) },
+                    onReorderSchedules = viewModel::reorderSchedules,
+                    onVerifyAndDeleteSchedules = viewModel::verifyAndDeleteSchedules,
+                    onDraggingChanged = { dragging -> isChildListDragging = dragging },
+                    onDuplicateSchedule = viewModel.expansion::duplicateSchedule,
+                    onSkipNextOccurrence = viewModel.expansion::skipNextScheduleOccurrence,
+                    onClearScheduleSkip = viewModel.expansion::clearScheduleSkip,
+                    onBulkSetSchedulesEnabled = viewModel.expansion::bulkSetSchedulesEnabled,
+                    onSetVacationPauseHours = viewModel.expansion::setVacationPauseHours,
+                    onOpenContextTriggers = openContextTriggersScreen,
+                    onCreateAppListExtended = { res, onCreated ->
+                      viewModel.createAppList(
+                        name = res.name,
+                        isBlocklistMode = res.isBlocklistMode,
+                        packages = res.selectedPackages,
+                        setAsDefault = res.setAsDefault,
+                        assignToLockNow = false,
+                        onCreated = onCreated,
+                        listMode = res.listMode,
+                        dailyBudgetMinutes = res.dailyBudgetMinutes,
+                        budgetAction = res.budgetAction,
+                        dailyLaunchLimit = res.dailyLaunchLimit,
+                        maxMinutesPerLaunch = res.maxMinutesPerLaunch,
+                        pauseBeforeOpenSeconds = res.pauseBeforeOpenSeconds,
+                        pauseDurationChoices = res.pauseDurationChoices,
+                        pauseCustomMessage = res.pauseCustomMessage,
+                        colorTagKey = res.colorTagKey,
+                        iconTagKey = res.iconTagKey,
+                      )
+                    },
+                    onVerifyAndUpdateAppListExtended = { listId, res, pwd, cb ->
+                      viewModel.verifyAndUpdateAppList(
+                        listId = listId,
+                        name = res.name,
+                        isBlocklistMode = res.isBlocklistMode,
+                        packages = res.selectedPackages,
+                        setAsDefault = res.setAsDefault,
+                        password = pwd,
+                        onResult = cb,
+                        listMode = res.listMode,
+                        dailyBudgetMinutes = res.dailyBudgetMinutes,
+                        budgetAction = res.budgetAction,
+                        dailyLaunchLimit = res.dailyLaunchLimit,
+                        maxMinutesPerLaunch = res.maxMinutesPerLaunch,
+                        pauseBeforeOpenSeconds = res.pauseBeforeOpenSeconds,
+                        pauseDurationChoices = res.pauseDurationChoices,
+                        pauseCustomMessage = res.pauseCustomMessage,
+                        colorTagKey = res.colorTagKey,
+                        iconTagKey = res.iconTagKey,
+                        updateTagsAndLimits = true,
+                      )
+                    },
+                    onVerifyPartnerToken = viewModel::authorizePartnerToken,
                     scrollResetToken = pageScrollResetTokens[page],
                   )
                 ROUTE_ALLOWLIST ->
@@ -836,6 +1262,53 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
                     onSetDefaultList = viewModel::setDefaultAppListId,
                     onVerifyAndSetDefaultList = viewModel::verifyAndSetDefaultAppListId,
                     onOpenDrawerOrganizer = { listId -> openDrawerOrganizerScreen(listId, null) },
+                    onReorderLists = viewModel::reorderAppLists,
+                    onVerifyAndDeleteLists = viewModel::verifyAndDeleteAppLists,
+                    onDraggingChanged = { dragging -> isChildListDragging = dragging },
+                    onCreateListExtended = { res, onCreated ->
+                      viewModel.createAppList(
+                        name = res.name,
+                        isBlocklistMode = res.isBlocklistMode,
+                        packages = res.selectedPackages,
+                        setAsDefault = res.setAsDefault,
+                        onCreated = onCreated,
+                        listMode = res.listMode,
+                        dailyBudgetMinutes = res.dailyBudgetMinutes,
+                        budgetAction = res.budgetAction,
+                        dailyLaunchLimit = res.dailyLaunchLimit,
+                        maxMinutesPerLaunch = res.maxMinutesPerLaunch,
+                        pauseBeforeOpenSeconds = res.pauseBeforeOpenSeconds,
+                        pauseDurationChoices = res.pauseDurationChoices,
+                        pauseCustomMessage = res.pauseCustomMessage,
+                        colorTagKey = res.colorTagKey,
+                        iconTagKey = res.iconTagKey,
+                      )
+                    },
+                    onVerifyAndUpdateListExtended = { listId, res, pwd, cb ->
+                      viewModel.verifyAndUpdateAppList(
+                        listId = listId,
+                        name = res.name,
+                        isBlocklistMode = res.isBlocklistMode,
+                        packages = res.selectedPackages,
+                        setAsDefault = res.setAsDefault,
+                        password = pwd,
+                        onResult = cb,
+                        listMode = res.listMode,
+                        dailyBudgetMinutes = res.dailyBudgetMinutes,
+                        budgetAction = res.budgetAction,
+                        dailyLaunchLimit = res.dailyLaunchLimit,
+                        maxMinutesPerLaunch = res.maxMinutesPerLaunch,
+                        pauseBeforeOpenSeconds = res.pauseBeforeOpenSeconds,
+                        pauseDurationChoices = res.pauseDurationChoices,
+                        pauseCustomMessage = res.pauseCustomMessage,
+                        colorTagKey = res.colorTagKey,
+                        iconTagKey = res.iconTagKey,
+                        updateTagsAndLimits = true,
+                      )
+                    },
+                    onDuplicateList = viewModel.expansion::duplicateAppList,
+                    onOpenContentFilters = openContentFiltersScreen,
+                    onVerifyPartnerToken = viewModel::authorizePartnerToken,
                     scrollResetToken = pageScrollResetTokens[page],
                   )
                 ROUTE_STATS ->
@@ -853,12 +1326,16 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
                 ROUTE_SETTINGS ->
                   SettingsScreen(
                     uiState = uiState,
+                    onOpenPreferences = openPreferencesScreen,
                     onOpenCosmetics = openCosmeticsScreen,
                     onOpenDrawerOrganizer = openDrawerOrganizerScreen,
                     onOpenAdvancedSettings = openAdvancedSettingsScreen,
                     onOpenAccountabilitySettings = { scrollTo ->
                       openAccountabilitySettingsScreen(scrollTo, false)
                     },
+                    onOpenContentFilters = openContentFiltersScreen,
+                    onOpenContextTriggers = openContextTriggersScreen,
+                    onOpenSecurityAudit = openSecurityAuditScreen,
                     onExportBackup = { uri -> viewModel.exportBackupToUri(context, uri) },
                     onImportBackup = { uri -> viewModel.importBackupFromUri(context, uri) },
                     onVerifyAndImportBackup = { uri, pwd, cb ->
@@ -892,12 +1369,15 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               AccountabilityPasswordGateScreen(
                 title = "Device Setup Locked",
                 subtitle =
-                  "Accountability Lock is active. Enter your Accountability Password to open Device Setup & Permissions.",
+                  "Accountability Lock is active. Verify your Accountability Password or partner key to open Device Setup & Permissions.",
                 confirmLabel = "Open Device Setup",
                 showBackButton = true,
                 onBack = { navController.popBackStack() },
                 onVerifyPassword = viewModel::verifyAccountabilityPassword,
                 onUnlocked = { setupUnlocked = true },
+                hasBoundNfc = uiState.preferences.hasAccountabilityNfcTag,
+                hasBoundQr = uiState.preferences.hasAccountabilityQrCode,
+                onVerifyPartnerToken = viewModel::authorizePartnerToken,
                 testTagPrefix = "setup_accountability_gate",
               )
             } else {
@@ -909,6 +1389,46 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
                 onOpenWiki = openWikiScreen,
               )
             }
+          }
+          composable(
+            route = "$ROUTE_PREFERENCES_SETTINGS?scrollTo={scrollTo}",
+            arguments =
+              listOf(
+                navArgument("scrollTo") {
+                  type = NavType.StringType
+                  nullable = true
+                  defaultValue = null
+                }
+              ),
+          ) { backStackEntry ->
+            PreferencesSettingsScreen(
+              uiState = uiState,
+              onBack = { navController.popBackStack() },
+              onSetTimeFormatPreference = viewModel::setTimeFormatPreference,
+              onSetPreLockDelaySeconds = viewModel::setPreLockDelaySeconds,
+              onSetWarnZeroAllowedApps = viewModel::setWarnZeroAllowedApps,
+              onAddCustomDurationPreset = viewModel::addCustomDurationPreset,
+              onRemoveCustomDurationPreset = viewModel::removeCustomDurationPreset,
+              onResetCustomDurationPresets = viewModel::resetCustomDurationPresets,
+              onSetExtendActiveLockEnabled = viewModel.expansion::setExtendActiveLockEnabled,
+              onSetExtendActiveLockRequireUnlocked =
+                viewModel.expansion::setExtendActiveLockRequireUnlocked,
+              onSetStrictNoCancelFeatureEnabled =
+                viewModel.expansion::setStrictNoCancelFeatureEnabled,
+              onSetAllowlistEnforcementAction = viewModel.expansion::setAllowlistEnforcementAction,
+              onSetDailyLaunchLimitsFeatureEnabled =
+                viewModel.expansion::setDailyLaunchLimitsFeatureEnabled,
+              onSetAutoBlockNewInstalls = viewModel.expansion::setAutoBlockNewInstalls,
+              onSetDelayScheduleLockUntilAppCloses = viewModel::setDelayScheduleLockUntilAppCloses,
+              onSetAppOpenBiometricLock = viewModel.expansion::setAppOpenBiometricLock,
+              onSetHapticFeedbackMode = viewModel.expansion::setHapticFeedbackMode,
+              onSetFocusChimesEnabled = viewModel.expansion::setFocusChimesEnabled,
+              onSetLockEventLogLimit = viewModel.expansion::setLockEventLogLimit,
+              onVerifyAccountabilityPassword = viewModel::verifyAccountabilityPassword,
+              onVerifyAccountabilityToken = viewModel::authorizePartnerToken,
+              scrollTo = backStackEntry.arguments?.getString("scrollTo"),
+              onNotifySettingsSaved = viewModel::notifySettingsSaved,
+            )
           }
           composable(
             route = "$ROUTE_COSMETICS_SETTINGS?scrollTo={scrollTo}",
@@ -926,6 +1446,7 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onBack = { navController.popBackStack() },
               onSetDrawerSortMode = viewModel::setDrawerSortMode,
               onSetFloatingDrawerButtonEnabled = viewModel::setFloatingDrawerButtonEnabled,
+              onSetDrawerHeaderOptions = viewModel.expansion::setDrawerHeaderOptions,
               onOpenDrawerOrganizer = { openDrawerOrganizerScreen(null, null) },
               onSetAppTheme = { theme -> viewModel.setAppTheme(theme, systemInDark) },
               onSetFollowSystemTheme = { enabled ->
@@ -943,9 +1464,8 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
                   viewModel.applyPendingIconNowAndRestart(activity, systemInDark)
                 }
               },
-              onAddCustomDurationPreset = viewModel::addCustomDurationPreset,
-              onRemoveCustomDurationPreset = viewModel::removeCustomDurationPreset,
-              onResetCustomDurationPresets = viewModel::resetCustomDurationPresets,
+              onSetBlockedPopupCustomization = viewModel.expansion::setBlockedPopupCustomization,
+              onSetCardDensityCompact = viewModel.expansion::setCardDensityCompact,
               onShowMessage = showShortMessage,
               scrollTo = backStackEntry.arguments?.getString("scrollTo"),
               onNotifySettingsSaved = viewModel::notifySettingsSaved,
@@ -972,8 +1492,6 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               if (!requiresAdvancedGate) {
                 advancedUnlocked = true
               } else if (!hadAdvancedGate) {
-                // Keep unlocked during the initial visit where the user first sets the password;
-                // leaving Advanced Settings immediately resets this route state and re-locks it.
                 advancedUnlocked = true
               }
               hadAdvancedGate = requiresAdvancedGate
@@ -982,12 +1500,15 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               AccountabilityPasswordGateScreen(
                 title = "Advanced Settings Locked",
                 subtitle =
-                  "App Accountability Lock is active. Enter your Accountability Password to view or edit Advanced Settings. It will re-lock as soon as you exit.",
+                  "App Accountability Lock is active. Enter your Accountability Password or partner key to view or edit Advanced Settings. It will re-lock as soon as you exit.",
                 confirmLabel = "Unlock Advanced Settings",
                 showBackButton = true,
                 onBack = { navController.popBackStack() },
                 onVerifyPassword = viewModel::verifyAccountabilityPassword,
                 onUnlocked = { advancedUnlocked = true },
+                hasBoundNfc = uiState.preferences.hasAccountabilityNfcTag,
+                hasBoundQr = uiState.preferences.hasAccountabilityQrCode,
+                onVerifyPartnerToken = viewModel::authorizePartnerToken,
                 testTagPrefix = "advanced_accountability_gate",
               )
             } else {
@@ -1005,11 +1526,7 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
                 },
                 onSetDisableFaceUnlockWhileLocked = viewModel::setDisableFaceUnlockWhileLocked,
                 onSetGuardAndroidSettings = viewModel::setGuardAndroidSettings,
-                onSetPreLockDelaySeconds = viewModel::setPreLockDelaySeconds,
-                onSetWarnZeroAllowedApps = viewModel::setWarnZeroAllowedApps,
                 onSetLockAtScheduleStart = viewModel::setLockAtScheduleStart,
-                onSetDelayScheduleLockUntilAppCloses =
-                  viewModel::setDelayScheduleLockUntilAppCloses,
                 onSetRequirePasswordToDisableActiveSchedule =
                   viewModel::setRequirePasswordToDisableActiveSchedule,
                 onVerifyAndDisableActiveSchedulePassword = { pwd, cb ->
@@ -1020,9 +1537,14 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
                 onSetBlocklistBlockAction = viewModel::setBlocklistBlockAction,
                 onSetAllowUnprotectedBlockedPopupDeactivate =
                   viewModel::setAllowUnprotectedBlockedPopupDeactivate,
-                onSetTimeFormatPreference = viewModel::setTimeFormatPreference,
                 onSetOrChangeDeactivationPassword = viewModel::setOrChangeDeactivationPassword,
                 onDisableDeactivationPassword = viewModel::disableDeactivationPassword,
+                onSetNotificationMuteMode = viewModel.expansion::setNotificationMuteMode,
+                onSetDailyBudgetResetHour = viewModel.expansion::setDailyBudgetResetHour,
+                onSetExternalAutomation = viewModel.expansion::setExternalAutomation,
+                onOpenContentFilters = openContentFiltersScreen,
+                onOpenContextTriggers = openContextTriggersScreen,
+                onOpenSecurityAudit = openSecurityAuditScreen,
                 isAdvancedUnlockedViaAppLockGate = unlockedViaAppGate,
                 onOpenAccountabilitySettings = {
                   openAccountabilitySettingsScreen(null, unlockedViaAppGate)
@@ -1031,6 +1553,8 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
                 onVerifyAndDisableAccountabilityLock =
                   viewModel::verifyAndDisableAccountabilityLock,
                 onVerifyAccountabilityPassword = viewModel::verifyAccountabilityPassword,
+                onVerifyAccountabilityToken = viewModel::authorizePartnerToken,
+                onShowMessage = showShortMessage,
                 scrollTo = backStackEntry.arguments?.getString("scrollTo"),
                 onNotifySettingsSaved = viewModel::notifySettingsSaved,
                 onOpenLockEventLog = {
@@ -1069,8 +1593,6 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               if (!requiresPageGate) {
                 pageUnlocked = true
               } else if (!hadPageGate) {
-                // Keep unlocked during the initial visit where the user first sets their password;
-                // exiting immediately destroys this route state and re-locks the page.
                 pageUnlocked = true
               }
               hadPageGate = requiresPageGate
@@ -1079,12 +1601,15 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               AccountabilityPasswordGateScreen(
                 title = "Accountability Lock Settings",
                 subtitle =
-                  "Enter your Accountability Password to manage password settings, lock modes, and wrong-attempt cooldown delays. This page re-locks immediately when you exit.",
+                  "Verify your Accountability Password or partner key to manage password settings, partner NFC/QR keys, lock modes, and cooldowns. This page re-locks immediately when you exit.",
                 confirmLabel = "Unlock Settings",
                 showBackButton = true,
                 onBack = { navController.popBackStack() },
                 onVerifyPassword = viewModel::verifyAccountabilityPassword,
                 onUnlocked = { pageUnlocked = true },
+                hasBoundNfc = uiState.preferences.hasAccountabilityNfcTag,
+                hasBoundQr = uiState.preferences.hasAccountabilityQrCode,
+                onVerifyPartnerToken = viewModel::authorizePartnerToken,
                 testTagPrefix = "accountability_page_gate",
               )
             } else {
@@ -1103,6 +1628,13 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
                 onCheckMatchesDeactivationPassword = viewModel::checkMatchesDeactivationPassword,
                 onSetOrChangeAccountabilityPassword = viewModel::setOrChangeAccountabilityPassword,
                 onRemoveAccountabilityPassword = viewModel::removeAccountabilityPassword,
+                hasNfcHardware = uiState.systemStatus.hasNfcHardware,
+                isNfcEnabled = uiState.systemStatus.isNfcEnabled,
+                onBindNfcTag = viewModel.expansion::bindAccountabilityNfcTag,
+                onUnbindNfcTag = viewModel.expansion::unbindAccountabilityNfcTag,
+                onGenerateQrToken = viewModel.expansion::generateAccountabilityQrToken,
+                onRevokeQrToken = viewModel.expansion::revokeAccountabilityQrToken,
+                onVerifyPartnerToken = viewModel::authorizePartnerToken,
                 scrollTo = backStackEntry.arguments?.getString("scrollTo"),
                 onNotifySettingsSaved = viewModel::notifySettingsSaved,
               )
@@ -1113,6 +1645,42 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               uiState = uiState,
               onBack = { navController.popBackStack() },
               onClearLog = viewModel::clearLockLog,
+              onExportCsvToUri = { uri, sessionsToExport ->
+                viewModel.expansion.exportLockLogsCsvToUri(context, uri, sessionsToExport)
+              },
+            )
+          }
+          composable(ROUTE_SECURITY_AUDIT) {
+            SecurityAuditScreen(
+              uiState = uiState,
+              expansionState = expansionState,
+              onBack = { navController.popBackStack() },
+              onOpenSetup = openSetupScreen,
+              onReleaseQuarantinedApp = viewModel.expansion::removeQuarantinedApp,
+              onClearQuarantinedApps = viewModel.expansion::clearQuarantinedApps,
+              onClearAuditEvents = viewModel.expansion::clearSecurityAuditEvents,
+            )
+          }
+          composable(ROUTE_CONTENT_FILTERS) {
+            ContentFiltersScreen(
+              uiState = uiState,
+              expansionState = expansionState,
+              onBack = { navController.popBackStack() },
+              onOpenSetup = openSetupScreen,
+              onSaveRule = viewModel.expansion::saveContentFilterRule,
+              onToggleRule = viewModel.expansion::setContentFilterRuleEnabled,
+              onDeleteRule = viewModel.expansion::deleteContentFilterRule,
+            )
+          }
+          composable(ROUTE_CONTEXT_TRIGGERS) {
+            ContextTriggersScreen(
+              uiState = uiState,
+              expansionState = expansionState,
+              onBack = { navController.popBackStack() },
+              onSaveTrigger = viewModel.expansion::saveContextTrigger,
+              onToggleTrigger = viewModel.expansion::setContextTriggerEnabled,
+              onDeleteTrigger = viewModel.expansion::deleteContextTrigger,
+              onShowMessage = showShortMessage,
             )
           }
           composable(
@@ -1159,6 +1727,7 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
               onNavigateDestination = { destination ->
                 when (destination) {
                   WikiDestination.Setup -> openSetupScreen()
+                  is WikiDestination.Preferences -> openPreferencesScreen(destination.scrollTo)
                   is WikiDestination.Cosmetics -> openCosmeticsScreen(destination.scrollTo)
                   is WikiDestination.DrawerOrganizer ->
                     openDrawerOrganizerScreen(null, destination.scrollTo)
@@ -1166,6 +1735,9 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
                     openAdvancedSettingsScreen(destination.scrollTo)
                   is WikiDestination.AccountabilityLock ->
                     openAccountabilitySettingsScreen(destination.scrollTo, false)
+                  WikiDestination.ContentFilters -> openContentFiltersScreen()
+                  WikiDestination.ContextTriggers -> openContextTriggersScreen()
+                  WikiDestination.SecurityAudit -> openSecurityAuditScreen()
                   WikiDestination.LockEventLog ->
                     navController.navigate(ROUTE_LOCK_EVENT_LOG) { launchSingleTop = true }
                   WikiDestination.StatsAppFilter ->
@@ -1215,21 +1787,73 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
       AccountabilityPasswordGateScreen(
         title = "Allagí is Locked",
         subtitle =
-          "App Accountability Lock is enabled. Enter your Accountability Password before using Allagí.",
+          "App Accountability Lock is enabled. Verify your Accountability Password or partner key before using Allagí.",
         badgeText = "APP ACCOUNTABILITY LOCK",
         confirmLabel = "Unlock Allagí",
         showBackButton = false,
         onBack = { (context as? Activity)?.moveTaskToBack(true) },
         onVerifyPassword = viewModel::verifyAccountabilityPassword,
         onUnlocked = { isAppUnlockedForSession = true },
+        hasBoundNfc = uiState.preferences.hasAccountabilityNfcTag,
+        hasBoundQr = uiState.preferences.hasAccountabilityQrCode,
+        onVerifyPartnerToken = viewModel::authorizePartnerToken,
         testTagPrefix = "app_accountability_gate",
       )
+    } else if (showBiometricGate) {
+      Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxSize().testTag("app_biometric_gate_screen"),
+      ) {
+        Column(
+          modifier = Modifier.fillMaxSize().padding(32.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Fingerprint,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(64.dp),
+          )
+          Spacer(Modifier.height(16.dp))
+          Text(
+            text = "Allagí Privacy Lock",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+          )
+          Spacer(Modifier.height(8.dp))
+          Text(
+            text = "Authenticate with your device biometrics or screen lock PIN to continue.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          if (biometricErrorText != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+              text = biometricErrorText.orEmpty(),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.error,
+            )
+          }
+          Spacer(Modifier.height(20.dp))
+          Button(
+            onClick = { triggerDeviceBiometricAuth() },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.testTag("unlock_biometric_button"),
+          ) {
+            Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(8.dp))
+            Text("Unlock")
+          }
+        }
+      }
     }
   }
 
   val showWelcomePrompt =
     uiState.preferencesLoaded &&
       !showAppLockGate &&
+      !showBiometricGate &&
       !uiState.preferences.hasSeenTutorialPrompt &&
       !dismissFirstLaunchPrompt &&
       !showTutorialWalkthrough
@@ -1258,6 +1882,7 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
   val showEnforcementSetupDialog =
     uiState.preferencesLoaded &&
       !showAppLockGate &&
+      !showBiometricGate &&
       uiState.preferences.hasSeenTutorialPrompt &&
       !uiState.preferences.hasConfiguredInitialEnforcement &&
       !showTutorialWalkthrough &&
@@ -1298,7 +1923,7 @@ fun VaultLockRoot(viewModel: VaultLockViewModel = viewModel()) {
   }
 
   val pendingPromptIcon = iconRestartPromptPreset
-  if (pendingPromptIcon != null && !showAppLockGate) {
+  if (pendingPromptIcon != null && !showAppLockGate && !showBiometricGate) {
     IconRestartPromptDialog(
       targetPreset = pendingPromptIcon,
       onRestartNow = {

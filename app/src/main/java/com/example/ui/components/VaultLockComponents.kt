@@ -30,13 +30,30 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Nfc
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Work
+import androidx.compose.material3.FilterChip
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.data.CardTagColorOption
+import com.example.data.CardTagIconOption
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,11 +62,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -79,6 +98,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import androidx.core.graphics.drawable.toBitmap
+import com.example.domain.AccountabilityTokenCoordinator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -381,14 +401,49 @@ fun VerifyPasswordDialog(
     if (isAccountabilityPassword) "Accountability Password" else "Deactivation Password",
   errorMessage: String?,
   isVerifying: Boolean = false,
+  hasBoundNfc: Boolean = false,
+  hasBoundQr: Boolean = false,
+  onVerifyPartnerToken: ((String, Boolean, (String?, String?) -> Unit) -> Unit)? = null,
   onDismiss: () -> Unit,
   onConfirm: (String) -> Unit,
 ) {
   var password by remember { mutableStateOf("") }
   var showPassword by remember { mutableStateOf(false) }
+  var showQrScanner by remember { mutableStateOf(false) }
+  var partnerTokenError by remember { mutableStateOf<String?>(null) }
+  var partnerVerifying by remember { mutableStateOf(false) }
+
+  val partnerAuthEnabled =
+    isAccountabilityPassword && onVerifyPartnerToken != null && (hasBoundNfc || hasBoundQr)
+
+  if (partnerAuthEnabled && hasBoundNfc) {
+    DisposableEffect(Unit) {
+      AccountabilityTokenCoordinator.registerCaptureConsumer()
+      onDispose { AccountabilityTokenCoordinator.unregisterCaptureConsumer() }
+    }
+    LaunchedEffect(Unit) {
+      AccountabilityTokenCoordinator.scannedNfcUid.collect { uid ->
+        if (!partnerVerifying && !isVerifying) {
+          partnerVerifying = true
+          partnerTokenError = null
+          onVerifyPartnerToken?.invoke(uid, true) { err, verifiedToken ->
+            partnerVerifying = false
+            if (err == null && verifiedToken != null) {
+              onConfirm(verifiedToken)
+            } else {
+              partnerTokenError = err ?: "Unrecognized NFC chip."
+            }
+          }
+        }
+      }
+    }
+  }
+
+  val combinedError = errorMessage ?: partnerTokenError
+  val busy = isVerifying || partnerVerifying
 
   AlertDialog(
-    onDismissRequest = { if (!isVerifying) onDismiss() },
+    onDismissRequest = { if (!busy) onDismiss() },
     icon = {
       Icon(
         imageVector = Icons.Filled.Lock,
@@ -418,10 +473,13 @@ fun VerifyPasswordDialog(
         )
         OutlinedTextField(
           value = password,
-          onValueChange = { password = it },
+          onValueChange = {
+            password = it
+            partnerTokenError = null
+          },
           label = { Text(passwordLabel) },
           singleLine = true,
-          isError = errorMessage != null,
+          isError = combinedError != null,
           visualTransformation =
             if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
           keyboardOptions =
@@ -432,7 +490,7 @@ fun VerifyPasswordDialog(
           keyboardActions =
             KeyboardActions(
               onDone = {
-                if (!isVerifying && password.isNotEmpty()) {
+                if (!busy && password.isNotEmpty()) {
                   onConfirm(password)
                 }
               }
@@ -448,9 +506,54 @@ fun VerifyPasswordDialog(
           },
           modifier = Modifier.fillMaxWidth().testTag("verify_password_input"),
         )
-        if (errorMessage != null) {
+        if (partnerAuthEnabled) {
+          if (hasBoundNfc) {
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Nfc,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.secondary,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text =
+                    if (partnerVerifying) "Verifying partner NFC chip..."
+                    else "Tap your partner's bound NFC chip to unlock",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+              }
+            }
+          }
+          if (hasBoundQr) {
+            OutlinedButton(
+              onClick = { showQrScanner = true },
+              enabled = !busy,
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier.fillMaxWidth().testTag("verify_scan_partner_qr_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.QrCodeScanner,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
+              Text("Scan Partner QR Key")
+            }
+          }
+        }
+        if (combinedError != null) {
           Text(
-            text = errorMessage,
+            text = combinedError,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
             modifier = Modifier.testTag("verify_password_error"),
@@ -461,7 +564,7 @@ fun VerifyPasswordDialog(
     confirmButton = {
       Button(
         onClick = { onConfirm(password) },
-        enabled = !isVerifying && password.isNotEmpty(),
+        enabled = !busy && password.isNotEmpty(),
         colors =
           if (isDestructive) {
             ButtonDefaults.buttonColors(
@@ -477,9 +580,30 @@ fun VerifyPasswordDialog(
       }
     },
     dismissButton = {
-      TextButton(onClick = onDismiss, enabled = !isVerifying) { Text("Cancel") }
+      TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }
     },
   )
+
+  if (showQrScanner && onVerifyPartnerToken != null) {
+    QrScannerDialog(
+      title = "Scan Partner QR Key",
+      subtitle = "Scan or pick your accountability partner's bound QR key.",
+      onDismiss = { showQrScanner = false },
+      onScanned = { raw ->
+        showQrScanner = false
+        partnerVerifying = true
+        partnerTokenError = null
+        onVerifyPartnerToken(raw, false) { err, verifiedToken ->
+          partnerVerifying = false
+          if (err == null && verifiedToken != null) {
+            onConfirm(verifiedToken)
+          } else {
+            partnerTokenError = err ?: "Unrecognized partner QR key."
+          }
+        }
+      },
+    )
+  }
 }
 
 @Composable
@@ -909,4 +1033,110 @@ fun ZeroAllowedAppsWarningDialog(
       }
     },
   )
+}
+
+fun resolveCardTagColor(colorKey: String?): Color? =
+  CardTagColorOption.fromStorageKey(colorKey)?.let { Color(it.colorHex) }
+
+fun resolveCardTagIcon(iconKey: String?): ImageVector? =
+  when (CardTagIconOption.fromStorageKey(iconKey)) {
+    CardTagIconOption.WORK -> Icons.Filled.Work
+    CardTagIconOption.STUDY -> Icons.Filled.School
+    CardTagIconOption.SLEEP -> Icons.Filled.Bedtime
+    CardTagIconOption.GYM -> Icons.Filled.FitnessCenter
+    CardTagIconOption.SOCIAL -> Icons.Filled.Group
+    CardTagIconOption.GAMING -> Icons.Filled.SportsEsports
+    CardTagIconOption.SHIELD -> Icons.Filled.Shield
+    CardTagIconOption.STAR -> Icons.Filled.Star
+    null -> null
+  }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CardTagPickerSection(
+  selectedColorKey: String?,
+  selectedIconKey: String?,
+  onSelectColorKey: (String?) -> Unit,
+  onSelectIconKey: (String?) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Column(
+    modifier = modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Text(
+      text = "Color Tag (optional)",
+      style = MaterialTheme.typography.labelLarge,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    FlowRow(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      FilterChip(
+        selected = selectedColorKey == null,
+        onClick = { onSelectColorKey(null) },
+        label = { Text("None") },
+      )
+      CardTagColorOption.entries.forEach { option ->
+        val selected = selectedColorKey == option.storageKey
+        val dotColor = Color(option.colorHex)
+        Surface(
+          onClick = { onSelectColorKey(if (selected) null else option.storageKey) },
+          shape = CircleShape,
+          color = dotColor,
+          border =
+            if (selected) BorderStroke(2.5.dp, MaterialTheme.colorScheme.onSurface)
+            else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.size(34.dp),
+        ) {
+          if (selected) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+              Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = option.label,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
+        }
+      }
+    }
+
+    Text(
+      text = "Icon Tag (optional)",
+      style = MaterialTheme.typography.labelLarge,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    FlowRow(
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      FilterChip(
+        selected = selectedIconKey == null,
+        onClick = { onSelectIconKey(null) },
+        label = { Text("None") },
+      )
+      CardTagIconOption.entries.forEach { option ->
+        val selected = selectedIconKey == option.storageKey
+        val icon = resolveCardTagIcon(option.storageKey)
+        FilterChip(
+          selected = selected,
+          onClick = { onSelectIconKey(if (selected) null else option.storageKey) },
+          leadingIcon =
+            icon?.let {
+              {
+                Icon(
+                  imageVector = it,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp),
+                )
+              }
+            },
+          label = { Text(option.label) },
+        )
+      }
+    }
+  }
 }

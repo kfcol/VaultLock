@@ -17,10 +17,42 @@ object ChangelogCatalog {
   val entries: List<ChangelogEntry> =
     listOf(
       ChangelogEntry(
+        versionLabel = "v2.4.0",
+        dateLabel = "Dec 11, 2026",
+        title = "Preferences Suite, Budgets & Pause Mode, Partner NFC/QR Keys, Filters & Triggers",
+        isLatest = true,
+        highlights =
+          listOf(
+            "Added a dedicated Preferences section in Settings for everyday convenience settings (Time Format, Quick Lock Presets, Pre-Lock Delay, Extend Active Lock with unlock check, Strict No-Cancel, Default Action Outside Allowed Apps, Wait-to-Lock-Until-Closes, Daily Launch Limits toggle, Auto-Block New Installs, App-Open Biometric/PIN lock, Haptics & Focus Chimes, and rolling Lock Event Log retention cap).",
+            "Fixed pre-schedule reminder alarm timing to fire strictly at the configured lead time (e.g. exact 15m before start) using Android exact alarms, and added Vacation Pause, per-schedule Start/End dates, Skip Next Occurrence, and per-schedule actions outside allowed apps (Lock Screen, Open Drawer, or Locked Popup + Drawer).",
+            "Upgraded Lock Now with Strict No-Cancel commitment sessions, one-tap Focus Presets (Deep Work, Study, Sleep, Social Detox), optional session tags, and active-lock time extensions (+15m / +30m / +1h) guarded by phone unlock state by default.",
+            "Added Partner NFC Chip and QR Code key binding inside Accountability Lock so a trusted partner can authorize unlocks without typing a password every time.",
+            "Upgraded App Lists with Pause-to-Open mode (breathing countdown), Daily Usage Budgets, Daily Launch Limits (off by default in Preferences), Session Timers, and custom color/icon card badges.",
+            "Added Notification Muting & DND Sync in Advanced Settings that holds captured notifications silently during active locks and automatically pops them back up normally once the lock ends.",
+            "Added Short-Form Feed & Web Filters (YouTube Shorts, IG/FB Reels, TikTok, domains & keywords), Automated Context Triggers (Wi-Fi, GPS, NFC, QR, bedtime charging), Tasker/Intent automation, Security & Tamper Audit, New-Install Quarantine, 3 new home widgets (2×2 Status, 4×1 Presets, 2×2 Streak), Drawer HUD & Speed Dial, Compact Card Density, Custom Blocked Screen Copy, CSV Lock Event Log export, and an expandable Stats Heat Map & Personal Records view.",
+          ),
+      ),
+      ChangelogEntry(
+        versionLabel = "v2.3.0",
+        dateLabel = "Dec 7, 2026",
+        title = "Custom Icons Picker, Restart Return to Cosmetics & Schedules/Lists Multi-Select + Drag Reorder",
+        isLatest = false,
+        highlights =
+          listOf(
+            "Renamed \"Match App Icon to Theme\" to \"Custom Icons\" and made the mini icon badge next to the toggle clickable on every theme (not just Custom themes) — tap it to pick any of the 22 bundled adaptive icon colors or select \"Match Active Theme\".",
+            "Tapping the icon badge while Custom Icons is off opens the picker and automatically turns Custom Icons on when you pick a color; toggling Custom Icons off returns to the classic blue emblem while remembering your selected color.",
+            "Restarting the app to apply an icon change now returns you straight back to the Cosmetics page with the App Theme section already expanded and scrolled to Custom Icons (and pressing Back returns cleanly to Settings).",
+            "Restored long-press multi-select batch deletion on both the Schedules tab and the Lists tab: hold and release any card to enter selection mode, tap other cards (or Select All), and delete them together via the pinned contextual action bar — while safely skipping active running schedules and asking for your Accountability or Deactivation password only once per batch when protected items are included.",
+            "Restored long-press drag-to-reorder on both the Schedules tab and the Lists tab: hold and drag any card vertically with haptic feedback, smooth elevation, live swap animations, edge auto-scrolling, and temporary horizontal pager locking so you can pin favorite schedules or lists at the top.",
+            "Persisted custom schedule and app list ordering in local storage (database schema v11 with automatic backfill preserving existing order) and included sort order in JSON backup exports and imports.",
+            "Updated Settings Search, the 13-chapter In-App Wiki, the first-launch Start Tutorial, and the GitHub README to match.",
+          ),
+      ),
+      ChangelogEntry(
         versionLabel = "v2.2.0",
         dateLabel = "Dec 7, 2026",
         title = "In-App Wiki, Unified Search & Highlight Navigation, Modernized Tutorial & UX Polish",
-        isLatest = true,
+        isLatest = false,
         highlights =
           listOf(
             "Added a comprehensive, 100% offline 13-chapter In-App Wiki covering every feature, permission, security mode, theme option, and troubleshooting tip — replacing all \"Replay Tutorial\" buttons in Settings, Device Setup, and Settings Search.",

@@ -81,6 +81,9 @@ fun formatMinutesAsTime(totalMinutes: Int, is24Hour: Boolean = false): String {
   return String.format(Locale.US, "%d:%02d %s", hour12, minute, amPm)
 }
 
+fun formatClockHour(hour: Int, is24Hour: Boolean = false): String =
+  formatMinutesAsTime(hour.coerceIn(0, 23) * 60, is24Hour)
+
 fun formatTimestampAsTime(millis: Long, is24Hour: Boolean): String {
   val pattern = if (is24Hour) "HH:mm" else "h:mm a"
   return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(millis))

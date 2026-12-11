@@ -42,34 +42,28 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.Widgets
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -89,10 +83,6 @@ import com.example.data.DrawerSortMode
 import com.example.domain.AppIconPreset
 import com.example.domain.AppThemeOption
 import com.example.domain.CustomThemePalette
-import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
-import com.example.domain.STANDARD_MAX_DURATION_MINUTES
-import com.example.domain.formatDurationCompact
-import com.example.domain.formatDurationHuman
 import com.example.service.VaultLockTileService
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AdaptiveButtonRow
@@ -112,6 +102,9 @@ import com.example.ui.theme.RedBlackCrimson
 import com.example.ui.theme.WarmBedtimeAmber
 import com.example.ui.theme.WarmBedtimeBg
 import com.example.ui.widget.CompactLockWidgetProvider
+import com.example.ui.widget.PresetsLockWidgetProvider
+import com.example.ui.widget.StatusLockWidgetProvider
+import com.example.ui.widget.StreakLockWidgetProvider
 import com.example.ui.widget.WideLockWidgetProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -123,6 +116,7 @@ fun CosmeticsSettingsScreen(
   onBack: () -> Unit,
   onSetDrawerSortMode: (DrawerSortMode) -> Unit,
   onSetFloatingDrawerButtonEnabled: (Boolean) -> Unit,
+  onSetDrawerHeaderOptions: (Boolean, Boolean, Boolean, String) -> Unit = { _, _, _, _ -> },
   onOpenDrawerOrganizer: () -> Unit,
   onSetAppTheme: (AppThemeOption) -> Unit,
   onSetFollowSystemTheme: (Boolean) -> Unit,
@@ -131,33 +125,34 @@ fun CosmeticsSettingsScreen(
   onSetCustomAppIconKey: (String?, Boolean) -> Unit = { _, _ -> },
   appliedLauncherPreset: AppIconPreset? = null,
   onRestartToApplyIcon: () -> Unit = {},
-  onAddCustomDurationPreset: (Int) -> Unit,
-  onRemoveCustomDurationPreset: (Int) -> Unit,
-  onResetCustomDurationPresets: () -> Unit,
+  onSetBlockedPopupCustomization: (String, String, Boolean) -> Unit = { _, _, _ -> },
+  onSetCardDensityCompact: (Boolean) -> Unit = {},
   onShowMessage: (String) -> Unit,
   scrollTo: String? = null,
   onNotifySettingsSaved: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
-  val appTheme = uiState.preferences.appTheme
-  val followSystemTheme = uiState.preferences.followSystemTheme
-  val customPalette = uiState.preferences.customThemePalette
+  val prefs = uiState.preferences
+  val appTheme = prefs.appTheme
+  val followSystemTheme = prefs.followSystemTheme
+  val customPalette = prefs.customThemePalette
   val systemInDark = isSystemInDarkTheme()
-  val sortMode = uiState.preferences.drawerSortMode
+  val sortMode = prefs.drawerSortMode
   val folderCount = uiState.drawerFolders.size
   val hiddenFolderCount = uiState.drawerFolders.count { it.isHidden }
   val hiddenAppCount = uiState.drawerAppConfigs.values.count { it.isHidden }
-  val allowExtendedDuration = uiState.preferences.allowExtendedLockDuration
-  val maxDuration =
-    if (allowExtendedDuration) EXTENDED_MAX_DURATION_MINUTES else STANDARD_MAX_DURATION_MINUTES
-  val customPresets =
-    remember(uiState.preferences.customDurationPresets, maxDuration) {
-      uiState.preferences.customDurationPresets.filter { it in 1..maxDuration }
-    }
 
-  var showAddPresetDialog by remember { mutableStateOf(false) }
   var showCustomThemeEditor by remember { mutableStateOf(false) }
+  var speedDialInput by remember(prefs.drawerPinnedDialNumbers) {
+    mutableStateOf(prefs.drawerPinnedDialNumbers)
+  }
+  var blockedTitleInput by remember(prefs.blockedPopupTitle) {
+    mutableStateOf(prefs.blockedPopupTitle)
+  }
+  var blockedMsgInput by remember(prefs.blockedPopupMessage) {
+    mutableStateOf(prefs.blockedPopupMessage)
+  }
   var modifiedSettings by remember { mutableStateOf(false) }
   var drawerSectionExpanded by remember { mutableStateOf(false) }
   var themeSectionExpanded by remember { mutableStateOf(false) }
@@ -185,13 +180,18 @@ fun CosmeticsSettingsScreen(
     if (!scrollTo.isNullOrBlank()) {
       val cardIndex =
         when (scrollTo) {
-          "drawer_layout", "floating_drawer_button" -> 1
+          "drawer_layout", "floating_drawer_button", "drawer_header_options" -> 1
           "app_theme", "themed_app_icon" -> 2
           "quick_tile_widgets" -> 3
-          "quick_lock_presets" -> 4
+          "card_density" -> 4
+          "blocked_popup_customization" -> 5
           else -> -1
         }
-      if (scrollTo == "drawer_layout" || scrollTo == "floating_drawer_button") {
+      if (
+        scrollTo == "drawer_layout" ||
+          scrollTo == "floating_drawer_button" ||
+          scrollTo == "drawer_header_options"
+      ) {
         drawerSectionExpanded = true
       } else if (scrollTo == "app_theme" || scrollTo == "themed_app_icon") {
         themeSectionExpanded = true
@@ -200,10 +200,15 @@ fun CosmeticsSettingsScreen(
         val scrollOffset =
           when (scrollTo) {
             "floating_drawer_button" -> 160
+            "drawer_header_options" -> 340
             "themed_app_icon" -> 260
             else -> 0
           }
-        listState.animateScrollToItem(cardIndex, scrollOffset)
+        listState.animateScrollToItem(cardIndex, 0)
+        if (scrollOffset > 0) {
+          delay(240L)
+          listState.animateScrollToItem(cardIndex, scrollOffset)
+        }
         highlightedId = scrollTo
       }
     }
@@ -245,7 +250,7 @@ fun CosmeticsSettingsScreen(
               color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
-              text = "Customize drawer layout, themes, quick lock presets, Quick Tile & widgets.",
+              text = "Customize themes, custom icons, drawer HUD, blocked screen style, Tile & 5 widgets.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -256,7 +261,8 @@ fun CosmeticsSettingsScreen(
       // 1. Notification Drawer Layout
       item(key = "drawer_layout", contentType = "drawer_customization_card") {
         val allowlistCount = uiState.appLists.count { !it.isBlocklistMode }
-        val isDrawerHighlighted = highlightedId == "drawer_layout"
+        val isDrawerHighlighted =
+          highlightedId == "drawer_layout" || highlightedId == "drawer_header_options"
         val drawerBorderColor by
           animateColorAsState(
             targetValue =
@@ -407,6 +413,95 @@ fun CosmeticsSettingsScreen(
                     onSetFloatingDrawerButtonEnabled(enabled)
                   },
                 )
+
+                HorizontalDivider(
+                  color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                )
+
+                Text(
+                  text = "Drawer Header HUD & Speed Dial",
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+
+                SettingsToggleRow(
+                  title = "Show clock & battery %",
+                  subtitle = "Displays current time and battery percentage inside the Allowed Apps Drawer.",
+                  checked = prefs.drawerShowClockBattery,
+                  testTag = "toggle_drawer_clock_battery",
+                  highlight = highlightedId == "drawer_header_options",
+                  onCheckedChange = { enabled ->
+                    modifiedSettings = true
+                    onSetDrawerHeaderOptions(
+                      enabled,
+                      prefs.drawerShowCountdown,
+                      prefs.drawerShowTorchToggle,
+                      speedDialInput,
+                    )
+                  },
+                )
+
+                SettingsToggleRow(
+                  title = "Show countdown timer bar",
+                  subtitle = "Shows remaining lock time prominently above your allowed apps.",
+                  checked = prefs.drawerShowCountdown,
+                  testTag = "toggle_drawer_countdown",
+                  onCheckedChange = { enabled ->
+                    modifiedSettings = true
+                    onSetDrawerHeaderOptions(
+                      prefs.drawerShowClockBattery,
+                      enabled,
+                      prefs.drawerShowTorchToggle,
+                      speedDialInput,
+                    )
+                  },
+                )
+
+                SettingsToggleRow(
+                  title = "Show flashlight toggle",
+                  subtitle = "Quick torch button in the Allowed Apps Drawer header.",
+                  checked = prefs.drawerShowTorchToggle,
+                  testTag = "toggle_drawer_torch",
+                  onCheckedChange = { enabled ->
+                    modifiedSettings = true
+                    onSetDrawerHeaderOptions(
+                      prefs.drawerShowClockBattery,
+                      prefs.drawerShowCountdown,
+                      enabled,
+                      speedDialInput,
+                    )
+                  },
+                )
+
+                OutlinedTextField(
+                  value = speedDialInput,
+                  onValueChange = { speedDialInput = it },
+                  label = { Text("Pinned Speed-Dial Numbers") },
+                  placeholder = { Text("e.g. Mom:555-0101, 911") },
+                  supportingText = {
+                    Text("Comma-separated contacts or numbers shown for quick calling in the Drawer.")
+                  },
+                  singleLine = true,
+                  modifier = Modifier.fillMaxWidth().testTag("drawer_speed_dial_input"),
+                )
+
+                FilledTonalButton(
+                  onClick = {
+                    modifiedSettings = true
+                    onSetDrawerHeaderOptions(
+                      prefs.drawerShowClockBattery,
+                      prefs.drawerShowCountdown,
+                      prefs.drawerShowTorchToggle,
+                      speedDialInput.trim(),
+                    )
+                    onShowMessage("Drawer speed-dial contacts saved.")
+                  },
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.fillMaxWidth().testTag("save_drawer_speed_dial_button"),
+                ) {
+                  SingleLineFitText(text = "Save Speed-Dial Numbers")
+                }
               }
             }
           }
@@ -754,7 +849,7 @@ fun CosmeticsSettingsScreen(
 
             Text(
               text =
-                "Add the Allagí Quick Settings tile or place 1×1 Compact and 3×1 Bar widgets on your home screen. Each widget can trigger a preset duration or open a quick menu.",
+                "Add the Allagí Quick Settings tile or place any of 5 home widgets: 1×1 Compact, 3×1 Bar, 2×2 Status, 4×1 Presets, or 2×2 Streak.",
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -826,27 +921,72 @@ fun CosmeticsSettingsScreen(
                     }
                   },
                 )
+                AdaptiveButtonRow(
+                  first = { btnMod ->
+                    OutlinedButton(
+                      onClick = {
+                        awm.requestPinAppWidget(
+                          ComponentName(context, StatusLockWidgetProvider::class.java),
+                          null,
+                          null,
+                        )
+                      },
+                      shape = RoundedCornerShape(12.dp),
+                      modifier = btnMod.testTag("pin_status_widget_button"),
+                    ) {
+                      SingleLineFitText(text = "Pin 2×2 Status")
+                    }
+                  },
+                  second = { btnMod ->
+                    OutlinedButton(
+                      onClick = {
+                        awm.requestPinAppWidget(
+                          ComponentName(context, PresetsLockWidgetProvider::class.java),
+                          null,
+                          null,
+                        )
+                      },
+                      shape = RoundedCornerShape(12.dp),
+                      modifier = btnMod.testTag("pin_presets_widget_button"),
+                    ) {
+                      SingleLineFitText(text = "Pin 4×1 Presets")
+                    }
+                  },
+                )
+                OutlinedButton(
+                  onClick = {
+                    awm.requestPinAppWidget(
+                      ComponentName(context, StreakLockWidgetProvider::class.java),
+                      null,
+                      null,
+                    )
+                  },
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.fillMaxWidth().testTag("pin_streak_widget_button"),
+                ) {
+                  SingleLineFitText(text = "Pin 2×2 Streak Widget")
+                }
               }
             }
           }
         }
       }
 
-      // 4. Quick Lock Presets
-      item(key = "quick_lock_presets", contentType = "quick_presets_card") {
-        val isPresetsHighlighted = highlightedId == "quick_lock_presets"
-        val presetsBorderColor by
+      // 4. Card Density
+      item(key = "card_density", contentType = "card_density_card") {
+        val isDensityHighlighted = highlightedId == "card_density"
+        val densityBorderColor by
           animateColorAsState(
             targetValue =
-              if (isPresetsHighlighted) MaterialTheme.colorScheme.primary
+              if (isDensityHighlighted) MaterialTheme.colorScheme.primary
               else MaterialTheme.colorScheme.outlineVariant,
             animationSpec = tween(220),
-            label = "cosmetics_presets_border",
+            label = "cosmetics_density_border",
           )
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(if (isPresetsHighlighted) 2.dp else 1.dp, presetsBorderColor),
+          border = BorderStroke(if (isDensityHighlighted) 2.dp else 1.dp, densityBorderColor),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
@@ -864,79 +1004,142 @@ fun CosmeticsSettingsScreen(
                 modifier = Modifier.weight(1f),
               ) {
                 Icon(
-                  imageVector = Icons.Filled.Timer,
+                  imageVector = Icons.Filled.ViewAgenda,
                   contentDescription = null,
                   tint = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                  text = "Quick Lock Presets",
+                  text = "List & Schedule Layout",
                   style = MaterialTheme.typography.titleMedium,
                 )
               }
-              TextButton(
-                onClick = {
-                  modifiedSettings = true
-                  onResetCustomDurationPresets()
-                },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.testTag("reset_presets_button"),
+              StatusPill(
+                text = if (prefs.cardDensityCompact) "COMPACT" else "STANDARD",
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+            }
+
+            SettingsToggleRow(
+              title = "Compact card density",
+              subtitle =
+                "Tighten vertical padding on Schedules and Lists cards so more items fit on screen.",
+              checked = prefs.cardDensityCompact,
+              testTag = "toggle_card_density_compact",
+              highlight = isDensityHighlighted,
+              onCheckedChange = { enabled ->
+                modifiedSettings = true
+                onSetCardDensityCompact(enabled)
+              },
+            )
+          }
+        }
+      }
+
+      // 5. Blocked Screen Customization
+      item(key = "blocked_popup_customization", contentType = "blocked_popup_card") {
+        val isPopupHighlighted = highlightedId == "blocked_popup_customization"
+        val popupBorderColor by
+          animateColorAsState(
+            targetValue =
+              if (isPopupHighlighted) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(220),
+            label = "cosmetics_popup_border",
+          )
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(if (isPopupHighlighted) 2.dp else 1.dp, popupBorderColor),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
               ) {
                 Icon(
-                  imageVector = Icons.Filled.Refresh,
+                  imageVector = Icons.Filled.Block,
                   contentDescription = null,
-                  modifier = Modifier.size(15.dp),
+                  tint = MaterialTheme.colorScheme.primary,
                 )
-                Spacer(Modifier.size(4.dp))
-                SingleLineFitText(
-                  text = "Reset Defaults",
-                  style = MaterialTheme.typography.labelMedium,
+                Text(
+                  text = "Blocked Screen Style",
+                  style = MaterialTheme.typography.titleMedium,
                 )
               }
+              StatusPill(
+                text =
+                  if (prefs.blockedPopupTitle.isBlank() && prefs.blockedPopupMessage.isBlank()) "DEFAULT"
+                  else "CUSTOM",
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+              )
             }
 
             Text(
               text =
-                "Add or remove quick-select duration buttons shown on the Lock screen and Quick Menu.",
+                "Customize the fullscreen blocked overlay headline, motivational reminder, and today's attempt counter.",
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              customPresets.forEach { presetMins ->
-                InputChip(
-                  selected = false,
-                  onClick = {
-                    modifiedSettings = true
-                    onRemoveCustomDurationPreset(presetMins)
-                  },
-                  label = { Text(formatDurationCompact(presetMins)) },
-                  trailingIcon = {
-                    Icon(
-                      imageVector = Icons.Filled.Close,
-                      contentDescription = "Remove ${formatDurationCompact(presetMins)}",
-                      modifier = Modifier.size(15.dp),
-                    )
-                  },
-                  modifier = Modifier.testTag("settings_preset_chip_${presetMins}m"),
-                )
-              }
+            OutlinedTextField(
+              value = blockedTitleInput,
+              onValueChange = { blockedTitleInput = it },
+              label = { Text("Custom Headline") },
+              placeholder = { Text("Stay focused!") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth().testTag("blocked_popup_title_input"),
+            )
 
-              FilledTonalButton(
-                onClick = { showAddPresetDialog = true },
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier.testTag("add_custom_preset_button"),
-              ) {
-                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.size(4.dp))
-                SingleLineFitText(
-                  text = "Add Preset",
-                  style = MaterialTheme.typography.labelMedium,
+            OutlinedTextField(
+              value = blockedMsgInput,
+              onValueChange = { blockedMsgInput = it },
+              label = { Text("Custom Message / Quote") },
+              placeholder = { Text("This app is blocked right now.") },
+              maxLines = 3,
+              modifier = Modifier.fillMaxWidth().testTag("blocked_popup_message_input"),
+            )
+
+            SettingsToggleRow(
+              title = "Show today's blocked attempt counter",
+              subtitle = "Displays how many times blocked apps were caught today on the overlay.",
+              checked = prefs.blockedPopupShowAttempts,
+              testTag = "toggle_blocked_popup_show_attempts",
+              onCheckedChange = { showAttempts ->
+                modifiedSettings = true
+                onSetBlockedPopupCustomization(
+                  blockedTitleInput.trim(),
+                  blockedMsgInput.trim(),
+                  showAttempts,
                 )
-              }
+              },
+            )
+
+            Button(
+              onClick = {
+                modifiedSettings = true
+                onSetBlockedPopupCustomization(
+                  blockedTitleInput.trim(),
+                  blockedMsgInput.trim(),
+                  prefs.blockedPopupShowAttempts,
+                )
+                onShowMessage("Blocked screen copy saved.")
+              },
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth().testTag("save_blocked_popup_copy_button"),
+            ) {
+              SingleLineFitText(text = "Save Blocked Screen Copy")
             }
           }
         }
@@ -952,18 +1155,6 @@ fun CosmeticsSettingsScreen(
     )
   }
 
-  if (showAddPresetDialog) {
-    AddPresetDurationDialog(
-      allowExtendedDays = allowExtendedDuration,
-      onDismiss = { showAddPresetDialog = false },
-      onAdd = { mins ->
-        modifiedSettings = true
-        onAddCustomDurationPreset(mins)
-        showAddPresetDialog = false
-      },
-    )
-  }
-
   if (showCustomThemeEditor) {
     CustomThemeEditorDialog(
       initialPalette = customPalette,
@@ -975,97 +1166,4 @@ fun CosmeticsSettingsScreen(
       },
     )
   }
-}
-
-@Composable
-private fun AddPresetDurationDialog(
-  allowExtendedDays: Boolean,
-  onDismiss: () -> Unit,
-  onAdd: (Int) -> Unit,
-) {
-  val maxDuration =
-    if (allowExtendedDays) EXTENDED_MAX_DURATION_MINUTES else STANDARD_MAX_DURATION_MINUTES
-  var days by remember { mutableIntStateOf(0) }
-  var hours by remember { mutableIntStateOf(0) }
-  var minutes by remember { mutableIntStateOf(25) }
-
-  val rawTotal =
-    (if (allowExtendedDays) days * STANDARD_MAX_DURATION_MINUTES else 0) + hours * 60 + minutes
-  val clampedTotal = rawTotal.coerceIn(0, maxDuration)
-
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text("Add Quick Lock Preset") },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-          text = "Create a custom quick-select button for the Lock screen.",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          if (allowExtendedDays) {
-            DurationUnitStepper(
-              label = "Days",
-              value = days,
-              maxValue = 30,
-              onValueChange = { days = it },
-              testTagPrefix = "preset_add_days",
-              modifier = Modifier.weight(1f),
-            )
-          }
-          DurationUnitStepper(
-            label = "Hours",
-            value = hours,
-            maxValue = if (allowExtendedDays) 23 else 24,
-            onValueChange = { hours = it },
-            testTagPrefix = "preset_add_hours",
-            modifier = Modifier.weight(1f),
-          )
-          DurationUnitStepper(
-            label = "Minutes",
-            value = minutes,
-            maxValue = 59,
-            onValueChange = { minutes = it },
-            testTagPrefix = "preset_add_minutes",
-            modifier = Modifier.weight(1f),
-          )
-        }
-        Surface(
-          shape = RoundedCornerShape(10.dp),
-          color =
-            if (clampedTotal == 0) MaterialTheme.colorScheme.errorContainer
-            else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Text(
-            text =
-              if (clampedTotal == 0) "Enter at least 1 minute"
-              else "Preset button: ${formatDurationHuman(clampedTotal)}",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color =
-              if (clampedTotal == 0) MaterialTheme.colorScheme.onErrorContainer
-              else MaterialTheme.colorScheme.onPrimaryContainer,
-            modifier = Modifier.padding(12.dp),
-          )
-        }
-      }
-    },
-    confirmButton = {
-      Button(
-        onClick = { onAdd(clampedTotal.coerceAtLeast(1)) },
-        enabled = clampedTotal >= 1,
-        modifier = Modifier.testTag("confirm_add_preset_button"),
-      ) {
-        SingleLineFitText(text = "Add Button")
-      }
-    },
-    dismissButton = {
-      TextButton(onClick = onDismiss) { Text("Cancel") }
-    },
-  )
 }

@@ -39,10 +39,10 @@ interface VaultLockDao {
   suspend fun deleteAllAllowedAppsEverywhere()
 
   // Named App Lists (Allowlists & Blocklists)
-  @Query("SELECT * FROM app_lists ORDER BY createdAtMillis ASC, id ASC")
+  @Query("SELECT * FROM app_lists ORDER BY sortOrder ASC, createdAtMillis ASC, id ASC")
   fun observeAppLists(): Flow<List<AppListEntity>>
 
-  @Query("SELECT * FROM app_lists ORDER BY createdAtMillis ASC, id ASC")
+  @Query("SELECT * FROM app_lists ORDER BY sortOrder ASC, createdAtMillis ASC, id ASC")
   suspend fun getAllAppLists(): List<AppListEntity>
 
   @Query("SELECT * FROM app_lists WHERE id = :id LIMIT 1")
@@ -57,6 +57,16 @@ interface VaultLockDao {
   @Query("UPDATE app_lists SET drawerSortMode = :sortMode WHERE id = :listId")
   suspend fun setAppListDrawerSortMode(listId: Long, sortMode: String)
 
+  @Query("UPDATE app_lists SET sortOrder = :sortOrder WHERE id = :id")
+  suspend fun setAppListSortOrder(id: Long, sortOrder: Int)
+
+  @Transaction
+  suspend fun updateAppListSortOrders(orderedIds: List<Long>) {
+    orderedIds.forEachIndexed { index, id ->
+      setAppListSortOrder(id = id, sortOrder = index)
+    }
+  }
+
   @Query("DELETE FROM app_lists WHERE id = :id")
   suspend fun deleteAppListById(id: Long)
 
@@ -66,10 +76,10 @@ interface VaultLockDao {
   @Query("UPDATE schedules SET appListId = NULL WHERE appListId = :listId")
   suspend fun clearScheduleAppListReferences(listId: Long)
 
-  @Query("SELECT * FROM schedules ORDER BY startMinutes ASC, id ASC")
+  @Query("SELECT * FROM schedules ORDER BY sortOrder ASC, startMinutes ASC, id ASC")
   fun observeSchedules(): Flow<List<ScheduleEntity>>
 
-  @Query("SELECT * FROM schedules ORDER BY startMinutes ASC, id ASC")
+  @Query("SELECT * FROM schedules ORDER BY sortOrder ASC, startMinutes ASC, id ASC")
   suspend fun getAllSchedules(): List<ScheduleEntity>
 
   @Query("SELECT * FROM schedules WHERE enabled = 1")
@@ -83,6 +93,16 @@ interface VaultLockDao {
 
   @Update
   suspend fun updateSchedule(schedule: ScheduleEntity)
+
+  @Query("UPDATE schedules SET sortOrder = :sortOrder WHERE id = :id")
+  suspend fun setScheduleSortOrder(id: Long, sortOrder: Int)
+
+  @Transaction
+  suspend fun updateScheduleSortOrders(orderedIds: List<Long>) {
+    orderedIds.forEachIndexed { index, id ->
+      setScheduleSortOrder(id = id, sortOrder = index)
+    }
+  }
 
   @Query("DELETE FROM schedules WHERE id = :id")
   suspend fun deleteScheduleById(id: Long)
@@ -193,10 +213,14 @@ interface VaultLockDao {
   @Query("DELETE FROM lock_day_stats")
   suspend fun deleteAllLockDayStats()
 
-  // Lock Event Log (capped to 10 most recent sessions)
+  // Lock Event Log (configurable rolling cap, 10 by default, 0/<=0 = unlimited)
   @Transaction
-  @Query("SELECT * FROM lock_log_sessions ORDER BY startedAtMillis DESC, id DESC LIMIT 10")
-  fun observeRecentLockLogSessions(): Flow<List<LockLogSessionWithEvents>>
+  @Query("SELECT * FROM lock_log_sessions ORDER BY startedAtMillis DESC, id DESC LIMIT :limit")
+  fun observeRecentLockLogSessions(limit: Int = 10): Flow<List<LockLogSessionWithEvents>>
+
+  @Transaction
+  @Query("SELECT * FROM lock_log_sessions ORDER BY startedAtMillis DESC, id DESC")
+  fun observeAllLockLogSessions(): Flow<List<LockLogSessionWithEvents>>
 
   @Query("SELECT * FROM lock_log_sessions WHERE endedAtMillis IS NULL ORDER BY startedAtMillis DESC, id DESC")
   suspend fun getOpenLockLogSessions(): List<LockLogSessionEntity>
@@ -221,9 +245,9 @@ interface VaultLockDao {
   suspend fun insertLockLogEvent(event: LockLogEventEntity): Long
 
   @Query(
-    "DELETE FROM lock_log_sessions WHERE id NOT IN (SELECT id FROM lock_log_sessions ORDER BY startedAtMillis DESC, id DESC LIMIT 10)"
+    "DELETE FROM lock_log_sessions WHERE id NOT IN (SELECT id FROM lock_log_sessions ORDER BY startedAtMillis DESC, id DESC LIMIT :keepLimit)"
   )
-  suspend fun pruneOldLockLogSessions()
+  suspend fun pruneOldLockLogSessions(keepLimit: Int = 10)
 
   @Query("DELETE FROM lock_log_sessions")
   suspend fun clearAllLockLogSessions()

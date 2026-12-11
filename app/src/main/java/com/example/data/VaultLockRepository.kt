@@ -11,8 +11,11 @@ import com.example.domain.VaultLockBackupData
 import com.example.domain.formatDurationHuman
 import java.util.Calendar
 import java.util.TimeZone
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -53,8 +56,15 @@ class VaultLockRepository(
 
   fun observeLockDayStats(): Flow<List<LockDayStatEntity>> = dao.observeLockDayStats()
 
+  @OptIn(ExperimentalCoroutinesApi::class)
   fun observeRecentLockLogSessions(): Flow<List<LockLogSessionWithEvents>> =
-    dao.observeRecentLockLogSessions()
+    prefsRepo.preferencesFlow
+      .map { it.lockEventLogLimit }
+      .distinctUntilChanged()
+      .flatMapLatest { limit ->
+        if (limit <= 0) dao.observeAllLockLogSessions()
+        else dao.observeRecentLockLogSessions(limit)
+      }
 
   suspend fun clearLockLog() {
     lockLogMutex.withLock {
@@ -137,15 +147,42 @@ class VaultLockRepository(
     isBlocklistMode: Boolean,
     packages: Set<String>,
     setAsDefault: Boolean = false,
+    listMode: AppListMode = if (isBlocklistMode) AppListMode.BLOCKLIST else AppListMode.ALLOWLIST,
+    dailyBudgetMinutes: Int = 0,
+    budgetAction: BudgetExceededAction = BudgetExceededAction.BLOCKLIST,
+    dailyLaunchLimit: Int = 0,
+    maxMinutesPerLaunch: Int = 0,
+    pauseBeforeOpenSeconds: Int = 10,
+    pauseDurationChoices: String = "5,15,30",
+    pauseCustomMessage: String = "",
+    colorTagKey: String? = null,
+    iconTagKey: String? = null,
   ): Long {
+    val resolvedBlocklist = listMode == AppListMode.BLOCKLIST || isBlocklistMode
     val cleanName =
-      name.trim().ifBlank { if (isBlocklistMode) "Blocklist" else "Allowlist" }
+      name.trim().ifBlank { if (resolvedBlocklist) "Blocklist" else "Allowlist" }
+    val existingLists = dao.getAllAppLists()
+    val nextSort =
+      (existingLists
+        .filter { it.sortOrder != Int.MAX_VALUE }
+        .maxOfOrNull { it.sortOrder } ?: (existingLists.size - 1)) + 1
     val newId =
       dao.insertAppList(
         AppListEntity(
           name = cleanName,
-          isBlocklistMode = isBlocklistMode,
+          isBlocklistMode = resolvedBlocklist,
           createdAtMillis = System.currentTimeMillis(),
+          sortOrder = nextSort,
+          listMode = listMode.storageKey,
+          dailyBudgetMinutes = dailyBudgetMinutes.coerceAtLeast(0),
+          budgetAction = budgetAction.storageKey,
+          dailyLaunchLimit = dailyLaunchLimit.coerceAtLeast(0),
+          maxMinutesPerLaunch = maxMinutesPerLaunch.coerceAtLeast(0),
+          pauseBeforeOpenSeconds = pauseBeforeOpenSeconds.coerceIn(3, 60),
+          pauseDurationChoices = pauseDurationChoices.trim().ifBlank { "5,15,30" },
+          pauseCustomMessage = pauseCustomMessage.trim(),
+          colorTagKey = colorTagKey?.takeIf { it.isNotBlank() },
+          iconTagKey = iconTagKey?.takeIf { it.isNotBlank() },
         )
       )
     val scopeKey = AllowlistScope.listScopeKey(newId)
@@ -164,16 +201,51 @@ class VaultLockRepository(
     isBlocklistMode: Boolean,
     packages: Set<String>,
     setAsDefault: Boolean? = null,
+    listMode: AppListMode? = null,
+    dailyBudgetMinutes: Int? = null,
+    budgetAction: BudgetExceededAction? = null,
+    dailyLaunchLimit: Int? = null,
+    maxMinutesPerLaunch: Int? = null,
+    pauseBeforeOpenSeconds: Int? = null,
+    pauseDurationChoices: String? = null,
+    pauseCustomMessage: String? = null,
+    colorTagKey: String? = null,
+    iconTagKey: String? = null,
+    updateTagsAndLimits: Boolean = false,
   ) {
     val existing = dao.getAppListById(id) ?: return
+    val resolvedMode =
+      listMode ?: if (isBlocklistMode) AppListMode.BLOCKLIST else AppListMode.ALLOWLIST
+    val resolvedBlocklist = resolvedMode == AppListMode.BLOCKLIST || isBlocklistMode
     val cleanName =
-      name.trim().ifBlank { if (isBlocklistMode) "Blocklist" else "Allowlist" }
-    dao.updateAppList(
-      existing.copy(
-        name = cleanName,
-        isBlocklistMode = isBlocklistMode,
-      )
-    )
+      name.trim().ifBlank { if (resolvedBlocklist) "Blocklist" else "Allowlist" }
+    val updatedEntity =
+      if (updateTagsAndLimits) {
+        existing.copy(
+          name = cleanName,
+          isBlocklistMode = resolvedBlocklist,
+          listMode = resolvedMode.storageKey,
+          dailyBudgetMinutes = (dailyBudgetMinutes ?: existing.dailyBudgetMinutes).coerceAtLeast(0),
+          budgetAction = (budgetAction ?: existing.resolvedBudgetAction()).storageKey,
+          dailyLaunchLimit = (dailyLaunchLimit ?: existing.dailyLaunchLimit).coerceAtLeast(0),
+          maxMinutesPerLaunch =
+            (maxMinutesPerLaunch ?: existing.maxMinutesPerLaunch).coerceAtLeast(0),
+          pauseBeforeOpenSeconds =
+            (pauseBeforeOpenSeconds ?: existing.pauseBeforeOpenSeconds).coerceIn(3, 60),
+          pauseDurationChoices =
+            (pauseDurationChoices ?: existing.pauseDurationChoices).trim().ifBlank { "5,15,30" },
+          pauseCustomMessage = (pauseCustomMessage ?: existing.pauseCustomMessage).trim(),
+          colorTagKey = colorTagKey?.takeIf { it.isNotBlank() },
+          iconTagKey = iconTagKey?.takeIf { it.isNotBlank() },
+        )
+      } else {
+        existing.copy(
+          name = cleanName,
+          isBlocklistMode = resolvedBlocklist,
+          listMode = listMode?.storageKey ?: resolvedMode.storageKey,
+        )
+      }
+    dao.updateAppList(updatedEntity)
     val scopeKey = AllowlistScope.listScopeKey(id)
     dao.deleteAllAllowedApps(scopeKey)
     if (packages.isNotEmpty()) {
@@ -198,6 +270,25 @@ class VaultLockRepository(
     }
     if (prefs.lockNowAppListId == id) {
       prefsRepo.setLockNowAppListId(null)
+    }
+  }
+
+  suspend fun deleteAppLists(ids: Collection<Long>) {
+    ids.distinct().forEach { deleteAppList(it) }
+  }
+
+  suspend fun reorderAppLists(orderedIds: List<Long>) {
+    val existing = dao.getAllAppLists().map { it.id }
+    val seen = HashSet<Long>(orderedIds.size + existing.size)
+    val merged = ArrayList<Long>(existing.size)
+    orderedIds.forEach { id ->
+      if (id in existing && seen.add(id)) merged.add(id)
+    }
+    existing.forEach { id ->
+      if (seen.add(id)) merged.add(id)
+    }
+    if (merged.isNotEmpty()) {
+      dao.updateAppListSortOrders(merged)
     }
   }
 
@@ -256,6 +347,7 @@ class VaultLockRepository(
     durationMinutes: Int,
     nowMillis: Long = System.currentTimeMillis(),
     maxDurationMinutes: Int = STANDARD_MAX_DURATION_MINUTES,
+    isStrictNoCancel: Boolean = false,
   ): LockSessionEntity {
     val safeMinutes = durationMinutes.coerceIn(1, maxDurationMinutes)
     val endTime = nowMillis + safeMinutes * 60_000L
@@ -265,6 +357,7 @@ class VaultLockRepository(
         endTimeMillis = endTime,
         startedAtMillis = nowMillis,
         durationMinutes = safeMinutes,
+        isStrictNoCancel = isStrictNoCancel,
       )
     dao.upsertLockSession(session)
     return session
@@ -373,7 +466,19 @@ class VaultLockRepository(
     val now = System.currentTimeMillis()
     val normalized =
       if (schedule.id == 0L) {
-        schedule.copy(enabledSinceMillis = if (schedule.enabled) now else 0L)
+        val nextSort =
+          if (schedule.sortOrder != Int.MAX_VALUE) {
+            schedule.sortOrder
+          } else {
+            val existingSchedules = dao.getAllSchedules()
+            (existingSchedules
+              .filter { it.sortOrder != Int.MAX_VALUE }
+              .maxOfOrNull { it.sortOrder } ?: (existingSchedules.size - 1)) + 1
+          }
+        schedule.copy(
+          enabledSinceMillis = if (schedule.enabled) now else 0L,
+          sortOrder = nextSort,
+        )
       } else {
         val existing = dao.getScheduleById(schedule.id)
         val newSince =
@@ -383,7 +488,10 @@ class VaultLockRepository(
               existing.enabledSinceMillis
             else -> now
           }
-        schedule.copy(enabledSinceMillis = newSince)
+        val preservedSort =
+          if (schedule.sortOrder != Int.MAX_VALUE) schedule.sortOrder
+          else existing?.sortOrder ?: Int.MAX_VALUE
+        schedule.copy(enabledSinceMillis = newSince, sortOrder = preservedSort)
       }
     return if (normalized.id == 0L) {
       dao.insertSchedule(normalized)
@@ -397,6 +505,25 @@ class VaultLockRepository(
     dao.deleteScheduleById(id)
     dao.deleteAllAllowedApps(AllowlistScope.scheduleScopeKey(id))
     dao.deleteAllAllowedApps(AllowlistScope.scheduleBlockedScopeKey(id))
+  }
+
+  suspend fun deleteSchedules(ids: Collection<Long>) {
+    ids.distinct().forEach { deleteSchedule(it) }
+  }
+
+  suspend fun reorderSchedules(orderedIds: List<Long>) {
+    val existing = dao.getAllSchedules().map { it.id }
+    val seen = HashSet<Long>(orderedIds.size + existing.size)
+    val merged = ArrayList<Long>(existing.size)
+    orderedIds.forEach { id ->
+      if (id in existing && seen.add(id)) merged.add(id)
+    }
+    existing.forEach { id ->
+      if (seen.add(id)) merged.add(id)
+    }
+    if (merged.isNotEmpty()) {
+      dao.updateScheduleSortOrders(merged)
+    }
   }
 
   suspend fun setScheduleEnabled(id: Long, enabled: Boolean) {
@@ -452,6 +579,7 @@ class VaultLockRepository(
           schedule = sched,
           calendar = cal,
           allowExtendedLockDuration = prefs.allowExtendedLockDuration,
+          vacationPauseUntilMillis = prefs.vacationPauseUntilMillis,
         )
       }
     val activeIds = activeSchedules.map { it.id }.toSet()
@@ -692,7 +820,10 @@ class VaultLockRepository(
             },
         )
       )
-      dao.pruneOldLockLogSessions()
+      val limit = getPreferences().lockEventLogLimit
+      if (limit > 0) {
+        dao.pruneOldLockLogSessions(limit)
+      }
       return newId
     }
 
@@ -757,7 +888,10 @@ class VaultLockRepository(
           },
       )
     )
-    dao.pruneOldLockLogSessions()
+    val limit = getPreferences().lockEventLogLimit
+    if (limit > 0) {
+      dao.pruneOldLockLogSessions(limit)
+    }
     return newId
   }
 
@@ -1114,6 +1248,93 @@ class VaultLockRepository(
 
   suspend fun verifyAccountabilityPasswordWithCooldown(candidate: String): String? =
     prefsRepo.verifyAccountabilityPasswordWithCooldown(candidate)
+
+  suspend fun verifyPartnerTokenHashWithCooldown(
+    candidate: String,
+    expectedSalt: String,
+    expectedHash: String,
+    isNfc: Boolean = false,
+  ): String? =
+    prefsRepo.verifyPartnerTokenHashWithCooldown(
+      candidate = candidate,
+      salt = expectedSalt,
+      hash = expectedHash,
+      isNfc = isNfc,
+    )
+
+  suspend fun setAllowlistEnforcementAction(action: AllowlistEnforcementAction) =
+    prefsRepo.setAllowlistEnforcementAction(action)
+
+  suspend fun setExtendActiveLockEnabled(enabled: Boolean) =
+    prefsRepo.setExtendActiveLockEnabled(enabled)
+
+  suspend fun setExtendActiveLockRequireUnlocked(requireUnlocked: Boolean) =
+    prefsRepo.setExtendActiveLockRequireUnlocked(requireUnlocked)
+
+  suspend fun setStrictNoCancelFeatureEnabled(enabled: Boolean) =
+    prefsRepo.setStrictNoCancelFeatureEnabled(enabled)
+
+  suspend fun setDailyLaunchLimitsFeatureEnabled(enabled: Boolean) =
+    prefsRepo.setDailyLaunchLimitsFeatureEnabled(enabled)
+
+  suspend fun setAutoBlockNewInstalls(enabled: Boolean, mode: AutoBlockNewInstallsMode) =
+    prefsRepo.setAutoBlockNewInstalls(enabled, mode)
+
+  suspend fun setAppOpenBiometricLock(enabled: Boolean, timeoutSeconds: Int) =
+    prefsRepo.setAppOpenBiometricLock(enabled, timeoutSeconds)
+
+  suspend fun setHapticFeedbackMode(mode: HapticFeedbackMode) =
+    prefsRepo.setHapticFeedbackMode(mode)
+
+  suspend fun setFocusChimesEnabled(enabled: Boolean) =
+    prefsRepo.setFocusChimesEnabled(enabled)
+
+  suspend fun setLockEventLogLimit(limit: Int) {
+    prefsRepo.setLockEventLogLimit(limit)
+    val sanitized = UserPreferencesRepository.sanitizeLockEventLogLimit(limit)
+    if (sanitized > 0) {
+      lockLogMutex.withLock {
+        dao.pruneOldLockLogSessions(sanitized)
+      }
+    }
+  }
+
+  suspend fun setDrawerHeaderOptions(
+    showClockBattery: Boolean,
+    showCountdown: Boolean,
+    showTorchToggle: Boolean,
+    pinnedDialNumbers: String,
+  ) =
+    prefsRepo.setDrawerHeaderOptions(
+      showClockBattery = showClockBattery,
+      showCountdown = showCountdown,
+      showTorchToggle = showTorchToggle,
+      pinnedDialNumbers = pinnedDialNumbers,
+    )
+
+  suspend fun setBlockedPopupCustomization(
+    title: String,
+    message: String,
+    showAttempts: Boolean,
+  ) =
+    prefsRepo.setBlockedPopupCustomization(
+      title = title,
+      message = message,
+      showAttempts = showAttempts,
+    )
+
+  suspend fun setCardDensityCompact(compact: Boolean) = prefsRepo.setCardDensityCompact(compact)
+
+  suspend fun setNotificationMuteMode(mode: NotificationMuteMode) =
+    prefsRepo.setNotificationMuteMode(mode)
+
+  suspend fun setDailyBudgetResetHour(hour: Int) = prefsRepo.setDailyBudgetResetHour(hour)
+
+  suspend fun setExternalAutomation(enabled: Boolean, secret: String) =
+    prefsRepo.setExternalAutomation(enabled, secret)
+
+  suspend fun setVacationPauseUntilMillis(untilMillis: Long) =
+    prefsRepo.setVacationPauseUntilMillis(untilMillis)
 
   companion object {
     const val TOP_KEY_FOLDER_PREFIX = "F_"

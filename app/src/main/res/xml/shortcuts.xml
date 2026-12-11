@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_lock_menu"
+        android:enabled="true"
+        android:icon="@drawable/ic_tile_lock"
+        android:shortcutShortLabel="@string/shortcut_quick_lock_short"
+        android:shortcutLongLabel="@string/shortcut_quick_lock_long">
+        <intent
+            android:action="com.example.action.SHORTCUT_QUICK_LOCK"
+            android:targetPackage="com.aistudio.vaultlock.kpxwrm"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_allowed_drawer"
+        android:enabled="true"
+        android:icon="@drawable/ic_tile_lock"
+        android:shortcutShortLabel="@string/shortcut_open_drawer_short"
+        android:shortcutLongLabel="@string/shortcut_open_drawer_long">
+        <intent
+            android:action="com.example.action.SHORTCUT_DRAWER"
+            android:targetPackage="com.aistudio.vaultlock.kpxwrm"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="view_stats"
+        android:enabled="true"
+        android:icon="@drawable/ic_tile_lock"
+        android:shortcutShortLabel="@string/shortcut_stats_short"
+        android:shortcutLongLabel="@string/shortcut_stats_long">
+        <intent
+            android:action="com.example.action.SHORTCUT_STATS"
+            android:targetPackage="com.aistudio.vaultlock.kpxwrm"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+</shortcuts>
