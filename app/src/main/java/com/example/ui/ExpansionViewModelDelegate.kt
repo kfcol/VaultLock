@@ -49,6 +49,7 @@ data class ExpansionUiState(
   val contextTriggers: List<ContextTriggerEntity> = emptyList(),
   val quarantinedApps: List<QuarantinedAppEntity> = emptyList(),
   val securityAuditEvents: List<SecurityAuditEventEntity> = emptyList(),
+  val activeUntilExitTriggerLabel: String? = null,
 )
 
 class ExpansionViewModelDelegate(
@@ -67,12 +68,14 @@ class ExpansionViewModelDelegate(
       expansionStore.contextTriggersFlow,
       expansionStore.quarantinedAppsFlow,
       expansionStore.securityAuditEventsFlow,
-    ) { filters, triggers, quarantined, audit ->
+      expansionStore.activeUntilExitTriggerLabel,
+    ) { filters, triggers, quarantined, audit, untilExitLabel ->
       ExpansionUiState(
         contentFilterRules = filters,
         contextTriggers = triggers,
         quarantinedApps = quarantined,
         securityAuditEvents = audit,
+        activeUntilExitTriggerLabel = untilExitLabel,
       )
     }.stateIn(
       scope = scope,

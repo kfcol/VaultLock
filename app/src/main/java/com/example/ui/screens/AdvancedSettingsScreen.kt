@@ -26,10 +26,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.FaceRetouchingOff
 import androidx.compose.material.icons.filled.FilterAlt
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsPaused
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Visibility
@@ -1342,6 +1346,44 @@ fun AdvancedSettingsScreen(
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            var showAllResetHoursDialog by remember { mutableStateOf(false) }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              OutlinedButton(
+                onClick = {
+                  modifiedSettings = true
+                  onSetDailyBudgetResetHour((prefs.dailyBudgetResetHour + 23) % 24)
+                },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.size(48.dp).testTag("budget_reset_hour_minus"),
+                contentPadding = PaddingValues(0.dp),
+              ) {
+                Icon(Icons.Filled.Remove, contentDescription = "Previous hour")
+              }
+              OutlinedButton(
+                onClick = { showAllResetHoursDialog = true },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.weight(1f).height(48.dp).testTag("budget_reset_custom_hour_button"),
+              ) {
+                SingleLineFitText("Choose Any Hour (${formatClockHour(prefs.dailyBudgetResetHour, is24Hour)})")
+              }
+              OutlinedButton(
+                onClick = {
+                  modifiedSettings = true
+                  onSetDailyBudgetResetHour((prefs.dailyBudgetResetHour + 1) % 24)
+                },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.size(48.dp).testTag("budget_reset_hour_plus"),
+                contentPadding = PaddingValues(0.dp),
+              ) {
+                Icon(Icons.Filled.Add, contentDescription = "Next hour")
+              }
+            }
+
             FlowRow(
               horizontalArrangement = Arrangement.spacedBy(8.dp),
               verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1362,6 +1404,51 @@ fun AdvancedSettingsScreen(
                   modifier = Modifier.testTag("budget_reset_hour_${hour}_chip"),
                 )
               }
+            }
+
+            if (showAllResetHoursDialog) {
+              AlertDialog(
+                onDismissRequest = { showAllResetHoursDialog = false },
+                icon = {
+                  Icon(
+                    imageVector = Icons.Filled.Schedule,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                  )
+                },
+                title = { Text("Choose Daily Reset Hour") },
+                text = {
+                  Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    FlowRow(
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                      (0..23).forEach { hour ->
+                        FilterChip(
+                          selected = prefs.dailyBudgetResetHour == hour,
+                          onClick = {
+                            modifiedSettings = true
+                            onSetDailyBudgetResetHour(hour)
+                            showAllResetHoursDialog = false
+                          },
+                          label = { Text(formatClockHour(hour, is24Hour)) },
+                          colors =
+                            FilterChipDefaults.filterChipColors(
+                              selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                              selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                          modifier = Modifier.testTag("budget_reset_hour_option_$hour"),
+                        )
+                      }
+                    }
+                  }
+                },
+                confirmButton = {
+                  TextButton(onClick = { showAllResetHoursDialog = false }) {
+                    Text("Close")
+                  }
+                },
+              )
             }
           }
         }

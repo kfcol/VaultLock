@@ -201,8 +201,8 @@ internal fun securityAndReferenceWikiChapters(): List<WikiChapter> =
             steps =
               listOf(
                 "Notification Muting & DND: Hold incoming alerts silently while locked and automatically re-post them natively once the lock finishes (or sync system DND).",
-                "Short-Form Feeds & Web Filters: Block YouTube Shorts, IG/FB Reels, TikTok feeds, domains, and URL keywords directly in mobile browsers.",
-                "Automated Context Triggers: Trigger locks on specific Wi-Fi networks, GPS zones, NFC chips, QR codes, or bedtime charging, plus Tasker/MacroDroid intents.",
+                "Short-Form Feeds & Web Filters: Block YouTube Shorts, IG/FB Reels, TikTok, Snapchat Spotlight, popular distracting site presets, custom domains/paths, and keywords directly in browsers and social apps, with full rule editing.",
+                "Automated Context Triggers: Trigger locks on Wi-Fi networks, GPS zones, NFC chips, QR codes, or bedtime charging with any custom lock duration or \"Stay Locked Until Leaving\" mode for Wi-Fi and Geofences.",
                 "Guard Android Settings & Face Unlock Guard: Prevent bypassing permissions or Face Unlocking while a lock runs.",
               ),
             links =
@@ -213,6 +213,7 @@ internal fun securityAndReferenceWikiChapters(): List<WikiChapter> =
                 WikiActionLink("Security & Tamper Audit", WikiDestination.SecurityAudit),
                 WikiActionLink("Guard Android Settings", WikiDestination.AdvancedSettings("guard_android_settings")),
                 WikiActionLink("Face Unlock Guard", WikiDestination.AdvancedSettings("face_unlock_guard")),
+                WikiActionLink("Daily Reset Hour (0–23)", WikiDestination.AdvancedSettings("daily_budget_reset")),
                 WikiActionLink("Lock Engine Options", WikiDestination.AdvancedSettings("lock_engine")),
               ),
           ),
@@ -220,7 +221,7 @@ internal fun securityAndReferenceWikiChapters(): List<WikiChapter> =
             id = "ar_event_log",
             heading = "Lock Event Log, Filter, CSV Export & Retention Cap",
             body =
-              "Inspect recent lock sessions (rolling 10 sessions by default, configurable up to 100 or Unlimited in Preferences) with exact timestamps, event source filters, trigger timelines, and one-tap CSV export.",
+              "Inspect recent lock sessions (10 by default, configurable to 25, 50, 100, or Unlimited in Preferences) with exact timestamps, event source filters, trigger timelines, and one-tap CSV export.",
             steps =
               listOf(
                 "Open Settings → Advanced Settings → Lock Event Log.",

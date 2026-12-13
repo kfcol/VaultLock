@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,14 +20,19 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PlayDisabled
+import androidx.compose.material.icons.filled.PublicOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -81,8 +87,9 @@ fun ContentFiltersScreen(
   val webAndKeywordRules = rules.filter { it.ruleType != ContentFilterRuleType.FEED_BLOCK }
 
   var showAddRuleDialog by remember { mutableStateOf(false) }
+  var editingRule by remember { mutableStateOf<ContentFilterRuleEntity?>(null) }
   var addRuleScope by remember { mutableStateOf(ContentFilterScopeMode.DURING_LOCK) }
-  var modified by remember { mutableStateOf(false) }
+  var websitePresetScope by remember { mutableStateOf(ContentFilterScopeMode.DURING_LOCK) }
 
   val listState = rememberLazyListState()
   val scope = rememberCoroutineScope()
@@ -136,7 +143,10 @@ fun ContentFiltersScreen(
             )
           }
           FilledTonalButton(
-            onClick = { showAddRuleDialog = true },
+            onClick = {
+              editingRule = null
+              showAddRuleDialog = true
+            },
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.testTag("add_content_filter_button"),
           ) {
@@ -260,7 +270,6 @@ fun ContentFiltersScreen(
                 Switch(
                   checked = existing?.enabled == true,
                   onCheckedChange = { checked ->
-                    modified = true
                     if (existing != null) {
                       onSaveRule(existing.copy(enabled = checked, scopeMode = addRuleScope))
                     } else {
@@ -275,6 +284,109 @@ fun ContentFiltersScreen(
                     }
                   },
                   modifier = Modifier.testTag("feed_toggle_${presetKey.lowercase()}"),
+                )
+              }
+            }
+          }
+        }
+      }
+
+      // Quick Website Presets
+      item(key = "website_presets_card") {
+        Surface(
+          shape = MaterialTheme.shapes.large,
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth().testTag("website_presets_card"),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.PublicOff,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = "Quick Distracting Site Presets",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
+            Text(
+              text =
+                "Tap any popular site below to block or toggle it immediately without typing URLs manually.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              listOf(
+                ContentFilterScopeMode.DURING_LOCK to "Preset Scope: During Lock",
+                ContentFilterScopeMode.ALWAYS to "Preset Scope: Always",
+              ).forEach { (scopeKey, label) ->
+                FilterChip(
+                  selected = websitePresetScope == scopeKey,
+                  onClick = { websitePresetScope = scopeKey },
+                  label = { Text(label) },
+                )
+              }
+            }
+
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              ContentFilterInspector.DISTRACTING_WEBSITE_PRESETS.forEach { preset ->
+                val normalizedDomain = ContentFilterInspector.normalizeWebsitePattern(preset.domain)
+                val existing =
+                  webAndKeywordRules.firstOrNull { rule ->
+                    rule.ruleType == ContentFilterRuleType.WEBSITE_BLOCK &&
+                      ContentFilterInspector.normalizeWebsitePattern(rule.pattern) == normalizedDomain
+                  }
+                val active = existing?.enabled == true
+                FilterChip(
+                  selected = active,
+                  onClick = {
+                    if (existing != null) {
+                      onSaveRule(existing.copy(enabled = !active, scopeMode = websitePresetScope))
+                    } else {
+                      onSaveRule(
+                        ContentFilterRuleEntity(
+                          ruleType = ContentFilterRuleType.WEBSITE_BLOCK,
+                          pattern = normalizedDomain,
+                          scopeMode = websitePresetScope,
+                          enabled = true,
+                        )
+                      )
+                    }
+                  },
+                  leadingIcon =
+                    if (active) {
+                      {
+                        Icon(
+                          imageVector = Icons.Filled.Check,
+                          contentDescription = null,
+                          modifier = Modifier.size(16.dp),
+                        )
+                      }
+                    } else {
+                      null
+                    },
+                  label = { Text(preset.label) },
+                  modifier =
+                    Modifier.testTag(
+                      "website_preset_${normalizedDomain.replace('.', '_').replace('/', '_')}"
+                    ),
                 )
               }
             }
@@ -321,7 +433,7 @@ fun ContentFiltersScreen(
               )
               Text(
                 text =
-                  "Tap Add to block specific domains (like reddit.com), allow specific study sites, or filter browser page keywords offline.",
+                  "Tap a preset above or tap Add to block custom domains (like reddit.com), allow specific study sites, or filter browser page keywords offline.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -335,14 +447,12 @@ fun ContentFiltersScreen(
           ContentFilterRuleCard(
             rule = rule,
             linkedListName = linkedListName,
-            onToggle = { enabled ->
-              modified = true
-              onToggleRule(rule.id, enabled)
+            onEdit = {
+              editingRule = rule
+              showAddRuleDialog = true
             },
-            onDelete = {
-              modified = true
-              onDeleteRule(rule.id)
-            },
+            onToggle = { enabled -> onToggleRule(rule.id, enabled) },
+            onDelete = { onDeleteRule(rule.id) },
           )
         }
       }
@@ -358,12 +468,16 @@ fun ContentFiltersScreen(
   }
 
   if (showAddRuleDialog) {
-    AddContentFilterRuleDialog(
+    AddOrEditContentFilterRuleDialog(
+      existingRule = editingRule,
       appLists = uiState.appLists,
-      onDismiss = { showAddRuleDialog = false },
-      onSave = { rule ->
-        modified = true
+      onDismiss = {
         showAddRuleDialog = false
+        editingRule = null
+      },
+      onSave = { rule ->
+        showAddRuleDialog = false
+        editingRule = null
         onSaveRule(rule)
       },
     )
@@ -375,6 +489,7 @@ fun ContentFiltersScreen(
 private fun ContentFilterRuleCard(
   rule: ContentFilterRuleEntity,
   linkedListName: String?,
+  onEdit: () -> Unit,
   onToggle: (Boolean) -> Unit,
   onDelete: () -> Unit,
 ) {
@@ -397,7 +512,10 @@ private fun ContentFilterRuleCard(
     shape = RoundedCornerShape(16.dp),
     color = MaterialTheme.colorScheme.surfaceContainer,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    modifier = Modifier.fillMaxWidth().testTag("content_rule_${rule.id}"),
+    modifier =
+      Modifier.fillMaxWidth()
+        .clickable(onClick = onEdit)
+        .testTag("content_rule_${rule.id}"),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -434,6 +552,16 @@ private fun ContentFilterRuleCard(
       }
       Row(verticalAlignment = Alignment.CenterVertically) {
         Switch(checked = rule.enabled, onCheckedChange = onToggle)
+        IconButton(
+          onClick = onEdit,
+          modifier = Modifier.testTag("edit_content_rule_${rule.id}"),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Edit,
+            contentDescription = "Edit rule",
+            tint = MaterialTheme.colorScheme.primary,
+          )
+        }
         IconButton(onClick = onDelete) {
           Icon(
             imageVector = Icons.Filled.DeleteOutline,
@@ -448,15 +576,24 @@ private fun ContentFilterRuleCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AddContentFilterRuleDialog(
+private fun AddOrEditContentFilterRuleDialog(
+  existingRule: ContentFilterRuleEntity?,
   appLists: List<AppListEntity>,
   onDismiss: () -> Unit,
   onSave: (ContentFilterRuleEntity) -> Unit,
 ) {
-  var ruleType by remember { mutableStateOf(ContentFilterRuleType.WEBSITE_BLOCK) }
-  var pattern by remember { mutableStateOf("") }
-  var scopeMode by remember { mutableStateOf(ContentFilterScopeMode.DURING_LOCK) }
-  var selectedListId by remember { mutableStateOf(appLists.firstOrNull()?.id) }
+  var ruleType by remember(existingRule) {
+    mutableStateOf(existingRule?.ruleType ?: ContentFilterRuleType.WEBSITE_BLOCK)
+  }
+  var pattern by remember(existingRule) { mutableStateOf(existingRule?.pattern.orEmpty()) }
+  var scopeMode by remember(existingRule) {
+    mutableStateOf(existingRule?.scopeMode ?: ContentFilterScopeMode.DURING_LOCK)
+  }
+  var selectedListId by remember(existingRule) {
+    mutableStateOf(existingRule?.linkedListId ?: appLists.firstOrNull()?.id)
+  }
+
+  val isEditing = existingRule != null
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -467,9 +604,12 @@ private fun AddContentFilterRuleDialog(
         tint = MaterialTheme.colorScheme.primary,
       )
     },
-    title = { Text("Add Content Filter") },
+    title = { Text(if (isEditing) "Edit Content Filter" else "Add Content Filter") },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
         Text("Rule Type", style = MaterialTheme.typography.labelLarge)
         FlowRow(
           horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -494,12 +634,34 @@ private fun AddContentFilterRuleDialog(
           label = {
             Text(
               if (ruleType == ContentFilterRuleType.KEYWORD_BLOCK) "Keyword (e.g., shorts)"
-              else "Domain (e.g., reddit.com)"
+              else "Domain or Path (e.g., reddit.com)"
             )
           },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("content_filter_pattern_input"),
         )
+
+        if (ruleType != ContentFilterRuleType.KEYWORD_BLOCK) {
+          Text(
+            text = "Common Site Presets",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            ContentFilterInspector.DISTRACTING_WEBSITE_PRESETS.take(8).forEach { preset ->
+              val selected =
+                ContentFilterInspector.normalizeWebsitePattern(pattern) == preset.domain
+              FilterChip(
+                selected = selected,
+                onClick = { pattern = preset.domain },
+                label = { Text(preset.label) },
+              )
+            }
+          }
+        }
 
         Text("When Active", style = MaterialTheme.typography.labelLarge)
         FlowRow(
@@ -538,22 +700,30 @@ private fun AddContentFilterRuleDialog(
       }
     },
     confirmButton = {
+      val cleanedPattern =
+        if (ruleType == ContentFilterRuleType.KEYWORD_BLOCK) {
+          pattern.trim().lowercase()
+        } else {
+          ContentFilterInspector.normalizeWebsitePattern(pattern)
+        }
       Button(
         onClick = {
           onSave(
             ContentFilterRuleEntity(
+              id = existingRule?.id ?: 0L,
               ruleType = ruleType,
-              pattern = pattern.trim().lowercase(),
+              pattern = cleanedPattern,
               scopeMode = scopeMode,
-              linkedListId = if (scopeMode == ContentFilterScopeMode.LIST_ONLY) selectedListId else null,
-              enabled = true,
+              linkedListId =
+                if (scopeMode == ContentFilterScopeMode.LIST_ONLY) selectedListId else null,
+              enabled = existingRule?.enabled ?: true,
             )
           )
         },
-        enabled = pattern.trim().isNotEmpty(),
+        enabled = cleanedPattern.isNotEmpty(),
         modifier = Modifier.testTag("save_content_filter_button"),
       ) {
-        Text("Save Rule")
+        Text(if (isEditing) "Update Rule" else "Save Rule")
       }
     },
     dismissButton = {

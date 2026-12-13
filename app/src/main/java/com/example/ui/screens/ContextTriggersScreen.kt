@@ -3,11 +3,14 @@ package com.example.ui.screens
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.location.Location
 import android.location.LocationManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +37,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Nfc
 import androidx.compose.material.icons.filled.QrCode2
@@ -66,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.AppListEntity
 import com.example.data.ContextTriggerActionKind
@@ -73,9 +78,12 @@ import com.example.data.ContextTriggerEntity
 import com.example.data.ContextTriggerExitBehavior
 import com.example.data.ContextTriggerType
 import com.example.domain.AccountabilityTokenCoordinator
+import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
 import com.example.domain.PermissionStatusHelper
 import com.example.domain.QrCodeCodec
+import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import com.example.domain.formatDurationCompact
+import com.example.domain.formatDurationHuman
 import com.example.service.ContextTriggerMonitor
 import com.example.ui.ExpansionUiState
 import com.example.ui.VaultLockUiState
@@ -100,7 +108,8 @@ fun ContextTriggersScreen(
 ) {
   val context = LocalContext.current
   val triggers = expansionState.contextTriggers
-  var showAddDialog by remember { mutableStateOf(false) }
+  var showTriggerDialog by remember { mutableStateOf(false) }
+  var editingTrigger by remember { mutableStateOf<ContextTriggerEntity?>(null) }
   var previewQrTrigger by remember { mutableStateOf<ContextTriggerEntity?>(null) }
 
   val listState = rememberLazyListState()
@@ -144,7 +153,10 @@ fun ContextTriggersScreen(
             )
           }
           FilledTonalButton(
-            onClick = { showAddDialog = true },
+            onClick = {
+              editingTrigger = null
+              showTriggerDialog = true
+            },
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.testTag("add_context_trigger_button"),
           ) {
@@ -194,6 +206,10 @@ fun ContextTriggersScreen(
           ContextTriggerCard(
             trigger = trigger,
             listName = listName,
+            onEdit = {
+              editingTrigger = trigger
+              showTriggerDialog = true
+            },
             onToggle = { onToggleTrigger(trigger.id, it) },
             onDelete = { onDeleteTrigger(trigger.id) },
             onPreviewQr = { previewQrTrigger = trigger },
@@ -211,13 +227,20 @@ fun ContextTriggersScreen(
     )
   }
 
-  if (showAddDialog) {
-    AddContextTriggerDialog(
+  if (showTriggerDialog) {
+    AddOrEditContextTriggerDialog(
+      existingTrigger = editingTrigger,
       appLists = uiState.appLists,
+      defaultAppListId = uiState.preferences.defaultAppListId,
+      allowExtendedDuration = uiState.preferences.allowExtendedLockDuration,
       onShowMessage = onShowMessage,
-      onDismiss = { showAddDialog = false },
+      onDismiss = {
+        showTriggerDialog = false
+        editingTrigger = null
+      },
       onSave = { trigger ->
-        showAddDialog = false
+        showTriggerDialog = false
+        editingTrigger = null
         onSaveTrigger(trigger)
       },
     )
@@ -272,6 +295,7 @@ fun ContextTriggersScreen(
 private fun ContextTriggerCard(
   trigger: ContextTriggerEntity,
   listName: String?,
+  onEdit: () -> Unit,
   onToggle: (Boolean) -> Unit,
   onDelete: () -> Unit,
   onPreviewQr: () -> Unit,
@@ -284,10 +308,17 @@ private fun ContextTriggerCard(
       ContextTriggerType.QR_CODE -> Icons.Filled.QrCode2 to "QR Code"
       else -> Icons.Filled.BatteryChargingFull to "Bedtime Charge"
     }
+  val isUntilExit =
+    (trigger.triggerType == ContextTriggerType.WIFI_SSID ||
+      trigger.triggerType == ContextTriggerType.GEOFENCE) &&
+      trigger.exitBehavior == ContextTriggerExitBehavior.LOCK_UNTIL_EXIT &&
+      trigger.actionKind != ContextTriggerActionKind.UNLOCK_SESSION
   val actionLabel =
-    when (trigger.actionKind) {
-      ContextTriggerActionKind.UNLOCK_SESSION -> "Unlock"
-      ContextTriggerActionKind.TOGGLE_LOCK -> "Toggle Lock"
+    when {
+      trigger.actionKind == ContextTriggerActionKind.UNLOCK_SESSION -> "Unlock"
+      isUntilExit -> "Until Exit"
+      trigger.actionKind == ContextTriggerActionKind.TOGGLE_LOCK ->
+        "Toggle (${formatDurationCompact(trigger.lockDurationMinutes)})"
       else -> "Start ${formatDurationCompact(trigger.lockDurationMinutes)}"
     }
 
@@ -295,7 +326,10 @@ private fun ContextTriggerCard(
     shape = RoundedCornerShape(16.dp),
     color = MaterialTheme.colorScheme.surfaceContainer,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    modifier = Modifier.fillMaxWidth().testTag("context_trigger_${trigger.id}"),
+    modifier =
+      Modifier.fillMaxWidth()
+        .clickable(onClick = onEdit)
+        .testTag("context_trigger_${trigger.id}"),
   ) {
     Column(
       modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -331,6 +365,16 @@ private fun ContextTriggerCard(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
           Switch(checked = trigger.enabled, onCheckedChange = onToggle)
+          IconButton(
+            onClick = onEdit,
+            modifier = Modifier.testTag("edit_context_trigger_${trigger.id}"),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Edit,
+              contentDescription = "Edit trigger",
+              tint = MaterialTheme.colorScheme.primary,
+            )
+          }
           IconButton(onClick = onDelete) {
             Icon(
               imageVector = Icons.Filled.DeleteOutline,
@@ -374,21 +418,51 @@ private fun ContextTriggerCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AddContextTriggerDialog(
+private fun AddOrEditContextTriggerDialog(
+  existingTrigger: ContextTriggerEntity?,
   appLists: List<AppListEntity>,
+  defaultAppListId: Long?,
+  allowExtendedDuration: Boolean,
   onShowMessage: (String) -> Unit,
   onDismiss: () -> Unit,
   onSave: (ContextTriggerEntity) -> Unit,
 ) {
   val context = LocalContext.current
-  var label by remember { mutableStateOf("") }
-  var triggerType by remember { mutableStateOf(ContextTriggerType.WIFI_SSID) }
-  var triggerKey by remember { mutableStateOf("") }
-  var actionKind by remember { mutableStateOf(ContextTriggerActionKind.START_LOCK) }
-  var exitBehavior by remember { mutableStateOf(ContextTriggerExitBehavior.UNLOCK_ON_EXIT) }
-  var durationMins by remember { mutableIntStateOf(60) }
-  var selectedListId by remember { mutableStateOf<Long?>(null) }
+  val initialListId =
+    existingTrigger?.appListId?.takeIf { id -> appLists.any { it.id == id } }
+      ?: defaultAppListId?.takeIf { id -> appLists.any { it.id == id } }
+      ?: appLists.firstOrNull()?.id
+
+  var label by remember(existingTrigger) { mutableStateOf(existingTrigger?.label.orEmpty()) }
+  var triggerType by remember(existingTrigger) {
+    mutableStateOf(existingTrigger?.triggerType ?: ContextTriggerType.WIFI_SSID)
+  }
+  var triggerKey by remember(existingTrigger) {
+    mutableStateOf(existingTrigger?.triggerKey.orEmpty())
+  }
+  var actionKind by remember(existingTrigger) {
+    mutableStateOf(existingTrigger?.actionKind ?: ContextTriggerActionKind.START_LOCK)
+  }
+  var exitBehavior by remember(existingTrigger) {
+    mutableStateOf(existingTrigger?.exitBehavior ?: ContextTriggerExitBehavior.UNLOCK_ON_EXIT)
+  }
+  var durationMins by remember(existingTrigger) {
+    mutableIntStateOf(existingTrigger?.lockDurationMinutes ?: 60)
+  }
+  var selectedListId by remember(existingTrigger, appLists) { mutableStateOf(initialListId) }
   var showQrScanner by remember { mutableStateOf(false) }
+  var showCustomDurationDialog by remember { mutableStateOf(false) }
+
+  val maxDurationMinutes =
+    if (allowExtendedDuration) EXTENDED_MAX_DURATION_MINUTES else STANDARD_MAX_DURATION_MINUTES
+  val presetDurations = remember { listOf(15, 30, 60, 120, 240) }
+  val supportsExitBehavior =
+    triggerType == ContextTriggerType.WIFI_SSID || triggerType == ContextTriggerType.GEOFENCE
+  val isUntilExitSelected =
+    supportsExitBehavior &&
+      exitBehavior == ContextTriggerExitBehavior.LOCK_UNTIL_EXIT &&
+      actionKind != ContextTriggerActionKind.UNLOCK_SESSION
+  val isEditing = existingTrigger != null
 
   val locationPermLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -421,7 +495,7 @@ private fun AddContextTriggerDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Add Context Trigger") },
+    title = { Text(if (isEditing) "Edit Context Trigger" else "Add Context Trigger") },
     text = {
       Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -451,12 +525,21 @@ private fun AddContextTriggerDialog(
               selected = triggerType == type,
               onClick = {
                 triggerType = type
-                triggerKey =
-                  if (type == ContextTriggerType.QR_CODE) {
-                    QrCodeCodec.generateTriggerKey(label.ifBlank { "focus" })
-                  } else {
-                    ""
-                  }
+                if (
+                  type != ContextTriggerType.WIFI_SSID &&
+                    type != ContextTriggerType.GEOFENCE &&
+                    exitBehavior == ContextTriggerExitBehavior.LOCK_UNTIL_EXIT
+                ) {
+                  exitBehavior = ContextTriggerExitBehavior.UNLOCK_ON_EXIT
+                }
+                if (!isEditing || type != existingTrigger?.triggerType) {
+                  triggerKey =
+                    if (type == ContextTriggerType.QR_CODE) {
+                      QrCodeCodec.generateTriggerKey(label.ifBlank { "focus" })
+                    } else {
+                      ""
+                    }
+                }
               },
               label = { Text(textLabel) },
             )
@@ -507,7 +590,7 @@ private fun AddContextTriggerDialog(
                 if (PermissionStatusHelper.hasLocationPermission(context)) {
                   val loc = readLastLocation(context)
                   if (loc != null) triggerKey = ContextTriggerMonitor.formatGeofenceKey(loc.first, loc.second, 200)
-                  else onShowMessage("GPS fix unavailable yet.")
+                  else onShowMessage("GPS fix unavailable yet. Enter lat,lng,radius manually or open Maps briefly.")
                 } else {
                   locationPermLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
                 }
@@ -570,60 +653,83 @@ private fun AddContextTriggerDialog(
           }
         }
 
-        if (actionKind != ContextTriggerActionKind.UNLOCK_SESSION) {
-          Text("Lock Duration", style = MaterialTheme.typography.labelLarge)
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            listOf(30, 60, 120, 240).forEach { mins ->
-              FilterChip(
-                selected = durationMins == mins,
-                onClick = { durationMins = mins },
-                label = { Text(formatDurationCompact(mins)) },
-              )
-            }
-          }
-        }
-
-        if (triggerType == ContextTriggerType.WIFI_SSID || triggerType == ContextTriggerType.GEOFENCE) {
-          Text("When Leaving Wi-Fi / Zone", style = MaterialTheme.typography.labelLarge)
+        if (supportsExitBehavior && actionKind != ContextTriggerActionKind.UNLOCK_SESSION) {
+          Text("While Connected / Leaving Wi-Fi or Zone", style = MaterialTheme.typography.labelLarge)
           FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             listOf(
-              ContextTriggerExitBehavior.UNLOCK_ON_EXIT to "Unlock on Exit (if unprotected)",
+              ContextTriggerExitBehavior.LOCK_UNTIL_EXIT to "Stay Locked Until Leaving",
+              ContextTriggerExitBehavior.UNLOCK_ON_EXIT to "Fixed Timer + Unlock on Exit",
               ContextTriggerExitBehavior.STAY_LOCKED to "Keep Lock Timer Running",
             ).forEach { (beh, behLabel) ->
               FilterChip(
                 selected = exitBehavior == beh,
                 onClick = { exitBehavior = beh },
                 label = { Text(behLabel) },
+                modifier = Modifier.testTag("trigger_exit_behavior_${beh.lowercase()}"),
               )
             }
           }
         }
 
-        if (appLists.isNotEmpty()) {
-          Text("Optional App List", style = MaterialTheme.typography.labelLarge)
+        if (actionKind != ContextTriggerActionKind.UNLOCK_SESSION && !isUntilExitSelected) {
+          Text("Lock Duration", style = MaterialTheme.typography.labelLarge)
+          val isCustomDuration = durationMins !in presetDurations
           FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
+            presetDurations.forEach { mins ->
+              FilterChip(
+                selected = durationMins == mins,
+                onClick = { durationMins = mins },
+                label = { Text(formatDurationCompact(mins)) },
+                modifier = Modifier.testTag("trigger_duration_${mins}_chip"),
+              )
+            }
             FilterChip(
-              selected = selectedListId == null,
-              onClick = { selectedListId = null },
-              label = { Text("Current") },
+              selected = isCustomDuration,
+              onClick = { showCustomDurationDialog = true },
+              label = {
+                Text(
+                  if (isCustomDuration) "Custom (${formatDurationCompact(durationMins)})"
+                  else "Custom..."
+                )
+              },
+              modifier = Modifier.testTag("trigger_custom_duration_chip"),
             )
+          }
+        } else if (isUntilExitSelected) {
+          Text(
+            text = "Stays continuously locked while on this network or inside this zone, then unlocks automatically when you leave.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+          )
+        }
+
+        Text("App List", style = MaterialTheme.typography.labelLarge)
+        if (appLists.isNotEmpty()) {
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
             appLists.forEach { list ->
               FilterChip(
                 selected = selectedListId == list.id,
                 onClick = { selectedListId = list.id },
                 label = { Text(list.name) },
+                modifier = Modifier.testTag("trigger_list_${list.id}_chip"),
               )
             }
           }
+        } else {
+          Text(
+            text = "No lists created yet — create an Allowed or Blocked list in the Lists tab first.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
         }
       }
     },
@@ -633,13 +739,14 @@ private fun AddContextTriggerDialog(
         onClick = {
           onSave(
             ContextTriggerEntity(
+              id = existingTrigger?.id ?: 0L,
               label = label.trim().ifBlank { triggerType },
               triggerType = triggerType,
-              enabled = true,
+              enabled = existingTrigger?.enabled ?: true,
               appListId = selectedListId,
               triggerKey = triggerKey.trim(),
               exitBehavior = exitBehavior,
-              lockDurationMinutes = durationMins,
+              lockDurationMinutes = durationMins.coerceIn(1, maxDurationMinutes),
               actionKind = actionKind,
             )
           )
@@ -647,7 +754,7 @@ private fun AddContextTriggerDialog(
         enabled = !needsKey || triggerKey.trim().isNotEmpty(),
         modifier = Modifier.testTag("save_context_trigger_button"),
       ) {
-        Text("Save Trigger")
+        Text(if (isEditing) "Update Trigger" else "Save Trigger")
       }
     },
     dismissButton = {
@@ -666,15 +773,147 @@ private fun AddContextTriggerDialog(
       },
     )
   }
+
+  if (showCustomDurationDialog) {
+    CustomTriggerDurationDialog(
+      initialMinutes = durationMins,
+      allowExtendedDays = allowExtendedDuration,
+      maxDurationMinutes = maxDurationMinutes,
+      onDismiss = { showCustomDurationDialog = false },
+      onConfirm = { pickedMins ->
+        durationMins = pickedMins
+        showCustomDurationDialog = false
+      },
+    )
+  }
+}
+
+@Composable
+private fun CustomTriggerDurationDialog(
+  initialMinutes: Int,
+  allowExtendedDays: Boolean,
+  maxDurationMinutes: Int,
+  onDismiss: () -> Unit,
+  onConfirm: (Int) -> Unit,
+) {
+  val initialDays =
+    if (allowExtendedDays) (initialMinutes / STANDARD_MAX_DURATION_MINUTES).coerceIn(0, 30) else 0
+  val remainingAfterDays =
+    if (allowExtendedDays) initialMinutes % STANDARD_MAX_DURATION_MINUTES else initialMinutes
+  val initialHours =
+    if (allowExtendedDays) (remainingAfterDays / 60).coerceIn(0, 23)
+    else (remainingAfterDays / 60).coerceIn(0, 24)
+  val initialMins = (remainingAfterDays % 60).coerceIn(0, 59)
+
+  var days by remember { mutableIntStateOf(initialDays) }
+  var hours by remember { mutableIntStateOf(initialHours) }
+  var minutes by remember { mutableIntStateOf(initialMins) }
+
+  val rawTotalMinutes =
+    (if (allowExtendedDays) days * STANDARD_MAX_DURATION_MINUTES else 0) + hours * 60 + minutes
+  val clampedTotalMinutes = rawTotalMinutes.coerceIn(0, maxDurationMinutes)
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Custom Trigger Duration") },
+    text = {
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text(
+          text =
+            if (allowExtendedDays) "Choose days, hours, and minutes (up to 30 days)."
+            else "Choose exact hours and minutes (up to 24 hours).",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          if (allowExtendedDays) {
+            DurationUnitStepper(
+              label = "Days",
+              value = days,
+              maxValue = 30,
+              onValueChange = { days = it },
+              testTagPrefix = "trigger_custom_days",
+              modifier = Modifier.weight(1f),
+            )
+          }
+          DurationUnitStepper(
+            label = "Hours",
+            value = hours,
+            maxValue = if (allowExtendedDays) 23 else 24,
+            onValueChange = { hours = it },
+            testTagPrefix = "trigger_custom_hours",
+            modifier = Modifier.weight(1f),
+          )
+          DurationUnitStepper(
+            label = "Minutes",
+            value = minutes,
+            maxValue = 59,
+            onValueChange = { minutes = it },
+            testTagPrefix = "trigger_custom_minutes",
+            modifier = Modifier.weight(1f),
+          )
+        }
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color =
+            if (rawTotalMinutes == 0) MaterialTheme.colorScheme.errorContainer
+            else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text(
+            text =
+              if (rawTotalMinutes == 0) "Enter at least 1 minute"
+              else "Duration: ${formatDurationHuman(clampedTotalMinutes)}",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color =
+              if (rawTotalMinutes == 0) MaterialTheme.colorScheme.onErrorContainer
+              else MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.padding(12.dp),
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { onConfirm(clampedTotalMinutes.coerceAtLeast(1)) },
+        enabled = clampedTotalMinutes >= 1,
+        modifier = Modifier.testTag("confirm_trigger_custom_duration_button"),
+      ) {
+        Text("Set Duration")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text("Cancel") }
+    },
+  )
 }
 
 @SuppressLint("MissingPermission")
 private fun readLastLocation(context: Context): Pair<Double, Double>? {
   if (!PermissionStatusHelper.hasLocationPermission(context)) return null
   val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-  val loc =
-    runCatching { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull()
-      ?: runCatching { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
-      ?: return null
-  return loc.latitude to loc.longitude
+  val providers = buildList {
+    add(LocationManager.GPS_PROVIDER)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      add(LocationManager.FUSED_PROVIDER)
+    }
+    add(LocationManager.NETWORK_PROVIDER)
+    add(LocationManager.PASSIVE_PROVIDER)
+  }
+  var bestLoc: Location? = null
+  for (provider in providers) {
+    val loc = runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
+    if (loc != null && (bestLoc == null || loc.time > bestLoc.time)) {
+      bestLoc = loc
+    }
+  }
+  val resolved = bestLoc ?: return null
+  return resolved.latitude to resolved.longitude
 }

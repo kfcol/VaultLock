@@ -273,9 +273,16 @@ class LockSessionForegroundService : Service() {
     val title: String
     val subtitle: String
     if (state.isLockNowActive) {
-      val remaining = (state.lockNowEndTimeMillis - nowMillis).coerceAtLeast(0L)
       val strictSuffix = if (state.isStrictNoCancel) " (Strict)" else ""
-      title = "Allagí Active$strictSuffix • ${formatRemainingMillis(remaining)} left"
+      val untilExitLabel =
+        (application as VaultLockApp).expansionStore.activeUntilExitTriggerLabel.value
+      title =
+        if (!untilExitLabel.isNullOrBlank()) {
+          "Allagí Active$strictSuffix • Until leaving $untilExitLabel"
+        } else {
+          val remaining = (state.lockNowEndTimeMillis - nowMillis).coerceAtLeast(0L)
+          "Allagí Active$strictSuffix • ${formatRemainingMillis(remaining)} left"
+        }
       subtitle =
         if (state.isBlocklistMode) {
           "Specific App Blocking • Tap for blocked list"

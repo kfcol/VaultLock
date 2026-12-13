@@ -10,6 +10,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
+import android.os.Build
 import com.example.VaultLockApp
 import com.example.data.ContextTriggerActionKind
 import com.example.data.ContextTriggerEntity
@@ -57,11 +58,23 @@ object ContextTriggerMonitor {
   private fun readLastLocation(context: Context): Pair<Double, Double>? {
     if (!PermissionStatusHelper.hasLocationPermission(context)) return null
     val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-    val loc: Location =
-      runCatching { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull()
-        ?: runCatching { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
-        ?: return null
-    return loc.latitude to loc.longitude
+    val providers = buildList {
+      add(LocationManager.GPS_PROVIDER)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        add(LocationManager.FUSED_PROVIDER)
+      }
+      add(LocationManager.NETWORK_PROVIDER)
+      add(LocationManager.PASSIVE_PROVIDER)
+    }
+    var bestLoc: Location? = null
+    for (provider in providers) {
+      val loc = runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
+      if (loc != null && (bestLoc == null || loc.time > bestLoc.time)) {
+        bestLoc = loc
+      }
+    }
+    val resolved = bestLoc ?: return null
+    return resolved.latitude to resolved.longitude
   }
 
   private fun isInsideGeofence(triggerKey: String, lat: Double, lng: Double): Boolean {
@@ -160,15 +173,25 @@ object ContextTriggerMonitor {
         }
 
       val wasActive = app.expansionStore.isContextTriggerConditionActive(trigger.id)
+      val isUntilExitBehavior =
+        (trigger.triggerType == ContextTriggerType.WIFI_SSID ||
+          trigger.triggerType == ContextTriggerType.GEOFENCE) &&
+          trigger.exitBehavior == ContextTriggerExitBehavior.LOCK_UNTIL_EXIT &&
+          trigger.actionKind != ContextTriggerActionKind.UNLOCK_SESSION
       if (activeNow && !wasActive) {
         app.expansionStore.setContextTriggerConditionActive(trigger.id, true)
         executeTriggerAction(app, trigger, fromContextEntry = true)
+      } else if (activeNow && wasActive && isUntilExitBehavior) {
+        if (app.expansionStore.activeTriggerLockId.value == trigger.id) {
+          app.repository.renewActiveTriggerLeaseIfNeeded(nowMillis = now)
+        }
       } else if (!activeNow && wasActive) {
         app.expansionStore.setContextTriggerConditionActive(trigger.id, false)
-        if (
-          trigger.exitBehavior == ContextTriggerExitBehavior.UNLOCK_ON_EXIT &&
+        val shouldUnlockOnExit =
+          (trigger.exitBehavior == ContextTriggerExitBehavior.UNLOCK_ON_EXIT ||
+            trigger.exitBehavior == ContextTriggerExitBehavior.LOCK_UNTIL_EXIT) &&
             trigger.actionKind != ContextTriggerActionKind.UNLOCK_SESSION
-        ) {
+        if (shouldUnlockOnExit) {
           val activeTriggerId = app.expansionStore.activeTriggerLockId.value
           if (activeTriggerId == trigger.id) {
             tryUnlockUnprotectedSession(app, "Context exited (${trigger.label})")
@@ -222,12 +245,22 @@ object ContextTriggerMonitor {
       repo.setLockNowAppListId(trigger.appListId)
     }
 
+    val isUntilExit =
+      (trigger.triggerType == ContextTriggerType.WIFI_SSID ||
+        trigger.triggerType == ContextTriggerType.GEOFENCE) &&
+        trigger.exitBehavior == ContextTriggerExitBehavior.LOCK_UNTIL_EXIT
     val maxMinutes =
       if (prefs.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
       else STANDARD_MAX_DURATION_MINUTES
-    val duration = trigger.lockDurationMinutes.coerceIn(5, maxMinutes)
-    repo.startLockNowSession(durationMinutes = duration, nowMillis = now, maxDurationMinutes = maxMinutes)
-    app.expansionStore.setActiveTriggerLockId(trigger.id)
+    val duration =
+      if (isUntilExit) 720
+      else trigger.lockDurationMinutes.coerceIn(1, maxMinutes)
+    val effectiveCap = if (isUntilExit) maxOf(720, maxMinutes) else maxMinutes
+    repo.startLockNowSession(durationMinutes = duration, nowMillis = now, maxDurationMinutes = effectiveCap)
+    app.expansionStore.setActiveTriggerLockId(
+      triggerId = trigger.id,
+      untilExitLabel = if (isUntilExit) trigger.label else null,
+    )
 
     val newSession = repo.getLockSession()
     val newState =
@@ -247,7 +280,9 @@ object ContextTriggerMonitor {
       activeState = newState,
       lockSession = newSession,
       sourceEvent = VaultLockRepository.LOG_SOURCE_USER_ACTION,
-      startDetail = "Started by ${trigger.label}",
+      startDetail =
+        if (isUntilExit) "Started by ${trigger.label} (until leaving)"
+        else "Started by ${trigger.label}",
       nowMillis = now,
     )
     NotificationMuteController.syncOnStateChange(app, newState, prefs, now)
@@ -263,7 +298,11 @@ object ContextTriggerMonitor {
         respectCooldown = false,
       )
     }
-    return "Trigger \"${trigger.label}\" locked for ${formatDurationHuman(duration)}."
+    return if (isUntilExit) {
+      "Trigger \"${trigger.label}\" locked until leaving."
+    } else {
+      "Trigger \"${trigger.label}\" locked for ${formatDurationHuman(duration)}."
+    }
   }
 
   private suspend fun tryUnlockUnprotectedSession(app: VaultLockApp, reason: String): String {

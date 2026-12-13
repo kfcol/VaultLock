@@ -906,7 +906,7 @@ fun PreferencesSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
               ) {
                 listOf(
-                  10 to "10 (Default)",
+                  10 to "10",
                   25 to "25",
                   50 to "50",
                   100 to "100",

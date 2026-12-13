@@ -198,6 +198,7 @@ fun LockNowScreen(
   onCreateAppListExtended: ((AppListEditorResult, Boolean, (Long) -> Unit) -> Unit)? = null,
   onVerifyAndUpdateAppListExtended: ((Long, AppListEditorResult, String?, (String?) -> Unit) -> Unit)? = null,
   onVerifyPartnerToken: ((String, Boolean, (String?, String?) -> Unit) -> Unit)? = null,
+  activeUntilExitTriggerLabel: String? = null,
   scrollResetToken: Int = 0,
   modifier: Modifier = Modifier,
 ) {
@@ -688,18 +689,40 @@ fun LockNowScreen(
                   )
                 }
 
-                LockCountdownText(endTimeMillis = activeState.lockNowEndTimeMillis)
+                if (!activeUntilExitTriggerLabel.isNullOrBlank()) {
+                  Text(
+                    text = "Until leaving \"$activeUntilExitTriggerLabel\"",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.testTag("active_until_exit_label"),
+                  )
+                } else {
+                  LockCountdownText(endTimeMillis = activeState.lockNowEndTimeMillis)
+                }
 
                 val listPrefix = activeState.activeListName?.let { "\"$it\" • " }.orEmpty()
                 val summaryText =
-                  when {
-                    activeState.activeListMode == AppListMode.PAUSE_TO_OPEN ->
-                      "${listPrefix}Unlocks at $endTimeText • ${activeTargetPackages.size} apps require mindful pause"
-                    activeState.isBlocklistMode ->
-                      "${listPrefix}Unlocks at $endTimeText • ${activeTargetPackages.size} blocked apps — all other normal apps remain usable"
-                    else ->
-                      "${listPrefix}Unlocks at $endTimeText • ${activeTargetPackages.size} allowed apps" +
-                        if (uiState.preferences.allowEmergencyAndKeyboards) " + Emergency/Keyboards" else ""
+                  if (!activeUntilExitTriggerLabel.isNullOrBlank()) {
+                    when {
+                      activeState.activeListMode == AppListMode.PAUSE_TO_OPEN ->
+                        "${listPrefix}Locked until leaving \"$activeUntilExitTriggerLabel\" • ${activeTargetPackages.size} apps require mindful pause"
+                      activeState.isBlocklistMode ->
+                        "${listPrefix}Locked until leaving \"$activeUntilExitTriggerLabel\" • ${activeTargetPackages.size} blocked apps"
+                      else ->
+                        "${listPrefix}Locked until leaving \"$activeUntilExitTriggerLabel\" • ${activeTargetPackages.size} allowed apps" +
+                          if (uiState.preferences.allowEmergencyAndKeyboards) " + Emergency/Keyboards" else ""
+                    }
+                  } else {
+                    when {
+                      activeState.activeListMode == AppListMode.PAUSE_TO_OPEN ->
+                        "${listPrefix}Unlocks at $endTimeText • ${activeTargetPackages.size} apps require mindful pause"
+                      activeState.isBlocklistMode ->
+                        "${listPrefix}Unlocks at $endTimeText • ${activeTargetPackages.size} blocked apps — all other normal apps remain usable"
+                      else ->
+                        "${listPrefix}Unlocks at $endTimeText • ${activeTargetPackages.size} allowed apps" +
+                          if (uiState.preferences.allowEmergencyAndKeyboards) " + Emergency/Keyboards" else ""
+                    }
                   }
                 Text(
                   text = summaryText,

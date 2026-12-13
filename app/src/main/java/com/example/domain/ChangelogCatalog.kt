@@ -17,10 +17,25 @@ object ChangelogCatalog {
   val entries: List<ChangelogEntry> =
     listOf(
       ChangelogEntry(
+        versionLabel = "v3.0.0",
+        dateLabel = "Dec 12, 2026",
+        title = "Live Feed/Web Filter Engine, Website Editing & Presets, 24h Reset & Until-Exit Triggers",
+        isLatest = true,
+        highlights =
+          listOf(
+            "Rebuilt the Short-Form Feed, Website & Keyword blocking engine to listen to live scrolling, clicks, typing, and window content changes with deep UI tree traversal, multi-window browser inspection, and host-boundary + path matching (YouTube Shorts, Instagram/Facebook Reels, TikTok, Snapchat Spotlight, browser domains & page keywords).",
+            "Made all Website & Keyword Filter rules directly editable (tap any card or its Edit button) and added 1-tap Quick Distracting Site Presets (YouTube, YouTube Shorts, Reddit, TikTok, Instagram, IG Reels, X, Facebook, Twitch, Netflix, Snapchat, Threads, Pinterest, Discord) inside both the filters screen and rule editor.",
+            "Upgraded Context Triggers so you can edit existing triggers, pick any custom lock duration down to 1 minute (using days/hours/minutes steppers), or select \"Stay Locked Until Leaving\" for Wi-Fi SSID and Geofence triggers (continuously locked in range and unlocked automatically when leaving).",
+            "Removed the ambiguous \"Current\" app list option in Context Triggers so every trigger clearly selects from the actual lists you've created.",
+            "Made Daily App Budget Reset Hour customizable across all 24 hours (0–23) with -/+ steppers and a full 24-hour picker dialog in Advanced Settings.",
+            "Cleaned up the Lock Event Log History Cap \"10\" option label in Preferences Settings.",
+          ),
+      ),
+      ChangelogEntry(
         versionLabel = "v2.4.0",
         dateLabel = "Dec 11, 2026",
         title = "Preferences Suite, Budgets & Pause Mode, Partner NFC/QR Keys, Filters & Triggers",
-        isLatest = true,
+        isLatest = false,
         highlights =
           listOf(
             "Added a dedicated Preferences section in Settings for everyday convenience settings (Time Format, Quick Lock Presets, Pre-Lock Delay, Extend Active Lock with unlock check, Strict No-Cancel, Default Action Outside Allowed Apps, Wait-to-Lock-Until-Closes, Daily Launch Limits toggle, Auto-Block New Installs, App-Open Biometric/PIN lock, Haptics & Focus Chimes, and rolling Lock Event Log retention cap).",

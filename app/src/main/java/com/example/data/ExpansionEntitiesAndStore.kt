@@ -58,6 +58,7 @@ object ContextTriggerActionKind {
 object ContextTriggerExitBehavior {
   const val UNLOCK_ON_EXIT = "UNLOCK_ON_EXIT"
   const val STAY_LOCKED = "STAY_LOCKED"
+  const val LOCK_UNTIL_EXIT = "LOCK_UNTIL_EXIT"
 }
 
 data class ContextTriggerEntity(
@@ -123,6 +124,10 @@ class ExpansionStore(
   private val _activeTriggerLockId =
     MutableStateFlow(prefs.getLong(KEY_ACTIVE_TRIGGER_LOCK_ID, -1L).takeIf { it > 0L })
   val activeTriggerLockId: StateFlow<Long?> = _activeTriggerLockId.asStateFlow()
+
+  private val _activeUntilExitTriggerLabel =
+    MutableStateFlow(prefs.getString(KEY_ACTIVE_TRIGGER_UNTIL_EXIT_LABEL, null)?.takeIf { it.isNotBlank() })
+  val activeUntilExitTriggerLabel: StateFlow<String?> = _activeUntilExitTriggerLabel.asStateFlow()
 
   private val _quarantinedAppsFlow = MutableStateFlow(loadQuarantinedAppsLocked())
   val quarantinedAppsFlow: StateFlow<List<QuarantinedAppEntity>> =
@@ -274,14 +279,26 @@ class ExpansionStore(
     }
   }
 
-  fun setActiveTriggerLockId(triggerId: Long?) {
+  fun setActiveTriggerLockId(triggerId: Long?, untilExitLabel: String? = null) {
     synchronized(lock) {
       if (triggerId != null && triggerId > 0L) {
-        prefs.edit().putLong(KEY_ACTIVE_TRIGGER_LOCK_ID, triggerId).apply()
+        val cleanLabel = untilExitLabel?.trim()?.takeIf { it.isNotBlank() }
+        val editor = prefs.edit().putLong(KEY_ACTIVE_TRIGGER_LOCK_ID, triggerId)
+        if (cleanLabel != null) {
+          editor.putString(KEY_ACTIVE_TRIGGER_UNTIL_EXIT_LABEL, cleanLabel)
+        } else {
+          editor.remove(KEY_ACTIVE_TRIGGER_UNTIL_EXIT_LABEL)
+        }
+        editor.apply()
         _activeTriggerLockId.value = triggerId
+        _activeUntilExitTriggerLabel.value = cleanLabel
       } else {
-        prefs.edit().remove(KEY_ACTIVE_TRIGGER_LOCK_ID).apply()
+        prefs.edit()
+          .remove(KEY_ACTIVE_TRIGGER_LOCK_ID)
+          .remove(KEY_ACTIVE_TRIGGER_UNTIL_EXIT_LABEL)
+          .apply()
         _activeTriggerLockId.value = null
+        _activeUntilExitTriggerLabel.value = null
       }
     }
   }
@@ -834,6 +851,7 @@ class ExpansionStore(
     private const val KEY_PARTNER_QR_HASH = "partner_qr_hash"
     private const val KEY_LAST_OBSERVED_WALL_MS = "last_observed_wall_ms"
     private const val KEY_ACTIVE_TRIGGER_LOCK_ID = "active_trigger_lock_id"
+    private const val KEY_ACTIVE_TRIGGER_UNTIL_EXIT_LABEL = "active_trigger_until_exit_label"
     private const val KEY_TRIGGER_ACTIVE_PREFIX = "trigger_active_"
   }
 }

@@ -1163,6 +1163,7 @@ fun VaultLockRoot(
                       )
                     },
                     onVerifyPartnerToken = viewModel::authorizePartnerToken,
+                    activeUntilExitTriggerLabel = expansionState.activeUntilExitTriggerLabel,
                     scrollResetToken = pageScrollResetTokens[page],
                   )
                 ROUTE_SCHEDULES ->

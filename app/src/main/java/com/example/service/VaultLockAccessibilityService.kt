@@ -82,6 +82,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
   @Volatile private var trackedForegroundPackage: String? = null
   @Volatile private var trackedSessionStartElapsedMs: Long = 0L
   @Volatile private var lastUsageFlushElapsedMs: Long = 0L
+  @Volatile private var lastContentInspectElapsedMs: Long = 0L
 
   private var floatingButtonView: ImageView? = null
   private var floatingButtonParams: WindowManager.LayoutParams? = null
@@ -193,6 +194,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
 
     val app = application as VaultLockApp
     val repo = app.repository
+    cachedContentFilterRules = app.expansionStore.contentFilterRulesFlow.value
     scope.launch {
       app.expansionStore.contentFilterRulesFlow.collectLatest { rules ->
         cachedContentFilterRules = rules
@@ -267,16 +269,29 @@ class VaultLockAccessibilityService : AccessibilityService() {
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     if (event == null) return
+    val nowElapsed = SystemClock.elapsedRealtime()
+    if (isDraggingFloatingButton || nowElapsed < floatingDragCooldownUntilElapsedMs) {
+      return
+    }
     val type = event.eventType
+    if (
+      type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+        type == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
+        type == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+        type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
+    ) {
+      if (cachedContentFilterRules.any { it.enabled }) {
+        inspectContentFiltersFromEvent(
+          event = event,
+          forceImmediate = type == AccessibilityEvent.TYPE_VIEW_CLICKED,
+        )
+      }
+      return
+    }
     if (
       type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
         type != AccessibilityEvent.TYPE_WINDOWS_CHANGED
     ) {
-      return
-    }
-
-    val nowElapsed = SystemClock.elapsedRealtime()
-    if (isDraggingFloatingButton || nowElapsed < floatingDragCooldownUntilElapsedMs) {
       return
     }
 
@@ -294,6 +309,119 @@ class VaultLockAccessibilityService : AccessibilityService() {
       bypassCooldown = false,
       isWindowsChangedNoise = type == AccessibilityEvent.TYPE_WINDOWS_CHANGED,
     )
+  }
+
+  private fun inspectContentFiltersFromEvent(
+    event: AccessibilityEvent,
+    forceImmediate: Boolean,
+  ) {
+    val nowElapsed = SystemClock.elapsedRealtime()
+    if (!forceImmediate && nowElapsed - lastContentInspectElapsedMs < 280L) {
+      return
+    }
+    val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+    val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    if (powerManager?.isInteractive == false || keyguardManager?.isKeyguardLocked == true) {
+      return
+    }
+    val hintPkg = event.packageName?.toString()
+    if (!hintPkg.isNullOrBlank() && isTransientSystemShell(hintPkg)) {
+      return
+    }
+    val pkg =
+      resolveActiveAppPackage(
+        triggerPackageHint = hintPkg,
+        isWindowsChangedNoise = true,
+      ) ?: hintPkg ?: return
+    if (pkg == this.packageName || isGuardedExemptUtility(pkg)) {
+      return
+    }
+    if (
+      ScreenLockController.isSelfPackageExemptFromEnforcement(
+        ownPackageName = this.packageName,
+        candidatePackage = pkg,
+        isMainActivityForeground = ScreenLockController.isMainActivityForeground,
+        isDrawerVisible = AllowedLauncherActivity.isDrawerVisible,
+        isBlockedPopupVisible = BlockedAppActivity.isVisible,
+        isQuickLockMenuVisible = QuickLockMenuActivity.isVisible,
+        triggerClassHint = event.className?.toString(),
+      )
+    ) {
+      return
+    }
+
+    val app = application as VaultLockApp
+    val nowMillis = System.currentTimeMillis()
+    val sessionSnapshot = cachedSession
+    val activeState =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = sessionSnapshot,
+        schedules = cachedSchedules,
+        nowMillis = nowMillis,
+        separateAllowlists = cachedPrefs.separateAllowlists,
+        lockNowFilterMode = cachedPrefs.lockNowFilterMode,
+        appLists = cachedAppLists,
+        lockNowSelectedListId = cachedPrefs.lockNowAppListId,
+        defaultAppListId = cachedPrefs.defaultAppListId,
+        allowExtendedLockDuration = cachedPrefs.allowExtendedLockDuration,
+        vacationPauseUntilMillis = cachedPrefs.vacationPauseUntilMillis,
+      )
+
+    if (activeState.isAnyLockActive) {
+      val scopePackages = cachedAllowedByScope[activeState.effectiveAllowlistScopeKey].orEmpty()
+      val allowedByList =
+        if (activeState.isBlocklistMode) {
+          !scopePackages.contains(pkg)
+        } else {
+          scopePackages.contains(pkg) || cachedAlwaysAllowed.contains(pkg)
+        }
+      if (!allowedByList) {
+        return
+      }
+    }
+
+    lastContentInspectElapsedMs = nowElapsed
+    val root = findBestRootNodeForPackage(pkg) ?: runCatching { event.source }.getOrNull()
+    val contentMatch =
+      ContentFilterInspector.inspectActiveWindow(
+        packageName = pkg,
+        rootNode = root,
+        rules = cachedContentFilterRules,
+        isLockActive = activeState.isAnyLockActive,
+        activeListId = activeState.activeListId,
+      )
+    if (contentMatch != null) {
+      enforceContentFilterMatch(
+        packageName = pkg,
+        matchDetail = contentMatch.detail,
+        activeState = activeState,
+        session = sessionSnapshot,
+        nowMillis = nowMillis,
+      )
+    }
+  }
+
+  private fun findBestRootNodeForPackage(
+    targetPackage: String,
+  ): android.view.accessibility.AccessibilityNodeInfo? {
+    val activeRoot = runCatching { rootInActiveWindow }.getOrNull()
+    val activePkg = runCatching { activeRoot?.packageName?.toString() }.getOrNull()
+    if (activeRoot != null && activePkg == targetPackage) {
+      return activeRoot
+    }
+    val matchingWindowRoot =
+      runCatching {
+          windows
+            ?.asSequence()
+            ?.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            ?.sortedByDescending { it.layer }
+            ?.mapNotNull { it.root }
+            ?.firstOrNull { node ->
+              runCatching { node.packageName?.toString() }.getOrNull() == targetPackage
+            }
+        }
+        .getOrNull()
+    return matchingWindowRoot ?: activeRoot
   }
 
   private fun enforceIfNeeded(
@@ -394,7 +522,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
         val contentMatch =
           ContentFilterInspector.inspectActiveWindow(
             packageName = idleCandidate,
-            rootNode = runCatching { rootInActiveWindow }.getOrNull(),
+            rootNode = findBestRootNodeForPackage(idleCandidate),
             rules = cachedContentFilterRules,
             isLockActive = false,
             activeListId = null,
@@ -672,7 +800,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
           val contentMatch =
             ContentFilterInspector.inspectActiveWindow(
               packageName = candidatePackage,
-              rootNode = runCatching { rootInActiveWindow }.getOrNull(),
+              rootNode = findBestRootNodeForPackage(candidatePackage),
               rules = cachedContentFilterRules,
               isLockActive = true,
               activeListId = activeState.activeListId,

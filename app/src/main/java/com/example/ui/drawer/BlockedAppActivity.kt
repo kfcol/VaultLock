@@ -208,6 +208,7 @@ private fun BlockedAppPopupContent(
   var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
   var hasEvaluatedOnce by remember { mutableStateOf(false) }
   var todayAttempts by remember { mutableIntStateOf(0) }
+  var untilExitTriggerLabel by remember { mutableStateOf<String?>(null) }
 
   var showDeactivateDialog by remember { mutableStateOf(false) }
   var passwordError by remember { mutableStateOf<String?>(null) }
@@ -264,6 +265,7 @@ private fun BlockedAppPopupContent(
           vacationPauseUntilMillis = prefs.vacationPauseUntilMillis,
         )
       activeState = evaluated
+      untilExitTriggerLabel = app.expansionStore.activeUntilExitTriggerLabel.value
       nowMillis = now
       hasEvaluatedOnce = true
       if (!evaluated.isAnyLockActive && explicitReasonSubtitle == null) {
@@ -304,8 +306,11 @@ private fun BlockedAppPopupContent(
 
   val is24Hour = resolveIs24Hour(context, preferences.timeFormatPreference)
   val durationSubtitle =
-    remember(activeState, nowMillis, preferences.allowExtendedLockDuration, is24Hour) {
+    remember(activeState, nowMillis, preferences.allowExtendedLockDuration, is24Hour, untilExitTriggerLabel) {
       when {
+        activeState.isLockNowActive && !untilExitTriggerLabel.isNullOrBlank() -> {
+          "Locks until leaving \"$untilExitTriggerLabel\""
+        }
         activeState.isLockNowActive -> {
           "Available again at ${formatTimestampAsTime(activeState.lockNowEndTimeMillis, is24Hour)}"
         }
@@ -466,7 +471,9 @@ private fun BlockedAppPopupContent(
             }
             Text(
               text =
-                if (hasEvaluatedOnce && remainingMillis > 0L) {
+                if (hasEvaluatedOnce && activeState.isLockNowActive && !untilExitTriggerLabel.isNullOrBlank()) {
+                  "Until Leave"
+                } else if (hasEvaluatedOnce && remainingMillis > 0L) {
                   formatRemainingMillis(remainingMillis)
                 } else if (hasEvaluatedOnce) {
                   "Active"

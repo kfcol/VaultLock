@@ -363,6 +363,19 @@ class VaultLockRepository(
     return session
   }
 
+  suspend fun renewActiveTriggerLeaseIfNeeded(
+    nowMillis: Long = System.currentTimeMillis(),
+    minRemainingMillis: Long = 6L * 3_600_000L,
+    leaseMinutes: Int = 720,
+  ): Boolean {
+    val existing = dao.getLockSession() ?: return false
+    if (existing.endTimeMillis - nowMillis >= minRemainingMillis) return false
+    val updatedEnd = nowMillis + leaseMinutes.coerceAtLeast(60) * 60_000L
+    if (updatedEnd <= existing.endTimeMillis) return false
+    dao.upsertLockSession(existing.copy(endTimeMillis = updatedEnd))
+    return true
+  }
+
   suspend fun extendLockNowSession(
     additionalMinutes: Int,
     nowMillis: Long = System.currentTimeMillis(),

@@ -4,12 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       commit_sha:
-        description: 'Commit SHA to build from (7 or 40 characters, e.g. ae21e95)'
+        description: 'Full 40-character Commit SHA to build from'
         required: true
+        default: 'ae21e95a99e4deb65643a7d694fc04d1b03140b3'
         type: string
       release_tag:
-        description: 'Release tag (e.g. v1.0.0-stable)'
+        description: 'Release tag (e.g. v2.2.0-stable)'
         required: true
+        default: 'v2.2.0-stable'
         type: string
 
 permissions:
@@ -19,7 +21,6 @@ jobs:
   build-and-release:
     name: Build and Release APK
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout old commit
         uses: actions/checkout@v4
@@ -32,22 +33,87 @@ jobs:
           git log -1 --oneline
           git rev-parse HEAD
 
-      - name: Set up Java
+      - name: Read app version from Gradle
+        run: |
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          VERSION_CODE="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | head -n 1)"
+          if [ -z "$VERSION_NAME" ] || [ -z "$VERSION_CODE" ]; then
+            echo "::error::Failed to parse versionName or versionCode from app/build.gradle.kts"
+            exit 1
+          fi
+          APK_FILENAME="Allagi-v${VERSION_NAME}.apk"
+          echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "APK_FILENAME=${APK_FILENAME}" >> "$GITHUB_ENV"
+          echo "Detected Allagi v${VERSION_NAME} (versionCode ${VERSION_CODE})"
+
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
+      - name: Accept Android SDK licenses
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null || true
+          else
+            mkdir -p "$SDK_ROOT/licenses"
+            printf '\n24333f8a63b6825ea9c5514f83c2829b004d1fee' > "$SDK_ROOT/licenses/android-sdk-license"
+            printf '\n84831b9409646a918e30573bab4c9c91346d8abd' > "$SDK_ROOT/licenses/android-sdk-preview-license"
+          fi
+
+      - name: Prepare release signing keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          KEYSTORE_PATH="${GITHUB_WORKSPACE}/my-upload-key.jks"
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$RELEASE_STORE_PASSWORD" ] && [ -n "$RELEASE_KEY_PASSWORD" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_PATH"
+            FINAL_STORE_PASSWORD="$RELEASE_STORE_PASSWORD"
+            FINAL_KEY_PASSWORD="$RELEASE_KEY_PASSWORD"
+          else
+            if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+              printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_PATH"
+            elif [ -f debug.keystore.base64 ]; then
+              tr -d '\r\n ' < debug.keystore.base64 | base64 -d > "$KEYSTORE_PATH"
+            else
+              echo "::error::No signing keystore found. Add RELEASE_KEYSTORE_BASE64/STORE_PASSWORD/KEY_PASSWORD or DEBUG_KEYSTORE_BASE64."
+              exit 1
+            fi
+            keytool -changealias -keystore "$KEYSTORE_PATH" -storepass android -alias androiddebugkey -destalias upload -keypass android
+            FINAL_STORE_PASSWORD="android"
+            FINAL_KEY_PASSWORD="android"
+          fi
+          echo "KEYSTORE_PATH=${KEYSTORE_PATH}" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=${FINAL_STORE_PASSWORD}" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=${FINAL_KEY_PASSWORD}" >> "$GITHUB_ENV"
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$FINAL_STORE_PASSWORD" -alias upload | grep -E 'Certificate fingerprint|SHA256|SHA1' || true
+
+      - name: Set up Gradle 9.9.3
+        uses: gradle/actions/setup-gradle@v6
         with:
-          channel: 'stable'
+          gradle-version: '9.9.3'
 
-      - name: Get dependencies
-        run: flutter pub get
+      - name: Build release APK
+        run: gradle :app:assembleRelease -x lintVitalRelease
 
-      - name: Build APK
-        run: flutter build apk --release
+      - name: Stage versioned APK
+        run: |
+          mkdir -p dist
+          SOURCE_APK="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$SOURCE_APK" ]; then
+            echo "::error::Expected APK not found at $SOURCE_APK"
+            exit 1
+          fi
+          cp "$SOURCE_APK" "dist/${APK_FILENAME}"
+          ls -lh "dist/${APK_FILENAME}"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -55,5 +121,5 @@ jobs:
           tag_name: ${{ inputs.release_tag }}
           name: Allagi ${{ inputs.release_tag }}
           target_commitish: ${{ inputs.commit_sha }}
-          files: build/app/outputs/flutter-apk/app-release.apk
+          files: dist/${{ env.APK_FILENAME }}
           generate_release_notes: true
