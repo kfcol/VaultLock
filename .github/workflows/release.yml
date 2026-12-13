@@ -4,42 +4,56 @@ on:
   workflow_dispatch:
     inputs:
       commit_sha:
-        description: 'Old commit SHA to build'
+        description: 'Commit SHA to build from (7 or 40 characters, e.g. ae21e95)'
         required: true
+        type: string
       release_tag:
-        description: 'Tag like v1.0.0-stable'
+        description: 'Release tag (e.g. v1.0.0-stable)'
         required: true
+        type: string
 
 permissions:
   contents: write
 
 jobs:
-  build:
+  build-and-release:
+    name: Build and Release APK
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout old commit
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.commit_sha }}
+          fetch-depth: 0
 
-      - name: Set up JDK 17
+      - name: Show checked out commit
+        run: |
+          git log -1 --oneline
+          git rev-parse HEAD
+
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+
+      - name: Get dependencies
+        run: flutter pub get
+
       - name: Build APK
-        run: ./gradlew assembleDebug
+        run: flutter build apk --release
 
-      - name: List APK files
-        run: find . -name "*.apk" -type f
-
-      - name: Create Release
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag }}
-          files: |
-            **/*.apk
+          name: Allagi ${{ inputs.release_tag }}
+          target_commitish: ${{ inputs.commit_sha }}
+          files: build/app/outputs/flutter-apk/app-release.apk
           generate_release_notes: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
