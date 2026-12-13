@@ -125,12 +125,18 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.release_tag }}
-          name: Allagi ${{ inputs.release_tag }}
-          target_commitish: ${{ inputs.commit_sha }}
-          files: dist/${{ env.APK_FILENAME }}
-          generate_release_notes: true
-          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+      - name: Upload APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "dist/${APK_FILENAME}" --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "$RELEASE_TAG" "dist/${APK_FILENAME}" \
+              --repo "${{ github.repository }}" \
+              --title "Allagi ${RELEASE_TAG}" \
+              --target "$COMMIT_SHA" \
+              --generate-notes
+          fi
