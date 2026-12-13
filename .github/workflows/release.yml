@@ -21,6 +21,8 @@ jobs:
   build-and-release:
     name: Build and Release APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout old commit
         uses: actions/checkout@v4
@@ -115,6 +117,14 @@ jobs:
           cp "$SOURCE_APK" "dist/${APK_FILENAME}"
           ls -lh "dist/${APK_FILENAME}"
 
+      - name: Upload versioned APK artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: Allagi-v${{ env.VERSION_NAME }}-release-apk
+          path: dist/${{ env.APK_FILENAME }}
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -123,3 +133,4 @@ jobs:
           target_commitish: ${{ inputs.commit_sha }}
           files: dist/${{ env.APK_FILENAME }}
           generate_release_notes: true
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
