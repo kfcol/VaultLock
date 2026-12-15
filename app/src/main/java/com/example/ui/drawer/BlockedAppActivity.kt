@@ -524,7 +524,7 @@ private fun BlockedAppPopupContent(
           }
         }
 
-        if (!activeState.isStrictNoCancel) {
+        if (activeState.isAnyLockActive && !activeState.isStrictNoCancel) {
           val requiredDeactivateKind =
             AccountabilityLockPolicy.requiredPasswordForActiveDeactivation(
               prefs = preferences,

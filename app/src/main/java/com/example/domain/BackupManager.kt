@@ -17,6 +17,7 @@ import com.example.data.HapticFeedbackMode
 import com.example.data.LockDayStatEntity
 import com.example.data.NotificationMuteMode
 import com.example.data.ScheduleEntity
+import com.example.data.SettingsPageBlockerScope
 import com.example.data.TimeFormatPreference
 import com.example.data.UserPreferencesRepository
 import com.example.data.VaultLockPreferences
@@ -139,7 +140,9 @@ object BackupManager {
         put("notificationMuteMode", data.preferences.notificationMuteMode.storageKey)
         put("dailyBudgetResetHour", data.preferences.dailyBudgetResetHour)
         put("externalAutomationEnabled", data.preferences.externalAutomationEnabled)
-        // Intentionally never export externalAutomationSecret or accountability NFC/QR secrets.
+        put("settingsPageBlockerEnabled", data.preferences.settingsPageBlockerEnabled)
+        put("settingsPageBlockerScope", data.preferences.settingsPageBlockerScope.storageKey)
+        // Intentionally never export externalAutomationSecret or accountability lock settings / hashes / NFC / QR secrets.
       }
     root.put("preferences", prefsObj)
 
@@ -428,6 +431,13 @@ object BackupManager {
           ),
         dailyBudgetResetHour = prefsObj.optInt("dailyBudgetResetHour", 4).coerceIn(0, 23),
         externalAutomationEnabled = prefsObj.optBoolean("externalAutomationEnabled", false),
+        settingsPageBlockerEnabled = prefsObj.optBoolean("settingsPageBlockerEnabled", false),
+        settingsPageBlockerScope =
+          SettingsPageBlockerScope.fromStorageKey(
+            if (prefsObj.has("settingsPageBlockerScope")) {
+              prefsObj.optString("settingsPageBlockerScope")
+            } else null
+          ),
       )
 
     val appListsArr = root.optJSONArray("appLists") ?: JSONArray()

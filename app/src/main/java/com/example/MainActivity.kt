@@ -145,6 +145,7 @@ import com.example.service.ScreenLockController
 import com.example.ui.components.AccountabilityPasswordGateScreen
 import com.example.ui.components.IconRestartPromptDialog
 import com.example.ui.drawer.AllowedLauncherActivity
+import com.example.ui.screens.BlockedSettingsPagesScreen
 import com.example.ui.screens.ContentFiltersScreen
 import com.example.ui.screens.ContextTriggersScreen
 import com.example.ui.screens.LockEventLogScreen
@@ -168,6 +169,7 @@ const val ROUTE_SETTINGS = "settings"
 const val ROUTE_PREFERENCES_SETTINGS = "preferences_settings"
 const val ROUTE_COSMETICS_SETTINGS = "cosmetics_settings"
 const val ROUTE_ADVANCED_SETTINGS = "advanced_settings"
+const val ROUTE_BLOCKED_SETTINGS_PAGES = "blocked_settings_pages"
 const val ROUTE_ACCOUNTABILITY_LOCK = "accountability_lock"
 const val ROUTE_LOCK_EVENT_LOG = "lock_event_log"
 const val ROUTE_SECURITY_AUDIT = "security_audit"
@@ -773,6 +775,11 @@ fun VaultLockRoot(
       { navController.navigate(ROUTE_SECURITY_AUDIT) { launchSingleTop = true } }
     }
 
+  val openBlockedSettingsPagesScreen =
+    remember(navController) {
+      { navController.navigate(ROUTE_BLOCKED_SETTINGS_PAGES) { launchSingleTop = true } }
+    }
+
   val openDrawerOrganizerScreen: (Long?, String?) -> Unit =
     remember(navController) {
       { listId, scrollTo ->
@@ -843,6 +850,7 @@ fun VaultLockRoot(
           ROUTE_PREFERENCES_SETTINGS,
           ROUTE_COSMETICS_SETTINGS,
           ROUTE_ADVANCED_SETTINGS,
+          ROUTE_BLOCKED_SETTINGS_PAGES,
           ROUTE_ACCOUNTABILITY_LOCK,
           ROUTE_LOCK_EVENT_LOG,
           ROUTE_SECURITY_AUDIT,
@@ -1331,6 +1339,7 @@ fun VaultLockRoot(
                     onOpenCosmetics = openCosmeticsScreen,
                     onOpenDrawerOrganizer = openDrawerOrganizerScreen,
                     onOpenAdvancedSettings = openAdvancedSettingsScreen,
+                    onOpenBlockedSettingsPages = openBlockedSettingsPagesScreen,
                     onOpenAccountabilitySettings = { scrollTo ->
                       openAccountabilitySettingsScreen(scrollTo, false)
                     },
@@ -1546,6 +1555,8 @@ fun VaultLockRoot(
                 onOpenContentFilters = openContentFiltersScreen,
                 onOpenContextTriggers = openContextTriggersScreen,
                 onOpenSecurityAudit = openSecurityAuditScreen,
+                blockedSettingsPagesCount = expansionState.blockedSettingsPages.count { it.enabled },
+                onOpenBlockedSettingsPages = openBlockedSettingsPagesScreen,
                 isAdvancedUnlockedViaAppLockGate = unlockedViaAppGate,
                 onOpenAccountabilitySettings = {
                   openAccountabilitySettingsScreen(null, unlockedViaAppGate)
@@ -1629,6 +1640,13 @@ fun VaultLockRoot(
                 onCheckMatchesDeactivationPassword = viewModel::checkMatchesDeactivationPassword,
                 onSetOrChangeAccountabilityPassword = viewModel::setOrChangeAccountabilityPassword,
                 onRemoveAccountabilityPassword = viewModel::removeAccountabilityPassword,
+                onSetMultiAccountabilityPasswordsEnabled =
+                  viewModel::setMultiAccountabilityPasswordsEnabled,
+                onAddAccountabilityPasswordSlot = viewModel::addAccountabilityPasswordSlot,
+                onUpdateAccountabilityPasswordSlot = viewModel::updateAccountabilityPasswordSlot,
+                onRemoveAccountabilityPasswordSlot = viewModel::removeAccountabilityPasswordSlot,
+                onCheckDuplicateAccountabilityPassword =
+                  viewModel::checkDuplicateAccountabilityPassword,
                 hasNfcHardware = uiState.systemStatus.hasNfcHardware,
                 isNfcEnabled = uiState.systemStatus.isNfcEnabled,
                 onBindNfcTag = viewModel.expansion::bindAccountabilityNfcTag,
@@ -1682,6 +1700,29 @@ fun VaultLockRoot(
               onToggleTrigger = viewModel.expansion::setContextTriggerEnabled,
               onDeleteTrigger = viewModel.expansion::deleteContextTrigger,
               onShowMessage = showShortMessage,
+            )
+          }
+          composable(ROUTE_BLOCKED_SETTINGS_PAGES) {
+            LaunchedEffect(Unit) {
+              viewModel.expansion.refreshDiscoveredSettingsPages(showFeedback = false)
+            }
+            BlockedSettingsPagesScreen(
+              uiState = uiState,
+              expansionState = expansionState,
+              onBack = { navController.popBackStack() },
+              onOpenSetup = openSetupScreen,
+              onSetBlockerEnabled = viewModel::setSettingsPageBlockerEnabled,
+              onSetBlockerScope = viewModel::setSettingsPageBlockerScope,
+              onScanDeviceSettings = {
+                viewModel.expansion.refreshDiscoveredSettingsPages(showFeedback = true)
+              },
+              onSetPageEnabled = viewModel.expansion::setBlockedSettingsPageEnabled,
+              onAddCustomPage = viewModel.expansion::addCustomBlockedSettingsPage,
+              onDeleteCustomPage = viewModel.expansion::deleteCustomBlockedSettingsPage,
+              onVerifyPassword = viewModel::verifyPassword,
+              onVerifyAccountabilityPassword = viewModel::verifyAccountabilityPassword,
+              onVerifyAccountabilityToken = viewModel::authorizePartnerToken,
+              onNotifySettingsSaved = viewModel::notifySettingsSaved,
             )
           }
           composable(

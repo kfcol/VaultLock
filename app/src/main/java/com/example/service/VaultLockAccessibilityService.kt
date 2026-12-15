@@ -34,10 +34,14 @@ import com.example.data.BudgetExceededAction
 import com.example.data.ContentFilterRuleEntity
 import com.example.data.LockSessionEntity
 import com.example.data.ScheduleEntity
+import com.example.data.SecurityAuditSeverity
+import com.example.data.SettingsPageBlockerScope
 import com.example.data.VaultLockPreferences
 import com.example.data.VaultLockRepository
 import com.example.domain.AlwaysAllowedPackages
+import com.example.domain.BlockedSettingsPageRule
 import com.example.domain.LockEvaluator
+import com.example.domain.SettingsPageMatcher
 import com.example.domain.UsageBudgetEvaluator
 import com.example.receiver.VaultLockDeviceAdminReceiver
 import com.example.ui.drawer.AllowedLauncherActivity
@@ -65,6 +69,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
   @Volatile private var cachedAllowedByScope: Map<String, Set<String>> = emptyMap()
   @Volatile private var cachedPrefs: VaultLockPreferences = VaultLockPreferences()
   @Volatile private var cachedContentFilterRules: List<ContentFilterRuleEntity> = emptyList()
+  @Volatile private var cachedBlockedSettingsPages: List<BlockedSettingsPageRule> = emptyList()
   @Volatile private var cachedAlwaysAllowed: Set<String> = emptySet()
   @Volatile private var cachedSettingsPackages: Set<String> = DEFAULT_SETTINGS_PACKAGES
   @Volatile private var cachedHomePackages: Set<String> = emptySet()
@@ -72,6 +77,10 @@ class VaultLockAccessibilityService : AccessibilityService() {
   @Volatile private var lastLockTriggerElapsedMs: Long = 0L
   @Volatile private var lastBlockedPopupPackage: String? = null
   @Volatile private var lastBlockedPopupElapsedMs: Long = 0L
+  @Volatile private var lastBlockedSettingsRuleId: String? = null
+  @Volatile private var lastBlockedSettingsElapsedMs: Long = 0L
+  @Volatile private var lastSettingsClassHint: String? = null
+  @Volatile private var lastSettingsInspectElapsedMs: Long = 0L
   @Volatile private var lastFaceRestrictState: Boolean? = null
   @Volatile private var lastObservedLockNowStartMs: Long = 0L
   @Volatile private var lastObservedScheduleId: Long? = null
@@ -195,9 +204,15 @@ class VaultLockAccessibilityService : AccessibilityService() {
     val app = application as VaultLockApp
     val repo = app.repository
     cachedContentFilterRules = app.expansionStore.contentFilterRulesFlow.value
+    cachedBlockedSettingsPages = app.expansionStore.blockedSettingsPagesFlow.value
     scope.launch {
       app.expansionStore.contentFilterRulesFlow.collectLatest { rules ->
         cachedContentFilterRules = rules
+      }
+    }
+    scope.launch {
+      app.expansionStore.blockedSettingsPagesFlow.collectLatest { rules ->
+        cachedBlockedSettingsPages = rules
       }
     }
     scope.launch {
@@ -280,6 +295,12 @@ class VaultLockAccessibilityService : AccessibilityService() {
         type == AccessibilityEvent.TYPE_VIEW_CLICKED ||
         type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
     ) {
+      if (cachedPrefs.settingsPageBlockerEnabled && cachedBlockedSettingsPages.any { it.enabled }) {
+        inspectSettingsPageBlockerFromEvent(
+          event = event,
+          forceImmediate = type == AccessibilityEvent.TYPE_VIEW_CLICKED,
+        )
+      }
       if (cachedContentFilterRules.any { it.enabled }) {
         inspectContentFiltersFromEvent(
           event = event,
@@ -401,6 +422,65 @@ class VaultLockAccessibilityService : AccessibilityService() {
     }
   }
 
+  private fun inspectSettingsPageBlockerFromEvent(
+    event: AccessibilityEvent,
+    forceImmediate: Boolean,
+  ) {
+    val nowElapsed = SystemClock.elapsedRealtime()
+    if (!forceImmediate && nowElapsed - lastSettingsInspectElapsedMs < 180L) {
+      return
+    }
+    val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+    val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    if (powerManager?.isInteractive == false || keyguardManager?.isKeyguardLocked == true) {
+      return
+    }
+    val hintPkg = event.packageName?.toString()
+    if (!hintPkg.isNullOrBlank() && isTransientSystemShell(hintPkg)) {
+      return
+    }
+    val pkg =
+      resolveActiveAppPackage(
+        triggerPackageHint = hintPkg,
+        isWindowsChangedNoise = true,
+      ) ?: hintPkg ?: return
+    if (pkg !in cachedSettingsPackages) {
+      if (pkg != this.packageName && !isTransientOverlayPackage(pkg)) {
+        lastSettingsClassHint = null
+      }
+      return
+    }
+    val sessionSnapshot = cachedSession
+    val nowMillis = System.currentTimeMillis()
+    val activeState =
+      LockEvaluator.evaluateActiveLock(
+        lockSession = sessionSnapshot,
+        schedules = cachedSchedules,
+        nowMillis = nowMillis,
+        separateAllowlists = cachedPrefs.separateAllowlists,
+        lockNowFilterMode = cachedPrefs.lockNowFilterMode,
+        appLists = cachedAppLists,
+        lockNowSelectedListId = cachedPrefs.lockNowAppListId,
+        defaultAppListId = cachedPrefs.defaultAppListId,
+        allowExtendedLockDuration = cachedPrefs.allowExtendedLockDuration,
+        vacationPauseUntilMillis = cachedPrefs.vacationPauseUntilMillis,
+      )
+    if (!shouldEnforceSettingsPageBlocker(activeState)) {
+      return
+    }
+    if (activeState.isAnyLockActive && cachedPrefs.guardAndroidSettings) {
+      return
+    }
+    lastSettingsInspectElapsedMs = nowElapsed
+    inspectAndEnforceBlockedSettingsPage(
+      packageName = pkg,
+      eventClassHint = event.className?.toString(),
+      activeState = activeState,
+      session = sessionSnapshot,
+      nowMillis = nowMillis,
+    )
+  }
+
   private fun findBestRootNodeForPackage(
     targetPackage: String,
   ): android.view.accessibility.AccessibilityNodeInfo? {
@@ -501,6 +581,24 @@ class VaultLockAccessibilityService : AccessibilityService() {
         )
       ) {
         return
+      }
+      if (cachedSettingsPackages.contains(idleCandidate)) {
+        if (sourceEvent == VaultLockRepository.LOG_SOURCE_WINDOW_STATE_CHANGED && !triggerClassHint.isNullOrBlank()) {
+          lastSettingsClassHint = triggerClassHint
+        }
+        if (shouldEnforceSettingsPageBlocker(activeState)) {
+          inspectAndEnforceBlockedSettingsPage(
+            packageName = idleCandidate,
+            eventClassHint = triggerClassHint,
+            activeState = activeState,
+            session = sessionSnapshot,
+            nowMillis = nowMillis,
+          )
+        }
+        return
+      }
+      if (idleCandidate != this.packageName && !isTransientOverlayPackage(idleCandidate)) {
+        lastSettingsClassHint = null
       }
       if (idleCandidate != this.packageName && !isGuardedExemptUtility(idleCandidate)) {
         if (
@@ -662,6 +760,14 @@ class VaultLockAccessibilityService : AccessibilityService() {
       return
     }
 
+    if (cachedSettingsPackages.contains(candidatePackage)) {
+      if (sourceEvent == VaultLockRepository.LOG_SOURCE_WINDOW_STATE_CHANGED && !triggerClassHint.isNullOrBlank()) {
+        lastSettingsClassHint = triggerClassHint
+      }
+    } else if (!isTransientOverlayPackage(candidatePackage) && candidatePackage != this.packageName) {
+      lastSettingsClassHint = null
+    }
+
     val isGuardedSettingsPackage =
       cachedPrefs.guardAndroidSettings && cachedSettingsPackages.contains(candidatePackage)
 
@@ -793,6 +899,21 @@ class VaultLockAccessibilityService : AccessibilityService() {
           ) {
             app.expansionStore.recordDailyAppLaunch(candidatePackage, dayKey, nowMillis)
           }
+        }
+
+        // Blocked individual Android Settings pages (always or during lock when Settings is allowed)
+        if (
+          cachedSettingsPackages.contains(candidatePackage) &&
+            shouldEnforceSettingsPageBlocker(activeState)
+        ) {
+          inspectAndEnforceBlockedSettingsPage(
+            packageName = candidatePackage,
+            eventClassHint = triggerClassHint,
+            activeState = activeState,
+            session = sessionSnapshot,
+            nowMillis = nowMillis,
+          )
+          return
         }
 
         // Offline feed, domain & keyword blocking (#17 & #18) inside allowed apps
@@ -1191,6 +1312,96 @@ class VaultLockAccessibilityService : AccessibilityService() {
       },
       90L,
     )
+  }
+
+  private fun shouldEnforceSettingsPageBlocker(
+    activeState: com.example.domain.ActiveLockState,
+  ): Boolean {
+    if (!cachedPrefs.settingsPageBlockerEnabled) return false
+    if (cachedBlockedSettingsPages.none { it.enabled }) return false
+    return when (cachedPrefs.settingsPageBlockerScope) {
+      SettingsPageBlockerScope.ALWAYS -> true
+      SettingsPageBlockerScope.DURING_LOCK -> activeState.isAnyLockActive
+    }
+  }
+
+  private fun inspectAndEnforceBlockedSettingsPage(
+    packageName: String,
+    eventClassHint: String?,
+    activeState: com.example.domain.ActiveLockState,
+    session: LockSessionEntity?,
+    nowMillis: Long,
+  ): Boolean {
+    if (BlockedAppActivity.isVisible && BlockedAppActivity.currentBlockedPackage == packageName) {
+      return false
+    }
+    val root = findBestRootNodeForPackage(packageName) ?: return false
+    val match =
+      SettingsPageMatcher.inspectSettingsWindow(
+        rootNode = root,
+        eventClassName = eventClassHint,
+        lastActivityClassName = lastSettingsClassHint,
+        rules = cachedBlockedSettingsPages,
+      ) ?: return false
+
+    val nowElapsed = SystemClock.elapsedRealtime()
+    if (
+      match.rule.id == lastBlockedSettingsRuleId &&
+        nowElapsed - lastBlockedSettingsElapsedMs < 900L
+    ) {
+      return true
+    }
+    lastBlockedSettingsRuleId = match.rule.id
+    lastBlockedSettingsElapsedMs = nowElapsed
+    lastBlockedPopupPackage = packageName
+    lastBlockedPopupElapsedMs = nowElapsed
+    lastSettingsClassHint = null
+
+    ScreenLockController.performFeedback(this, cachedPrefs.hapticFeedbackMode)
+    val app = application as VaultLockApp
+    val repo = app.repository
+    val reasonSubtitle = "Blocked Settings Page: ${match.rule.title}"
+    serviceScope?.launch {
+      repo.recordBlockedAttempt(nowMillis)
+      repo.recordLockLogTrigger(
+        activeState = activeState,
+        lockSession = session,
+        triggerKind = VaultLockRepository.LOG_TRIGGER_SETTINGS_GUARD,
+        sourceEvent = VaultLockRepository.LOG_SOURCE_WINDOW_STATE_CHANGED,
+        triggerPackage = packageName,
+        triggerAppLabel = "System Settings",
+        enforcementAction = "Settings Page Blocked",
+        detail = "$reasonSubtitle (${match.matchedReason})",
+        nowMillis = nowMillis,
+      )
+      app.expansionStore.recordSecurityAuditEvent(
+        severity = SecurityAuditSeverity.ALERT,
+        summary = reasonSubtitle,
+        detail = match.matchedReason,
+        occurredAtMillis = nowMillis,
+      )
+    }
+    performGlobalAction(GLOBAL_ACTION_BACK)
+    mainHandler.postDelayed(
+      {
+        startActivity(
+          Intent(this, BlockedAppActivity::class.java).apply {
+            addFlags(
+              Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+            )
+            putExtra(BlockedAppActivity.EXTRA_BLOCKED_PACKAGE, packageName)
+            putExtra(BlockedAppActivity.EXTRA_LIST_NAME, "Settings Page Blocker")
+            putExtra(BlockedAppActivity.EXTRA_REASON_SUBTITLE, reasonSubtitle)
+            putExtra(BlockedAppActivity.EXTRA_SHOW_DRAWER_BUTTON, false)
+          }
+        )
+      },
+      90L,
+    )
+    return true
   }
 
   private fun showBlockedAppPopupOverlay(

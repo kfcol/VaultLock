@@ -12,17 +12,22 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.AccountabilityPasswordHelper
+import com.example.domain.AccountabilityPasswordRecord
+import com.example.domain.AccountabilityPasswordSlotSummary
 import com.example.domain.AppThemeOption
 import com.example.domain.CustomThemePalette
 import com.example.domain.DEFAULT_LOCK_DURATION_PRESETS
 import com.example.domain.DeactivationPasswordHelper
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
+import com.example.domain.MAX_ACCOUNTABILITY_PASSWORDS
 import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val ALLOW_EMERGENCY_AND_KEYBOARDS_KEY =
   booleanPreferencesKey("allow_emergency_and_keyboards")
@@ -165,6 +170,11 @@ data class VaultLockPreferences(
   val vacationPauseUntilMillis: Long = 0L,
   val hasAccountabilityNfcTag: Boolean = false,
   val hasAccountabilityQrCode: Boolean = false,
+  val multiAccountabilityPasswordsEnabled: Boolean = false,
+  val accountabilityPasswordPrimaryLabel: String = "Primary",
+  val accountabilityPasswordSlots: List<AccountabilityPasswordSlotSummary> = emptyList(),
+  val settingsPageBlockerEnabled: Boolean = false,
+  val settingsPageBlockerScope: SettingsPageBlockerScope = SettingsPageBlockerScope.ALWAYS,
 ) {
   val accountabilityCooldownConfig: com.example.domain.AccountabilityCooldownConfig
     get() =
@@ -278,6 +288,13 @@ class UserPreferencesRepository(private val context: Context) {
     val VACATION_PAUSE_UNTIL_MILLIS = longPreferencesKey("vacation_pause_until_millis")
     val HAS_ACCOUNTABILITY_NFC_TAG = booleanPreferencesKey("has_accountability_nfc_tag")
     val HAS_ACCOUNTABILITY_QR_CODE = booleanPreferencesKey("has_accountability_qr_code")
+    val MULTI_ACCOUNTABILITY_PASSWORDS_ENABLED =
+      booleanPreferencesKey("multi_accountability_passwords_enabled")
+    val ACCOUNTABILITY_PASSWORD_LABEL = stringPreferencesKey("accountability_password_label")
+    val ACCOUNTABILITY_EXTRA_PASSWORDS_JSON =
+      stringPreferencesKey("accountability_extra_passwords_json")
+    val SETTINGS_PAGE_BLOCKER_ENABLED = booleanPreferencesKey("settings_page_blocker_enabled")
+    val SETTINGS_PAGE_BLOCKER_SCOPE = stringPreferencesKey("settings_page_blocker_scope")
   }
 
   val preferencesFlow: Flow<VaultLockPreferences> =
@@ -296,7 +313,40 @@ class UserPreferencesRepository(private val context: Context) {
         prefs[Keys.FLOATING_DRAWER_BUTTON_ENABLED] ?: legacyAccessMode.showsFloatingButton
       val accHash = prefs[Keys.ACCOUNTABILITY_PASSWORD_HASH].orEmpty()
       val accSalt = prefs[Keys.ACCOUNTABILITY_PASSWORD_SALT].orEmpty()
-      val hasAccPassword = accHash.isNotBlank() && accSalt.isNotBlank()
+      val multiAccEnabled = prefs[Keys.MULTI_ACCOUNTABILITY_PASSWORDS_ENABLED] ?: false
+      val primaryAccLabel = sanitizeSlotLabel(prefs[Keys.ACCOUNTABILITY_PASSWORD_LABEL], 1)
+      val extraAccRecords =
+        parseExtraAccountabilitySlots(prefs[Keys.ACCOUNTABILITY_EXTRA_PASSWORDS_JSON].orEmpty())
+      val primarySet = accHash.isNotBlank() && accSalt.isNotBlank()
+      val activeSummaries =
+        buildList {
+          if (primarySet) {
+            add(
+              AccountabilityPasswordSlotSummary(
+                slotIndex = 1,
+                label = primaryAccLabel,
+                isSet = true,
+              )
+            )
+          }
+          if (multiAccEnabled) {
+            extraAccRecords
+              .sortedBy { it.slotIndex }
+              .forEach { rec ->
+                if (size < MAX_ACCOUNTABILITY_PASSWORDS) {
+                  add(
+                    AccountabilityPasswordSlotSummary(
+                      slotIndex = rec.slotIndex,
+                      label = rec.label,
+                      isSet = true,
+                      updatedAtMillis = rec.updatedAtMillis,
+                    )
+                  )
+                }
+              }
+          }
+        }
+      val hasAccPassword = primarySet || (multiAccEnabled && extraAccRecords.isNotEmpty())
       val accMasterEnabled = prefs[Keys.ACCOUNTABILITY_LOCK_ENABLED] ?: false
       val rawAppAcc = (prefs[Keys.APP_ACCOUNTABILITY_LOCK_ENABLED] ?: false) && accMasterEnabled && hasAccPassword
       val rawSchedAcc =
@@ -423,6 +473,12 @@ class UserPreferencesRepository(private val context: Context) {
         vacationPauseUntilMillis = (prefs[Keys.VACATION_PAUSE_UNTIL_MILLIS] ?: 0L).coerceAtLeast(0L),
         hasAccountabilityNfcTag = prefs[Keys.HAS_ACCOUNTABILITY_NFC_TAG] ?: false,
         hasAccountabilityQrCode = prefs[Keys.HAS_ACCOUNTABILITY_QR_CODE] ?: false,
+        multiAccountabilityPasswordsEnabled = multiAccEnabled,
+        accountabilityPasswordPrimaryLabel = primaryAccLabel,
+        accountabilityPasswordSlots = activeSummaries,
+        settingsPageBlockerEnabled = prefs[Keys.SETTINGS_PAGE_BLOCKER_ENABLED] ?: false,
+        settingsPageBlockerScope =
+          SettingsPageBlockerScope.fromStorageKey(prefs[Keys.SETTINGS_PAGE_BLOCKER_SCOPE]),
       )
     }
 
@@ -757,6 +813,10 @@ class UserPreferencesRepository(private val context: Context) {
       prefs[Keys.DAILY_BUDGET_RESET_HOUR] = restored.dailyBudgetResetHour.coerceIn(0, 23)
       prefs[Keys.EXTERNAL_AUTOMATION_ENABLED] = restored.externalAutomationEnabled
       prefs[Keys.EXTERNAL_AUTOMATION_SECRET] = restored.externalAutomationSecret
+      prefs[Keys.MULTI_ACCOUNTABILITY_PASSWORDS_ENABLED] =
+        restored.multiAccountabilityPasswordsEnabled
+      prefs[Keys.SETTINGS_PAGE_BLOCKER_ENABLED] = restored.settingsPageBlockerEnabled
+      prefs[Keys.SETTINGS_PAGE_BLOCKER_SCOPE] = restored.settingsPageBlockerScope.storageKey
     }
   }
 
@@ -906,11 +966,21 @@ class UserPreferencesRepository(private val context: Context) {
     }
   }
 
+  suspend fun setSettingsPageBlockerEnabled(enabled: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.SETTINGS_PAGE_BLOCKER_ENABLED] = enabled }
+  }
+
+  suspend fun setSettingsPageBlockerScope(scope: SettingsPageBlockerScope) {
+    context.vaultLockDataStore.edit { it[Keys.SETTINGS_PAGE_BLOCKER_SCOPE] = scope.storageKey }
+  }
+
+  suspend fun setMultiAccountabilityPasswordsEnabled(enabled: Boolean) {
+    context.vaultLockDataStore.edit { it[Keys.MULTI_ACCOUNTABILITY_PASSWORDS_ENABLED] = enabled }
+  }
+
   suspend fun setAppAccountabilityLockEnabled(enabled: Boolean) {
     context.vaultLockDataStore.edit { prefs ->
-      val hasPwd =
-        !prefs[Keys.ACCOUNTABILITY_PASSWORD_SALT].isNullOrBlank() &&
-          !prefs[Keys.ACCOUNTABILITY_PASSWORD_HASH].isNullOrBlank()
+      val hasPwd = hasAnyActiveAccountabilityPassword(prefs)
       val masterOn = prefs[Keys.ACCOUNTABILITY_LOCK_ENABLED] == true
       if (enabled && masterOn && hasPwd) {
         prefs[Keys.APP_ACCOUNTABILITY_LOCK_ENABLED] = true
@@ -923,9 +993,7 @@ class UserPreferencesRepository(private val context: Context) {
 
   suspend fun setScheduleAccountabilityLockEnabled(enabled: Boolean) {
     context.vaultLockDataStore.edit { prefs ->
-      val hasPwd =
-        !prefs[Keys.ACCOUNTABILITY_PASSWORD_SALT].isNullOrBlank() &&
-          !prefs[Keys.ACCOUNTABILITY_PASSWORD_HASH].isNullOrBlank()
+      val hasPwd = hasAnyActiveAccountabilityPassword(prefs)
       val masterOn = prefs[Keys.ACCOUNTABILITY_LOCK_ENABLED] == true
       if (enabled && masterOn && hasPwd) {
         prefs[Keys.SCHEDULE_ACCOUNTABILITY_LOCK_ENABLED] = true
@@ -946,12 +1014,14 @@ class UserPreferencesRepository(private val context: Context) {
     }
   }
 
-  suspend fun setAccountabilityPassword(password: String) {
+  suspend fun setAccountabilityPassword(password: String, label: String = "Primary") {
+    val cleanLabel = sanitizeSlotLabel(label, 1)
     val (salt, hash) =
       withContext(Dispatchers.Default) { AccountabilityPasswordHelper.hashPassword(password) }
     context.vaultLockDataStore.edit {
       it[Keys.ACCOUNTABILITY_PASSWORD_SALT] = salt
       it[Keys.ACCOUNTABILITY_PASSWORD_HASH] = hash
+      it[Keys.ACCOUNTABILITY_PASSWORD_LABEL] = cleanLabel
       it[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] = 0
       it[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] = 0L
     }
@@ -962,12 +1032,270 @@ class UserPreferencesRepository(private val context: Context) {
     context.vaultLockDataStore.edit {
       it.remove(Keys.ACCOUNTABILITY_PASSWORD_SALT)
       it.remove(Keys.ACCOUNTABILITY_PASSWORD_HASH)
+      it.remove(Keys.ACCOUNTABILITY_PASSWORD_LABEL)
+      it.remove(Keys.ACCOUNTABILITY_EXTRA_PASSWORDS_JSON)
       it[Keys.APP_ACCOUNTABILITY_LOCK_ENABLED] = false
       it[Keys.SCHEDULE_ACCOUNTABILITY_LOCK_ENABLED] = false
       it[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] = 0
       it[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] = 0L
     }
     com.example.domain.AccountabilityAttemptLimiter.recordSuccess()
+  }
+
+  suspend fun findMatchingAccountabilitySlotLabel(
+    candidate: String,
+    excludingSlotIndex: Int? = null,
+  ): String? {
+    if (candidate.isEmpty()) return null
+    val raw = context.vaultLockDataStore.data.first()
+    val records = getActiveAccountabilityRecords(raw)
+    return withContext(Dispatchers.Default) {
+      records
+        .firstOrNull { rec ->
+          rec.slotIndex != excludingSlotIndex &&
+            AccountabilityPasswordHelper.verifyPassword(candidate, rec.salt, rec.hash)
+        }
+        ?.label
+    }
+  }
+
+  suspend fun addAccountabilityPasswordSlot(label: String, password: String): String? {
+    val raw = context.vaultLockDataStore.data.first()
+    val activeRecords = getActiveAccountabilityRecords(raw)
+    if (activeRecords.size >= MAX_ACCOUNTABILITY_PASSWORDS) {
+      return "Maximum of $MAX_ACCOUNTABILITY_PASSWORDS accountability passwords reached."
+    }
+    val cleanLabel = sanitizeSlotLabel(label, activeRecords.size + 1)
+    val duplicateLabel = findMatchingAccountabilitySlotLabel(password, excludingSlotIndex = null)
+    if (duplicateLabel != null) {
+      return "This password is already used for \"$duplicateLabel\". Each accountability password must be different."
+    }
+    val (salt, hash) =
+      withContext(Dispatchers.Default) { AccountabilityPasswordHelper.hashPassword(password) }
+    val hasPrimary =
+      !raw[Keys.ACCOUNTABILITY_PASSWORD_SALT].isNullOrBlank() &&
+        !raw[Keys.ACCOUNTABILITY_PASSWORD_HASH].isNullOrBlank()
+    val now = System.currentTimeMillis()
+    context.vaultLockDataStore.edit { prefs ->
+      if (!hasPrimary) {
+        prefs[Keys.ACCOUNTABILITY_PASSWORD_SALT] = salt
+        prefs[Keys.ACCOUNTABILITY_PASSWORD_HASH] = hash
+        prefs[Keys.ACCOUNTABILITY_PASSWORD_LABEL] = cleanLabel
+      } else {
+        val currentExtras =
+          parseExtraAccountabilitySlots(prefs[Keys.ACCOUNTABILITY_EXTRA_PASSWORDS_JSON].orEmpty())
+            .toMutableList()
+        val usedIndices = currentExtras.map { it.slotIndex }.toSet()
+        val nextSlot = (2..MAX_ACCOUNTABILITY_PASSWORDS).firstOrNull { it !in usedIndices } ?: 2
+        currentExtras.add(
+          AccountabilityPasswordRecord(
+            slotIndex = nextSlot,
+            label = cleanLabel,
+            salt = salt,
+            hash = hash,
+            updatedAtMillis = now,
+          )
+        )
+        prefs[Keys.ACCOUNTABILITY_EXTRA_PASSWORDS_JSON] =
+          serializeExtraAccountabilitySlots(currentExtras.sortedBy { it.slotIndex })
+      }
+      prefs[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] = 0
+      prefs[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] = 0L
+    }
+    com.example.domain.AccountabilityAttemptLimiter.recordSuccess()
+    return null
+  }
+
+  suspend fun saveUpdatedAccountabilityPasswordSlot(
+    slotIndex: Int,
+    newLabel: String,
+    newPassword: String?,
+  ): String? {
+    val cleanLabel = sanitizeSlotLabel(newLabel, slotIndex)
+    val cleanNewPassword = newPassword?.takeIf { it.isNotEmpty() }
+    if (cleanNewPassword != null) {
+      val duplicateLabel =
+        findMatchingAccountabilitySlotLabel(cleanNewPassword, excludingSlotIndex = slotIndex)
+      if (duplicateLabel != null) {
+        return "This password is already used for \"$duplicateLabel\". Each accountability password must be different."
+      }
+    }
+    val hashedPair =
+      if (cleanNewPassword != null) {
+        withContext(Dispatchers.Default) { AccountabilityPasswordHelper.hashPassword(cleanNewPassword) }
+      } else {
+        null
+      }
+    val now = System.currentTimeMillis()
+    var updated = false
+    context.vaultLockDataStore.edit { prefs ->
+      if (slotIndex == 1) {
+        val existingSalt = prefs[Keys.ACCOUNTABILITY_PASSWORD_SALT].orEmpty()
+        val existingHash = prefs[Keys.ACCOUNTABILITY_PASSWORD_HASH].orEmpty()
+        if (existingSalt.isNotBlank() && existingHash.isNotBlank()) {
+          prefs[Keys.ACCOUNTABILITY_PASSWORD_LABEL] = cleanLabel
+          if (hashedPair != null) {
+            prefs[Keys.ACCOUNTABILITY_PASSWORD_SALT] = hashedPair.first
+            prefs[Keys.ACCOUNTABILITY_PASSWORD_HASH] = hashedPair.second
+          }
+          updated = true
+        }
+      } else {
+        val extras =
+          parseExtraAccountabilitySlots(prefs[Keys.ACCOUNTABILITY_EXTRA_PASSWORDS_JSON].orEmpty())
+            .toMutableList()
+        val idx = extras.indexOfFirst { it.slotIndex == slotIndex }
+        if (idx >= 0) {
+          val cur = extras[idx]
+          extras[idx] =
+            cur.copy(
+              label = cleanLabel,
+              salt = hashedPair?.first ?: cur.salt,
+              hash = hashedPair?.second ?: cur.hash,
+              updatedAtMillis = now,
+            )
+          prefs[Keys.ACCOUNTABILITY_EXTRA_PASSWORDS_JSON] =
+            serializeExtraAccountabilitySlots(extras.sortedBy { it.slotIndex })
+          updated = true
+        }
+      }
+      if (updated) {
+        prefs[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] = 0
+        prefs[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] = 0L
+      }
+    }
+    if (!updated) return "Accountability password slot not found."
+    com.example.domain.AccountabilityAttemptLimiter.recordSuccess()
+    return null
+  }
+
+  /**
+   * Removes a specific Accountability Password slot. If Slot 1 is removed while Multi-Password
+   * mode is active with additional slots, the lowest remaining slot is promoted to Slot 1.
+   * Returns `true` if at least one active Accountability Password still remains.
+   */
+  suspend fun deleteAccountabilityPasswordSlot(slotIndex: Int): Boolean {
+    var hasRemaining = false
+    context.vaultLockDataStore.edit { prefs ->
+      val multiEnabled = prefs[Keys.MULTI_ACCOUNTABILITY_PASSWORDS_ENABLED] == true
+      val extras =
+        parseExtraAccountabilitySlots(prefs[Keys.ACCOUNTABILITY_EXTRA_PASSWORDS_JSON].orEmpty())
+          .toMutableList()
+      if (slotIndex == 1) {
+        if (multiEnabled && extras.isNotEmpty()) {
+          val promoted = extras.minByOrNull { it.slotIndex }!!
+          extras.removeAll { it.slotIndex == promoted.slotIndex }
+          prefs[Keys.ACCOUNTABILITY_PASSWORD_SALT] = promoted.salt
+          prefs[Keys.ACCOUNTABILITY_PASSWORD_HASH] = promoted.hash
+          prefs[Keys.ACCOUNTABILITY_PASSWORD_LABEL] = promoted.label
+          if (extras.isEmpty()) {
+            prefs.remove(Keys.ACCOUNTABILITY_EXTRA_PASSWORDS_JSON)
+          } else {
+            prefs[Keys.ACCOUNTABILITY_EXTRA_PASSWORDS_JSON] =
+              serializeExtraAccountabilitySlots(extras.sortedBy { it.slotIndex })
+          }
+          hasRemaining = true
+        } else {
+          prefs.remove(Keys.ACCOUNTABILITY_PASSWORD_SALT)
+          prefs.remove(Keys.ACCOUNTABILITY_PASSWORD_HASH)
+          prefs.remove(Keys.ACCOUNTABILITY_PASSWORD_LABEL)
+          if (!multiEnabled) {
+            prefs.remove(Keys.ACCOUNTABILITY_EXTRA_PASSWORDS_JSON)
+          }
+          hasRemaining = false
+        }
+      } else {
+        extras.removeAll { it.slotIndex == slotIndex }
+        if (extras.isEmpty()) {
+          prefs.remove(Keys.ACCOUNTABILITY_EXTRA_PASSWORDS_JSON)
+        } else {
+          prefs[Keys.ACCOUNTABILITY_EXTRA_PASSWORDS_JSON] =
+            serializeExtraAccountabilitySlots(extras.sortedBy { it.slotIndex })
+        }
+        hasRemaining = hasAnyActiveAccountabilityPassword(prefs)
+      }
+
+      if (!hasRemaining) {
+        prefs[Keys.APP_ACCOUNTABILITY_LOCK_ENABLED] = false
+        prefs[Keys.SCHEDULE_ACCOUNTABILITY_LOCK_ENABLED] = false
+      }
+      prefs[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] = 0
+      prefs[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] = 0L
+    }
+    com.example.domain.AccountabilityAttemptLimiter.recordSuccess()
+    return hasRemaining
+  }
+
+  /**
+   * Verifies ONLY the original password belonging to [slotIndex], enforcing cooldown on wrong
+   * guesses. Used before editing or deleting a specific accountability password slot.
+   */
+  suspend fun verifySpecificAccountabilitySlotWithCooldown(
+    slotIndex: Int,
+    candidate: String,
+    nowMillis: Long = System.currentTimeMillis(),
+  ): String? {
+    val raw = context.vaultLockDataStore.data.first()
+    val config = readCooldownConfig(raw)
+    val persistedState = readCooldownState(raw)
+    com.example.domain.AccountabilityAttemptLimiter.syncFromPersisted(persistedState)
+
+    val remaining =
+      com.example.domain.AccountabilityAttemptLimiter.computeRemainingSeconds(
+        lockedUntilMillis = persistedState.lockedUntilMillis,
+        config = config,
+        nowMillis = nowMillis,
+      )
+    if (remaining > 0) {
+      val label =
+        com.example.domain.AccountabilityCooldownConfig.formatCooldownDuration(remaining)
+      return "Too many incorrect attempts. Try again in $label."
+    }
+
+    val targetRecord =
+      getAllStoredAccountabilityRecords(raw).firstOrNull { it.slotIndex == slotIndex }
+    val matched =
+      if (targetRecord == null || candidate.isEmpty()) {
+        false
+      } else {
+        withContext(Dispatchers.Default) {
+          AccountabilityPasswordHelper.verifyPassword(
+            candidate = candidate,
+            saltEncoded = targetRecord.salt,
+            expectedHashRecord = targetRecord.hash,
+          )
+        }
+      }
+
+    if (matched) {
+      context.vaultLockDataStore.edit {
+        it[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] = 0
+        it[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] = 0L
+      }
+      com.example.domain.AccountabilityAttemptLimiter.recordSuccess()
+      return null
+    }
+
+    val (nextState, cooldownSeconds) =
+      com.example.domain.AccountabilityAttemptLimiter.applyFailure(
+        currentState = persistedState,
+        config = config,
+        nowMillis = nowMillis,
+      )
+    context.vaultLockDataStore.edit {
+      it[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] = nextState.consecutiveFailures
+      it[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] = nextState.lockedUntilMillis
+    }
+    com.example.domain.AccountabilityAttemptLimiter.syncFromPersisted(nextState)
+
+    val slotTitle = targetRecord?.label ?: "this password"
+    return if (cooldownSeconds > 0) {
+      val label =
+        com.example.domain.AccountabilityCooldownConfig.formatCooldownDuration(cooldownSeconds)
+      "Incorrect password for \"$slotTitle\". Try again in $label."
+    } else {
+      "Incorrect password for \"$slotTitle\"."
+    }
   }
 
   suspend fun setAccountabilityCooldownConfig(
@@ -998,45 +1326,28 @@ class UserPreferencesRepository(private val context: Context) {
   }
 
   suspend fun verifyAccountabilityPassword(candidate: String): Boolean {
-    val prefs = context.vaultLockDataStore.data.first()
-    val salt = prefs[Keys.ACCOUNTABILITY_PASSWORD_SALT].orEmpty()
-    val hash = prefs[Keys.ACCOUNTABILITY_PASSWORD_HASH].orEmpty()
-    if (salt.isBlank() || hash.isBlank()) return false
+    if (candidate.isEmpty()) return false
+    val raw = context.vaultLockDataStore.data.first()
+    val records = getActiveAccountabilityRecords(raw)
+    if (records.isEmpty()) return false
     return withContext(Dispatchers.Default) {
-      AccountabilityPasswordHelper.verifyPassword(candidate, salt, hash)
+      records.any { rec ->
+        AccountabilityPasswordHelper.verifyPassword(candidate, rec.salt, rec.hash)
+      }
     }
   }
 
   /**
-   * Verifies the Accountability Password while enforcing persisted, repeating-cap cooldown delays
-   * with a clock-jump safety clamp. Returns `null` on success or a user-facing error message.
+   * Verifies any active Accountability Password while enforcing persisted, repeating-cap cooldown
+   * delays with a clock-jump safety clamp. Returns `null` on success or a user-facing error.
    */
   suspend fun verifyAccountabilityPasswordWithCooldown(
     candidate: String,
     nowMillis: Long = System.currentTimeMillis(),
   ): String? {
     val raw = context.vaultLockDataStore.data.first()
-    val config =
-      com.example.domain.AccountabilityCooldownConfig(
-        enabled = raw[Keys.ACCOUNTABILITY_COOLDOWN_ENABLED] ?: true,
-        freeAttempts =
-          raw[Keys.ACCOUNTABILITY_COOLDOWN_FREE_ATTEMPTS]
-            ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_FREE_ATTEMPTS,
-        tier1Seconds =
-          raw[Keys.ACCOUNTABILITY_COOLDOWN_TIER1_SECONDS]
-            ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_TIER1_SECONDS,
-        tier2Seconds =
-          raw[Keys.ACCOUNTABILITY_COOLDOWN_TIER2_SECONDS]
-            ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_TIER2_SECONDS,
-        maxSeconds =
-          raw[Keys.ACCOUNTABILITY_COOLDOWN_MAX_SECONDS]
-            ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_MAX_SECONDS,
-      ).sanitized()
-    val persistedState =
-      com.example.domain.AccountabilityCooldownState(
-        consecutiveFailures = (raw[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] ?: 0).coerceAtLeast(0),
-        lockedUntilMillis = (raw[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] ?: 0L).coerceAtLeast(0L),
-      )
+    val config = readCooldownConfig(raw)
+    val persistedState = readCooldownState(raw)
     com.example.domain.AccountabilityAttemptLimiter.syncFromPersisted(persistedState)
 
     val remaining =
@@ -1051,14 +1362,15 @@ class UserPreferencesRepository(private val context: Context) {
       return "Too many incorrect attempts. Try again in $label."
     }
 
-    val salt = raw[Keys.ACCOUNTABILITY_PASSWORD_SALT].orEmpty()
-    val hash = raw[Keys.ACCOUNTABILITY_PASSWORD_HASH].orEmpty()
+    val records = getActiveAccountabilityRecords(raw)
     val matched =
-      if (salt.isBlank() || hash.isBlank()) {
+      if (records.isEmpty() || candidate.isEmpty()) {
         false
       } else {
         withContext(Dispatchers.Default) {
-          AccountabilityPasswordHelper.verifyPassword(candidate, salt, hash)
+          records.any { rec ->
+            AccountabilityPasswordHelper.verifyPassword(candidate, rec.salt, rec.hash)
+          }
         }
       }
 
@@ -1091,6 +1403,64 @@ class UserPreferencesRepository(private val context: Context) {
       "Incorrect accountability password."
     }
   }
+
+  private fun hasAnyActiveAccountabilityPassword(prefs: Preferences): Boolean =
+    getActiveAccountabilityRecords(prefs).isNotEmpty()
+
+  private fun getActiveAccountabilityRecords(prefs: Preferences): List<AccountabilityPasswordRecord> {
+    val all = getAllStoredAccountabilityRecords(prefs)
+    val multiEnabled = prefs[Keys.MULTI_ACCOUNTABILITY_PASSWORDS_ENABLED] == true
+    return if (multiEnabled) {
+      all.take(MAX_ACCOUNTABILITY_PASSWORDS)
+    } else {
+      all.filter { it.slotIndex == 1 }
+    }
+  }
+
+  private fun getAllStoredAccountabilityRecords(
+    prefs: Preferences
+  ): List<AccountabilityPasswordRecord> {
+    val primarySalt = prefs[Keys.ACCOUNTABILITY_PASSWORD_SALT].orEmpty()
+    val primaryHash = prefs[Keys.ACCOUNTABILITY_PASSWORD_HASH].orEmpty()
+    val primaryLabel = sanitizeSlotLabel(prefs[Keys.ACCOUNTABILITY_PASSWORD_LABEL], 1)
+    val extras = parseExtraAccountabilitySlots(prefs[Keys.ACCOUNTABILITY_EXTRA_PASSWORDS_JSON].orEmpty())
+    return buildList {
+      if (primarySalt.isNotBlank() && primaryHash.isNotBlank()) {
+        add(
+          AccountabilityPasswordRecord(
+            slotIndex = 1,
+            label = primaryLabel,
+            salt = primarySalt,
+            hash = primaryHash,
+          )
+        )
+      }
+      addAll(extras.sortedBy { it.slotIndex })
+    }
+  }
+
+  private fun readCooldownConfig(raw: Preferences): com.example.domain.AccountabilityCooldownConfig =
+    com.example.domain.AccountabilityCooldownConfig(
+      enabled = raw[Keys.ACCOUNTABILITY_COOLDOWN_ENABLED] ?: true,
+      freeAttempts =
+        raw[Keys.ACCOUNTABILITY_COOLDOWN_FREE_ATTEMPTS]
+          ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_FREE_ATTEMPTS,
+      tier1Seconds =
+        raw[Keys.ACCOUNTABILITY_COOLDOWN_TIER1_SECONDS]
+          ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_TIER1_SECONDS,
+      tier2Seconds =
+        raw[Keys.ACCOUNTABILITY_COOLDOWN_TIER2_SECONDS]
+          ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_TIER2_SECONDS,
+      maxSeconds =
+        raw[Keys.ACCOUNTABILITY_COOLDOWN_MAX_SECONDS]
+          ?: com.example.domain.AccountabilityCooldownConfig.DEFAULT_MAX_SECONDS,
+    ).sanitized()
+
+  private fun readCooldownState(raw: Preferences): com.example.domain.AccountabilityCooldownState =
+    com.example.domain.AccountabilityCooldownState(
+      consecutiveFailures = (raw[Keys.ACCOUNTABILITY_FAILED_ATTEMPTS] ?: 0).coerceAtLeast(0),
+      lockedUntilMillis = (raw[Keys.ACCOUNTABILITY_LOCKED_UNTIL_MILLIS] ?: 0L).coerceAtLeast(0L),
+    )
 
   suspend fun verifyPartnerTokenHashWithCooldown(
     candidate: String,
@@ -1212,5 +1582,48 @@ class UserPreferencesRepository(private val context: Context) {
         limit <= 0 -> 0 // 0 = unlimited
         else -> limit.coerceIn(5, 500)
       }
+
+    fun sanitizeSlotLabel(label: String?, slotIndex: Int): String =
+      label?.trim()?.take(36)?.ifBlank { null }
+        ?: if (slotIndex <= 1) "Primary" else "Partner $slotIndex"
+
+    fun parseExtraAccountabilitySlots(raw: String): List<AccountabilityPasswordRecord> {
+      if (raw.isBlank()) return emptyList()
+      return runCatching {
+        val arr = JSONArray(raw)
+        (0 until arr.length()).mapNotNull { idx ->
+          val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+          val slotIndex = obj.optInt("slotIndex", -1)
+          val salt = obj.optString("salt", "")
+          val hash = obj.optString("hash", "")
+          if (slotIndex !in 2..MAX_ACCOUNTABILITY_PASSWORDS || salt.isBlank() || hash.isBlank()) {
+            return@mapNotNull null
+          }
+          AccountabilityPasswordRecord(
+            slotIndex = slotIndex,
+            label = sanitizeSlotLabel(obj.optString("label", ""), slotIndex),
+            salt = salt,
+            hash = hash,
+            updatedAtMillis = obj.optLong("updatedAtMillis", 0L).coerceAtLeast(0L),
+          )
+        }.distinctBy { it.slotIndex }
+      }.getOrDefault(emptyList())
+    }
+
+    fun serializeExtraAccountabilitySlots(slots: List<AccountabilityPasswordRecord>): String {
+      val arr = JSONArray()
+      slots.forEach { slot ->
+        arr.put(
+          JSONObject().apply {
+            put("slotIndex", slot.slotIndex)
+            put("label", sanitizeSlotLabel(slot.label, slot.slotIndex))
+            put("salt", slot.salt)
+            put("hash", slot.hash)
+            put("updatedAtMillis", slot.updatedAtMillis)
+          }
+        )
+      }
+      return arr.toString()
+    }
   }
 }

@@ -2,7 +2,11 @@ package com.example.data
 
 import android.content.Context
 import com.example.domain.AccountabilityPasswordHelper
+import com.example.domain.BlockedSettingsPageRule
 import com.example.domain.QrCodeCodec
+import com.example.domain.SettingsPageBlockerCatalog
+import com.example.domain.SettingsPageCategory
+import com.example.domain.StoredSettingsPageOverride
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -141,6 +145,11 @@ class ExpansionStore(
   val dailyAppUsageFlow: StateFlow<List<DailyAppUsageEntity>> =
     _dailyAppUsageFlow.asStateFlow()
 
+  private var discoveredSettingsPages: List<BlockedSettingsPageRule> = emptyList()
+  private val _blockedSettingsPagesFlow = MutableStateFlow(buildBlockedSettingsPagesLocked())
+  val blockedSettingsPagesFlow: StateFlow<List<BlockedSettingsPageRule>> =
+    _blockedSettingsPagesFlow.asStateFlow()
+
   // Pause-to-open temporary unlock grants (in-memory + SharedPreferences backed)
   private val pauseGrantLock = Any()
 
@@ -214,6 +223,90 @@ class ExpansionStore(
       val current = _contentFilterRulesFlow.value.filterNot { it.id == id }
       persistContentFiltersLocked(current)
       _contentFilterRulesFlow.value = current
+    }
+  }
+
+  // --- Blocked Android Settings Pages ---
+
+  fun getBlockedSettingsPages(): List<BlockedSettingsPageRule> = _blockedSettingsPagesFlow.value
+
+  suspend fun refreshDiscoveredSettingsPages(): Int {
+    val scanned =
+      withContext(Dispatchers.IO) {
+        SettingsPageBlockerCatalog.discoverDeviceSettingsPages(appContext)
+      }
+    synchronized(lock) {
+      discoveredSettingsPages = scanned
+      _blockedSettingsPagesFlow.value = buildBlockedSettingsPagesLocked()
+    }
+    return scanned.size
+  }
+
+  fun setBlockedSettingsPageEnabled(rule: BlockedSettingsPageRule, enabled: Boolean) {
+    synchronized(lock) {
+      val overrides = loadBlockedSettingsOverridesLocked().toMutableList()
+      val idx = overrides.indexOfFirst { it.id == rule.id }
+      if (idx >= 0) {
+        overrides[idx] = overrides[idx].copy(enabled = enabled)
+      } else {
+        overrides.add(
+          StoredSettingsPageOverride(
+            id = rule.id,
+            enabled = enabled,
+            isCustom = rule.isCustom,
+            title = rule.title,
+            description = rule.description,
+            category = rule.category,
+            classNameHints = rule.classNameHints,
+            titleKeywords = rule.titleKeywords,
+            bodyMarkerKeywords = rule.bodyMarkerKeywords,
+          )
+        )
+      }
+      persistBlockedSettingsOverridesLocked(overrides)
+      _blockedSettingsPagesFlow.value = buildBlockedSettingsPagesLocked()
+    }
+  }
+
+  fun addCustomBlockedSettingsPage(title: String, keywordsRaw: String): Boolean {
+    val cleanTitle = title.trim()
+    if (cleanTitle.isBlank()) return false
+    val tokens =
+      keywordsRaw
+        .split(",", ";", "\n")
+        .map { it.trim() }
+        .filter { it.length >= 3 }
+        .distinct()
+    val effectiveKeywords =
+      if (tokens.isNotEmpty()) tokens else listOf(cleanTitle.lowercase())
+    val classHints = tokens.filter { !it.contains(' ') && it.length >= 5 }
+    val customRule =
+      StoredSettingsPageOverride(
+        id = "custom_${System.currentTimeMillis()}",
+        enabled = true,
+        isCustom = true,
+        title = cleanTitle,
+        description = "Blocks Settings screens matching: ${effectiveKeywords.joinToString(", ")}",
+        category = SettingsPageCategory.CUSTOM,
+        classNameHints = classHints,
+        titleKeywords = effectiveKeywords.map { it.lowercase() },
+        bodyMarkerKeywords = effectiveKeywords.filter { it.length >= 5 }.map { it.lowercase() },
+      )
+    synchronized(lock) {
+      val overrides = loadBlockedSettingsOverridesLocked().toMutableList()
+      overrides.add(customRule)
+      persistBlockedSettingsOverridesLocked(overrides)
+      _blockedSettingsPagesFlow.value = buildBlockedSettingsPagesLocked()
+    }
+    return true
+  }
+
+  fun deleteCustomBlockedSettingsPage(ruleId: String) {
+    synchronized(lock) {
+      val overrides =
+        loadBlockedSettingsOverridesLocked().filterNot { it.id == ruleId && it.isCustom }
+      persistBlockedSettingsOverridesLocked(overrides)
+      _blockedSettingsPagesFlow.value = buildBlockedSettingsPagesLocked()
     }
   }
 
@@ -831,6 +924,68 @@ class ExpansionStore(
     prefs.edit().putString(KEY_DAILY_APP_USAGE, arr.toString()).apply()
   }
 
+  private fun buildBlockedSettingsPagesLocked(): List<BlockedSettingsPageRule> {
+    val overrides = loadBlockedSettingsOverridesLocked()
+    return SettingsPageBlockerCatalog.mergeWithOverrides(
+      presets = SettingsPageBlockerCatalog.PRESET_SETTINGS_PAGES,
+      discovered = discoveredSettingsPages,
+      overrides = overrides,
+    )
+  }
+
+  private fun loadBlockedSettingsOverridesLocked(): List<StoredSettingsPageOverride> {
+    val raw = prefs.getString(KEY_BLOCKED_SETTINGS_PAGES, null).orEmpty()
+    if (raw.isBlank()) return emptyList()
+    return runCatching {
+      val arr = JSONArray(raw)
+      (0 until arr.length()).mapNotNull { i ->
+        val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+        val id = obj.optString("id", "").trim()
+        if (id.isBlank()) return@mapNotNull null
+        StoredSettingsPageOverride(
+          id = id,
+          enabled = obj.optBoolean("enabled", false),
+          isCustom = obj.optBoolean("isCustom", false),
+          title = obj.optString("title", ""),
+          description = obj.optString("description", ""),
+          category =
+            SettingsPageCategory.entries.firstOrNull {
+              it.name == obj.optString("category", "")
+            } ?: SettingsPageCategory.CUSTOM,
+          classNameHints = parseJsonStringList(obj.optJSONArray("classNameHints")),
+          titleKeywords = parseJsonStringList(obj.optJSONArray("titleKeywords")),
+          bodyMarkerKeywords = parseJsonStringList(obj.optJSONArray("bodyMarkerKeywords")),
+        )
+      }
+    }.getOrDefault(emptyList())
+  }
+
+  private fun persistBlockedSettingsOverridesLocked(items: List<StoredSettingsPageOverride>) {
+    val arr = JSONArray()
+    for (item in items) {
+      arr.put(
+        JSONObject().apply {
+          put("id", item.id)
+          put("enabled", item.enabled)
+          put("isCustom", item.isCustom)
+          put("title", item.title)
+          put("description", item.description)
+          put("category", item.category.name)
+          put("classNameHints", JSONArray(item.classNameHints))
+          put("titleKeywords", JSONArray(item.titleKeywords))
+          put("bodyMarkerKeywords", JSONArray(item.bodyMarkerKeywords))
+        }
+      )
+    }
+    prefs.edit().putString(KEY_BLOCKED_SETTINGS_PAGES, arr.toString()).apply()
+  }
+
+  private fun parseJsonStringList(arr: JSONArray?): List<String> {
+    if (arr == null) return emptyList()
+    return (0 until arr.length())
+      .mapNotNull { i -> arr.optString(i, "").trim().takeIf { it.isNotEmpty() } }
+  }
+
   companion object {
     private const val PREFS_NAME = "allagi_expansion_store"
     private const val MAX_AUDIT_EVENTS = 100
@@ -842,6 +997,7 @@ class ExpansionStore(
     private const val KEY_QUARANTINED_APPS = "quarantined_apps_json"
     private const val KEY_SECURITY_AUDIT = "security_audit_json"
     private const val KEY_DAILY_APP_USAGE = "daily_app_usage_json"
+    private const val KEY_BLOCKED_SETTINGS_PAGES = "blocked_settings_pages_json"
     private const val KEY_HELD_NOTIFICATIONS = "held_notifications_json"
     private const val KEY_PREVIOUS_DND_FILTER = "previous_dnd_filter"
     private const val KEY_PAUSE_GRANT_PREFIX = "pause_grant_"

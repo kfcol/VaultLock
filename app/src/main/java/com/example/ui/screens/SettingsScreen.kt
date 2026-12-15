@@ -96,6 +96,7 @@ private enum class SettingsSearchDestination {
   COSMETICS,
   DRAWER_LAYOUT,
   ADVANCED,
+  BLOCKED_SETTINGS_PAGES,
   ACCOUNTABILITY,
   CONTENT_FILTERS,
   CONTEXT_TRIGGERS,
@@ -133,10 +134,19 @@ private val SETTINGS_SEARCH_INDEX =
       id = "accountability_lock",
       title = "Accountability Lock (App & Per-Schedule)",
       locationLabel = "Advanced Settings → Accountability Lock",
-      description = "Dedicated page for separate hashed Accountability Password, App vs. Schedule lock modes & Device Setup lock",
+      description = "Dedicated page for separate hashed Accountability Passwords, App vs. Schedule lock modes & Device Setup lock",
       keywords = "accountability lock partner password app lock schedule lock strict gate pbkdf2",
       icon = Icons.Filled.AdminPanelSettings,
       destination = SettingsSearchDestination.ADVANCED,
+    ),
+    SettingsSearchEntry(
+      id = "password",
+      title = "Multiple Accountability Passwords (Up to 5)",
+      locationLabel = "Accountability Lock",
+      description = "Allow up to 5 different named passwords for multiple accountability partners (off by default)",
+      keywords = "multiple accountability passwords 5 partners named slots edit delete original password",
+      icon = Icons.Filled.AdminPanelSettings,
+      destination = SettingsSearchDestination.ACCOUNTABILITY,
     ),
     SettingsSearchEntry(
       id = "cooldown",
@@ -155,6 +165,15 @@ private val SETTINGS_SEARCH_INDEX =
       keywords = "multi day 24h 30 days cap custom duration",
       icon = Icons.Filled.SettingsSuggest,
       destination = SettingsSearchDestination.ADVANCED,
+    ),
+    SettingsSearchEntry(
+      id = "blocked_settings_pages",
+      title = "Individual Settings Page Blocker (Multiple Users / Profiles)",
+      locationLabel = "Advanced Settings → Settings Page Blocker",
+      description = "Browse Android Settings pages and block Multiple Users / adding another profile (off by default)",
+      keywords = "settings page blocker multiple users other user profile guest add user developer options admin off",
+      icon = Icons.Filled.AdminPanelSettings,
+      destination = SettingsSearchDestination.BLOCKED_SETTINGS_PAGES,
     ),
     SettingsSearchEntry(
       id = "pre_allowed_exemptions",
@@ -552,6 +571,7 @@ fun SettingsScreen(
   onOpenCosmetics: (String?) -> Unit,
   onOpenDrawerOrganizer: (Long?, String?) -> Unit,
   onOpenAdvancedSettings: (String?) -> Unit,
+  onOpenBlockedSettingsPages: () -> Unit = {},
   onOpenAccountabilitySettings: (String?) -> Unit = {},
   onOpenContentFilters: () -> Unit = {},
   onOpenContextTriggers: () -> Unit = {},
@@ -883,6 +903,7 @@ fun SettingsScreen(
                   SettingsSearchDestination.COSMETICS -> onOpenCosmetics(entry.id)
                   SettingsSearchDestination.DRAWER_LAYOUT -> onOpenDrawerOrganizer(null, entry.id)
                   SettingsSearchDestination.ADVANCED -> onOpenAdvancedSettings(entry.id)
+                  SettingsSearchDestination.BLOCKED_SETTINGS_PAGES -> onOpenBlockedSettingsPages()
                   SettingsSearchDestination.ACCOUNTABILITY ->
                     if (uiState.preferences.accountabilityLockEnabled) {
                       onOpenAccountabilitySettings(entry.id)

@@ -123,6 +123,8 @@ fun AdvancedSettingsScreen(
   onOpenContentFilters: () -> Unit = {},
   onOpenContextTriggers: () -> Unit = {},
   onOpenSecurityAudit: () -> Unit = {},
+  blockedSettingsPagesCount: Int = 0,
+  onOpenBlockedSettingsPages: () -> Unit = {},
   isAdvancedUnlockedViaAppLockGate: Boolean = false,
   onOpenAccountabilitySettings: () -> Unit = {},
   onSetAccountabilityLockEnabled: (Boolean) -> Unit = {},
@@ -236,6 +238,7 @@ fun AdvancedSettingsScreen(
         "pre_allowed_exemptions" -> 4 to 0
         "face_unlock_guard" -> 5 to 0
         "guard_android_settings" -> 5 to 220
+        "blocked_settings_pages" -> 5 to 360
         "schedule_auto_lock" -> 6 to 0
         "require_password_disable_active_schedule" -> 6 to 180
         "blocklist_block_action" -> 7 to 0
@@ -784,9 +787,14 @@ fun AdvancedSettingsScreen(
 
       // C. Security & System Guard
       item(key = "security_guard", contentType = "security_guard_card") {
-        val guardCount = (if (disableFaceUnlock) 1 else 0) + (if (guardSettings) 1 else 0)
+        val guardCount =
+          (if (disableFaceUnlock) 1 else 0) +
+            (if (guardSettings) 1 else 0) +
+            (if (prefs.settingsPageBlockerEnabled && blockedSettingsPagesCount > 0) 1 else 0)
         val isCardHighlighted =
-          highlightedId == "face_unlock_guard" || highlightedId == "guard_android_settings"
+          highlightedId == "face_unlock_guard" ||
+            highlightedId == "guard_android_settings" ||
+            highlightedId == "blocked_settings_pages"
         val guardBorder by
           animateColorAsState(
             targetValue =
@@ -828,7 +836,7 @@ fun AdvancedSettingsScreen(
                 )
               }
               StatusPill(
-                text = if (guardCount == 0) "OFF" else "$guardCount/2 ON",
+                text = if (guardCount == 0) "OFF" else "$guardCount/3 ON",
                 containerColor =
                   if (guardCount > 0) MaterialTheme.colorScheme.secondaryContainer
                   else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -925,6 +933,66 @@ fun AdvancedSettingsScreen(
                 }
               },
             )
+
+            HorizontalDivider(
+              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
+
+            val settingsPageBlockerOn = prefs.settingsPageBlockerEnabled && blockedSettingsPagesCount > 0
+            Surface(
+              onClick = onOpenBlockedSettingsPages,
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.surfaceContainerLow,
+              border =
+                BorderStroke(
+                  1.dp,
+                  if (highlightedId == "blocked_settings_pages") MaterialTheme.colorScheme.primary
+                  else MaterialTheme.colorScheme.outlineVariant,
+                ),
+              modifier = Modifier.fillMaxWidth().testTag("open_blocked_settings_pages_button"),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Column(
+                  modifier = Modifier.weight(1f),
+                  verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                  Text(
+                    text = "Block Individual Settings Pages",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  Text(
+                    text =
+                      "Browse Settings screens and block specific pages like Multiple Users / Other Profiles without locking all of Settings.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                StatusPill(
+                  text =
+                    when {
+                      !prefs.settingsPageBlockerEnabled -> "OFF"
+                      blockedSettingsPagesCount == 0 -> "0 SELECTED"
+                      else -> "$blockedSettingsPagesCount BLOCKED"
+                    },
+                  containerColor =
+                    if (settingsPageBlockerOn) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                  contentColor =
+                    if (settingsPageBlockerOn) MaterialTheme.colorScheme.onSecondaryContainer
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Icon(
+                  imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                  contentDescription = "Open Settings Page Blocker",
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
           }
         }
       }

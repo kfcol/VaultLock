@@ -172,6 +172,14 @@ fun SecurityAuditScreen(
             AuditHealthRow("Exact Schedule Alarms", status.canScheduleExactAlarms)
             AuditHealthRow("Device Admin Standby", status.isDeviceAdminEnabled)
             AuditHealthRow("Android Settings Guard", prefs.guardAndroidSettings)
+            val blockedSettingsCount = expansionState.blockedSettingsPages.count { it.enabled }
+            AuditHealthRow(
+              "Settings Page Blocker",
+              prefs.settingsPageBlockerEnabled && blockedSettingsCount > 0,
+              detail =
+                if (prefs.settingsPageBlockerEnabled) "$blockedSettingsCount blocked (${prefs.settingsPageBlockerScope.displayLabel})"
+                else "Off",
+            )
             AuditHealthRow("Lockscreen Biometric Guard", prefs.disableFaceUnlockWhileLocked)
             AuditHealthRow(
               "Auto-Block New Installs",

@@ -75,6 +75,9 @@ object AccountabilityLockPolicy {
   fun requiresAccountabilityToDisableSettingsGuard(prefs: VaultLockPreferences): Boolean =
     isScheduleLockActive(prefs)
 
+  fun requiresAccountabilityToModifySettingsPageBlocker(prefs: VaultLockPreferences): Boolean =
+    isScheduleLockActive(prefs)
+
   fun requiresAccountabilityToDisableLockAtScheduleStart(prefs: VaultLockPreferences): Boolean =
     isScheduleLockActive(prefs)
 

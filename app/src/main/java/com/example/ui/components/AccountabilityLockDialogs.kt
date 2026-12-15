@@ -466,9 +466,8 @@ fun AccountabilityWarningDialog(
 }
 
 /**
- * Dialog for creating or changing the strongly hashed Accountability Password.
- * Separate from ConfigurePasswordDialog (Deactivation Password) and warns if the user
- * picks the same code as their Deactivation Password.
+ * Dialog for creating, adding, or editing a named Accountability Password slot (up to 5 distinct
+ * partner passwords). Editing an existing slot strictly requires that slot's original password.
  */
 @Composable
 fun ConfigureAccountabilityPasswordDialog(
@@ -478,8 +477,28 @@ fun ConfigureAccountabilityPasswordDialog(
   isSaving: Boolean,
   onCheckMatchesDeactivation: (String, (Boolean) -> Unit) -> Unit,
   onDismiss: () -> Unit,
-  onSubmit: (currentPassword: String, newPassword: String) -> Unit,
+  onSubmit: (currentPassword: String, newPassword: String) -> Unit = { _, _ -> },
+  initialLabel: String = "Primary",
+  editingSlotIndex: Int? = null,
+  isAddingSlot: Boolean = false,
+  requiresAuthorizingPassword: Boolean = false,
+  slotNumberForDisplay: Int = 1,
+  maxSlots: Int = com.example.domain.MAX_ACCOUNTABILITY_PASSWORDS,
+  onCheckDuplicatePassword: ((candidate: String, excludingSlotIndex: Int?, (String?) -> Unit) -> Unit)? = null,
+  onSubmitNamed:
+    ((currentOrAuthPassword: String, label: String, newPassword: String) -> Unit)? =
+    null,
 ) {
+  val isEditingExisting = !isAddingSlot && hasExistingPassword
+  var label by remember(initialLabel, isAddingSlot, editingSlotIndex) {
+    mutableStateOf(
+      when {
+        isAddingSlot && initialLabel.isBlank() -> "Partner $slotNumberForDisplay"
+        initialLabel.isBlank() -> "Primary"
+        else -> initialLabel
+      }
+    )
+  }
   var currentPassword by remember { mutableStateOf("") }
   var newPassword by remember { mutableStateOf("") }
   var confirmPassword by remember { mutableStateOf("") }
@@ -488,45 +507,82 @@ fun ConfigureAccountabilityPasswordDialog(
   var sameAsDeactivationWarningConfirmed by remember { mutableStateOf(false) }
   var matchesDeactivation by remember { mutableStateOf(false) }
 
+  val cleanLabel = label.trim()
+  val isRenameOnly = isEditingExisting && newPassword.isEmpty() && confirmPassword.isEmpty()
   val displayedError = externalError ?: localError
-  val meetsMinLength = newPassword.length >= 4
+  val meetsMinLength = isRenameOnly || newPassword.length >= 4
   val passwordsMatch = newPassword == confirmPassword
-  val hasCurrentIfNeeded = !hasExistingPassword || currentPassword.isNotEmpty()
-  val canSave = !isSaving && hasCurrentIfNeeded && meetsMinLength && passwordsMatch
+  val needsCurrentOrAuth =
+    isEditingExisting || (isAddingSlot && requiresAuthorizingPassword)
+  val hasCurrentIfNeeded = !needsCurrentOrAuth || currentPassword.isNotEmpty()
+  val hasValidLabel = cleanLabel.isNotEmpty()
+  val canSave = !isSaving && hasValidLabel && hasCurrentIfNeeded && meetsMinLength && passwordsMatch
   val inlineHint =
     when {
       displayedError != null -> null
+      !hasValidLabel -> "Enter a name so you can identify this partner password."
+      isEditingExisting && isRenameOnly ->
+        "Leave new password blank to rename only, or enter a new password (min 4 chars)."
       newPassword.isNotEmpty() && !meetsMinLength -> "At least 4 characters required."
       confirmPassword.isNotEmpty() && !passwordsMatch -> "Passwords do not match yet."
       else -> null
     }
 
+  val dispatchSave = {
+    if (onSubmitNamed != null) {
+      onSubmitNamed(currentPassword, cleanLabel, newPassword)
+    } else {
+      onSubmit(currentPassword, newPassword)
+    }
+  }
+
+  val continueAfterDuplicateCheck = {
+    if (!isRenameOnly && hasDeactivationPassword && !sameAsDeactivationWarningConfirmed) {
+      localError = null
+      onCheckMatchesDeactivation(newPassword) { isSame ->
+        if (isSame) {
+          matchesDeactivation = true
+          sameAsDeactivationWarningConfirmed = true
+        } else {
+          dispatchSave()
+        }
+      }
+    } else {
+      localError = null
+      dispatchSave()
+    }
+  }
+
   val attemptSave = {
     when {
-      hasExistingPassword && currentPassword.isEmpty() -> {
-        localError = "Enter your current accountability password."
+      cleanLabel.isEmpty() -> {
+        localError = "Give this accountability password a name."
       }
-      newPassword.length < 4 -> {
+      isEditingExisting && currentPassword.isEmpty() -> {
+        localError = "Enter the original password set up for \"$cleanLabel\"."
+      }
+      isAddingSlot && requiresAuthorizingPassword && currentPassword.isEmpty() -> {
+        localError = "Enter an active Accountability Password to authorize adding a partner."
+      }
+      !isRenameOnly && newPassword.length < 4 -> {
         localError = "Accountability password must be at least 4 characters."
       }
-      newPassword != confirmPassword -> {
+      !isRenameOnly && newPassword != confirmPassword -> {
         localError = "New passwords do not match."
       }
-      hasDeactivationPassword && !sameAsDeactivationWarningConfirmed -> {
+      !isRenameOnly && onCheckDuplicatePassword != null -> {
         localError = null
-        onCheckMatchesDeactivation(newPassword) { isSame ->
-          if (isSame) {
-            matchesDeactivation = true
-            sameAsDeactivationWarningConfirmed = true
+        val excludeIdx = if (isEditingExisting) (editingSlotIndex ?: 1) else null
+        onCheckDuplicatePassword(newPassword, excludeIdx) { dupLabel ->
+          if (dupLabel != null) {
+            localError =
+              "This password matches \"$dupLabel\". Each accountability password must be different."
           } else {
-            onSubmit(currentPassword, newPassword)
+            continueAfterDuplicateCheck()
           }
         }
       }
-      else -> {
-        localError = null
-        onSubmit(currentPassword, newPassword)
-      }
+      else -> continueAfterDuplicateCheck()
     }
   }
 
@@ -542,8 +598,11 @@ fun ConfigureAccountabilityPasswordDialog(
     title = {
       Text(
         text =
-          if (hasExistingPassword) "Change Accountability Password"
-          else "Set Accountability Password",
+          when {
+            isAddingSlot -> "Add Partner Password ($slotNumberForDisplay/$maxSlots)"
+            isEditingExisting -> "Edit \"${initialLabel.ifBlank { "Password" }}\""
+            else -> "Set Accountability Password"
+          },
         style = MaterialTheme.typography.titleLarge,
       )
     },
@@ -554,19 +613,44 @@ fun ConfigureAccountabilityPasswordDialog(
       ) {
         Text(
           text =
-            "Stored as a one-way salted PBKDF2 hash — never saved in plain text and never included in exported backups. Keep it stored safely or with an accountability partner.",
+            when {
+              isAddingSlot ->
+                "Give this partner password a clear name and unique password. All active accountability passwords work interchangeably for locks, and editing or removing this slot later will require its own original password."
+              isEditingExisting ->
+                "Editing or deleting this password strictly requires the original password that was set up for this slot."
+              else ->
+                "Give this password a name so you know whose it is. Stored as a one-way salted PBKDF2 hash — never saved in plain text or exported in backups."
+            },
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        if (hasExistingPassword) {
+        OutlinedTextField(
+          value = label,
+          onValueChange = {
+            if (it.length <= 36) label = it
+            localError = null
+          },
+          label = { Text("Password / Partner Name (Required)") },
+          placeholder = { Text("e.g. Mom, Alex, Partner 2") },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+          modifier = Modifier.fillMaxWidth().testTag("acc_password_label_input"),
+        )
+
+        if (needsCurrentOrAuth) {
           OutlinedTextField(
             value = currentPassword,
             onValueChange = {
               currentPassword = it
               localError = null
             },
-            label = { Text("Current Accountability Password") },
+            label = {
+              Text(
+                if (isAddingSlot) "Authorize With Any Active Password"
+                else "Original Password for \"${initialLabel.ifBlank { "This Slot" }}\""
+              )
+            },
             singleLine = true,
             visualTransformation =
               if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
@@ -584,7 +668,12 @@ fun ConfigureAccountabilityPasswordDialog(
             matchesDeactivation = false
             sameAsDeactivationWarningConfirmed = false
           },
-          label = { Text("New Password (min 4 chars)") },
+          label = {
+            Text(
+              if (isEditingExisting) "New Password (optional to rename only)"
+              else "New Password (min 4 chars)"
+            )
+          },
           singleLine = true,
           visualTransformation =
             if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
@@ -608,7 +697,12 @@ fun ConfigureAccountabilityPasswordDialog(
             confirmPassword = it
             localError = null
           },
-          label = { Text("Confirm New Password") },
+          label = {
+            Text(
+              if (isEditingExisting) "Confirm New Password"
+              else "Confirm Password"
+            )
+          },
           singleLine = true,
           visualTransformation =
             if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
@@ -666,7 +760,8 @@ fun ConfigureAccountabilityPasswordDialog(
           when {
             isSaving -> "Saving..."
             matchesDeactivation -> "Save Anyway"
-            hasExistingPassword -> "Update Password"
+            isAddingSlot -> "Add Password"
+            isEditingExisting -> "Save Changes"
             else -> "Save Password"
           }
         )

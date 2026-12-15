@@ -6,6 +6,23 @@ import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
+const val MAX_ACCOUNTABILITY_PASSWORDS = 5
+
+data class AccountabilityPasswordRecord(
+  val slotIndex: Int,
+  val label: String,
+  val salt: String,
+  val hash: String,
+  val updatedAtMillis: Long = System.currentTimeMillis(),
+)
+
+data class AccountabilityPasswordSlotSummary(
+  val slotIndex: Int,
+  val label: String,
+  val isSet: Boolean,
+  val updatedAtMillis: Long = 0L,
+)
+
 /**
  * One-way salted key derivation and constant-time verification for Accountability Lock passwords.
  *

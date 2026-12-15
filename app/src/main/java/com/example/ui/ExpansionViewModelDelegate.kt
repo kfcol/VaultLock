@@ -18,6 +18,7 @@ import com.example.data.QuarantinedAppEntity
 import com.example.data.SecurityAuditEventEntity
 import com.example.data.SecurityAuditSeverity
 import com.example.domain.AccountabilityLockPolicy
+import com.example.domain.BlockedSettingsPageRule
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
 import com.example.domain.LockEvaluator
 import com.example.domain.PermissionStatusHelper
@@ -36,6 +37,7 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -50,6 +52,8 @@ data class ExpansionUiState(
   val quarantinedApps: List<QuarantinedAppEntity> = emptyList(),
   val securityAuditEvents: List<SecurityAuditEventEntity> = emptyList(),
   val activeUntilExitTriggerLabel: String? = null,
+  val blockedSettingsPages: List<BlockedSettingsPageRule> = emptyList(),
+  val isScanningSettingsPages: Boolean = false,
 )
 
 class ExpansionViewModelDelegate(
@@ -61,8 +65,9 @@ class ExpansionViewModelDelegate(
 
   private val repo = app.repository
   private val expansionStore = app.expansionStore
+  private val isScanningSettingsFlow = MutableStateFlow(false)
 
-  val expansionState: StateFlow<ExpansionUiState> =
+  private val baseExpansionFlow =
     combine(
       expansionStore.contentFilterRulesFlow,
       expansionStore.contextTriggersFlow,
@@ -76,6 +81,18 @@ class ExpansionViewModelDelegate(
         quarantinedApps = quarantined,
         securityAuditEvents = audit,
         activeUntilExitTriggerLabel = untilExitLabel,
+      )
+    }
+
+  val expansionState: StateFlow<ExpansionUiState> =
+    combine(
+      baseExpansionFlow,
+      expansionStore.blockedSettingsPagesFlow,
+      isScanningSettingsFlow,
+    ) { base, settingsPages, scanningSettings ->
+      base.copy(
+        blockedSettingsPages = settingsPages,
+        isScanningSettingsPages = scanningSettings,
       )
     }.stateIn(
       scope = scope,
@@ -710,6 +727,39 @@ class ExpansionViewModelDelegate(
   fun deleteContextTrigger(id: Long) {
     expansionStore.deleteContextTrigger(id)
     onEmitMessage("Context trigger deleted.")
+  }
+
+  fun refreshDiscoveredSettingsPages(showFeedback: Boolean = false) {
+    if (isScanningSettingsFlow.value) return
+    scope.launch {
+      isScanningSettingsFlow.value = true
+      val count =
+        try {
+          expansionStore.refreshDiscoveredSettingsPages()
+        } finally {
+          isScanningSettingsFlow.value = false
+        }
+      if (showFeedback) {
+        onEmitMessage("Found $count additional Settings pages on this device.")
+      }
+    }
+  }
+
+  fun setBlockedSettingsPageEnabled(rule: BlockedSettingsPageRule, enabled: Boolean) {
+    expansionStore.setBlockedSettingsPageEnabled(rule, enabled)
+  }
+
+  fun addCustomBlockedSettingsPage(title: String, keywordsRaw: String): Boolean {
+    val ok = expansionStore.addCustomBlockedSettingsPage(title, keywordsRaw)
+    if (ok) {
+      onEmitMessage("Added blocked Settings page \"${title.trim()}\".")
+    }
+    return ok
+  }
+
+  fun deleteCustomBlockedSettingsPage(ruleId: String) {
+    expansionStore.deleteCustomBlockedSettingsPage(ruleId)
+    onEmitMessage("Removed custom blocked Settings page.")
   }
 
   private suspend fun resyncScheduleEnforcementAndWidgets(

@@ -1247,10 +1247,41 @@ class VaultLockRepository(
   suspend fun setBlockDeactivationPasswordForSchedules(enabled: Boolean) =
     prefsRepo.setBlockDeactivationPasswordForSchedules(enabled)
 
-  suspend fun setAccountabilityPassword(password: String) =
-    prefsRepo.setAccountabilityPassword(password)
+  suspend fun setAccountabilityPassword(password: String, label: String = "Primary") =
+    prefsRepo.setAccountabilityPassword(password, label)
 
   suspend fun clearAccountabilityPassword() = prefsRepo.clearAccountabilityPassword()
+
+  suspend fun setMultiAccountabilityPasswordsEnabled(enabled: Boolean) =
+    prefsRepo.setMultiAccountabilityPasswordsEnabled(enabled)
+
+  suspend fun findMatchingAccountabilitySlotLabel(
+    candidate: String,
+    excludingSlotIndex: Int? = null,
+  ): String? = prefsRepo.findMatchingAccountabilitySlotLabel(candidate, excludingSlotIndex)
+
+  suspend fun addAccountabilityPasswordSlot(label: String, password: String): String? =
+    prefsRepo.addAccountabilityPasswordSlot(label, password)
+
+  suspend fun saveUpdatedAccountabilityPasswordSlot(
+    slotIndex: Int,
+    newLabel: String,
+    newPassword: String?,
+  ): String? = prefsRepo.saveUpdatedAccountabilityPasswordSlot(slotIndex, newLabel, newPassword)
+
+  suspend fun deleteAccountabilityPasswordSlot(slotIndex: Int): Boolean =
+    prefsRepo.deleteAccountabilityPasswordSlot(slotIndex)
+
+  suspend fun verifySpecificAccountabilitySlotWithCooldown(
+    slotIndex: Int,
+    candidate: String,
+  ): String? = prefsRepo.verifySpecificAccountabilitySlotWithCooldown(slotIndex, candidate)
+
+  suspend fun setSettingsPageBlockerEnabled(enabled: Boolean) =
+    prefsRepo.setSettingsPageBlockerEnabled(enabled)
+
+  suspend fun setSettingsPageBlockerScope(scope: SettingsPageBlockerScope) =
+    prefsRepo.setSettingsPageBlockerScope(scope)
 
   suspend fun setAccountabilityCooldownConfig(
     config: com.example.domain.AccountabilityCooldownConfig

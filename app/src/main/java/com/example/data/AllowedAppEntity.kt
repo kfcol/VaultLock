@@ -23,6 +23,16 @@ enum class BlocklistBlockAction(val storageKey: String, val displayLabel: String
   }
 }
 
+enum class SettingsPageBlockerScope(val storageKey: String, val displayLabel: String) {
+  ALWAYS("ALWAYS", "Always (24/7)"),
+  DURING_LOCK("DURING_LOCK", "During Active Lock Only");
+
+  companion object {
+    fun fromStorageKey(key: String?): SettingsPageBlockerScope =
+      entries.firstOrNull { it.storageKey == key } ?: ALWAYS
+  }
+}
+
 enum class TimeFormatPreference(val storageKey: String, val displayLabel: String) {
   SYSTEM("SYSTEM", "Phone Setting"),
   H12("H12", "12-Hour (AM/PM)"),

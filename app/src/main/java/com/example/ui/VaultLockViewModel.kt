@@ -1175,12 +1175,19 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   fun setOrChangeAccountabilityPassword(
     currentPassword: String?,
     newPassword: String,
+    label: String = "Primary",
     onResult: (String?) -> Unit,
   ) {
     viewModelScope.launch {
       val prefs = repo.getPreferences()
+      val cleanLabel = label.trim()
+      if (cleanLabel.isEmpty()) {
+        onResult("Give this accountability password a name.")
+        return@launch
+      }
       if (prefs.hasAccountabilityPassword) {
-        val error = verifyRequiredPassword(RequiredPasswordKind.ACCOUNTABILITY, currentPassword)
+        val error =
+          repo.verifySpecificAccountabilitySlotWithCooldown(1, currentPassword.orEmpty())
         if (error != null) {
           onResult(error)
           return@launch
@@ -1190,30 +1197,162 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         onResult("Accountability password must be at least 4 characters.")
         return@launch
       }
-      repo.setAccountabilityPassword(newPassword)
+      val duplicateLabel = repo.findMatchingAccountabilitySlotLabel(newPassword, excludingSlotIndex = 1)
+      if (duplicateLabel != null) {
+        onResult("This password is already used for \"$duplicateLabel\". Choose a different password.")
+        return@launch
+      }
+      repo.setAccountabilityPassword(newPassword, cleanLabel)
       AccountabilityAttemptLimiter.recordSuccess()
       _messages.tryEmit(
         if (prefs.hasAccountabilityPassword) "Accountability password updated."
-        else "Accountability password saved."
+        else "Accountability password \"$cleanLabel\" saved."
       )
       onResult(null)
     }
   }
 
   fun removeAccountabilityPassword(currentPassword: String, onResult: (String?) -> Unit) {
+    removeAccountabilityPasswordSlot(slotIndex = 1, currentPassword = currentPassword, onResult = onResult)
+  }
+
+  fun setMultiAccountabilityPasswordsEnabled(
+    enabled: Boolean,
+    authPassword: String? = null,
+    onResult: (String?) -> Unit = {},
+  ) {
     viewModelScope.launch {
       val prefs = repo.getPreferences()
-      if (prefs.hasAccountabilityPassword) {
-        val error = verifyRequiredPassword(RequiredPasswordKind.ACCOUNTABILITY, currentPassword)
-        if (error != null) {
-          onResult(error)
+      if (!enabled && AccountabilityLockPolicy.isAccountabilityActive(prefs) && prefs.accountabilityPasswordSlots.size > 1) {
+        val err = verifyRequiredPassword(RequiredPasswordKind.ACCOUNTABILITY, authPassword)
+        if (err != null) {
+          onResult(err)
           return@launch
         }
       }
-      repo.clearAccountabilityPassword()
-      AccountabilityAttemptLimiter.recordSuccess()
-      _messages.tryEmit("Accountability password removed. Sub-settings locked.")
+      repo.setMultiAccountabilityPasswordsEnabled(enabled)
+      _messages.tryEmit(
+        if (enabled) "Multiple accountability passwords enabled (up to 5)."
+        else "Multiple accountability passwords turned off."
+      )
       onResult(null)
+    }
+  }
+
+  fun addAccountabilityPasswordSlot(
+    label: String,
+    newPassword: String,
+    authorizingPassword: String?,
+    onResult: (String?) -> Unit,
+  ) {
+    viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      val cleanLabel = label.trim()
+      if (cleanLabel.isEmpty()) {
+        onResult("Give this accountability password a name.")
+        return@launch
+      }
+      if (newPassword.length < 4) {
+        onResult("Accountability password must be at least 4 characters.")
+        return@launch
+      }
+      if (prefs.hasAccountabilityPassword && AccountabilityLockPolicy.isAccountabilityActive(prefs)) {
+        val authErr = verifyRequiredPassword(RequiredPasswordKind.ACCOUNTABILITY, authorizingPassword)
+        if (authErr != null) {
+          onResult(authErr)
+          return@launch
+        }
+      }
+      val saveErr = repo.addAccountabilityPasswordSlot(cleanLabel, newPassword)
+      if (saveErr != null) {
+        onResult(saveErr)
+        return@launch
+      }
+      AccountabilityAttemptLimiter.recordSuccess()
+      _messages.tryEmit("Added accountability password \"$cleanLabel\".")
+      onResult(null)
+    }
+  }
+
+  fun updateAccountabilityPasswordSlot(
+    slotIndex: Int,
+    currentSlotPassword: String,
+    newLabel: String,
+    newPassword: String?,
+    onResult: (String?) -> Unit,
+  ) {
+    viewModelScope.launch {
+      val cleanLabel = newLabel.trim()
+      if (cleanLabel.isEmpty()) {
+        onResult("Give this accountability password a name.")
+        return@launch
+      }
+      val verifyErr =
+        repo.verifySpecificAccountabilitySlotWithCooldown(slotIndex, currentSlotPassword)
+      if (verifyErr != null) {
+        onResult(verifyErr)
+        return@launch
+      }
+      val cleanNew = newPassword?.takeIf { it.isNotEmpty() }
+      if (cleanNew != null && cleanNew.length < 4) {
+        onResult("Accountability password must be at least 4 characters.")
+        return@launch
+      }
+      val saveErr = repo.saveUpdatedAccountabilityPasswordSlot(slotIndex, cleanLabel, cleanNew)
+      if (saveErr != null) {
+        onResult(saveErr)
+        return@launch
+      }
+      AccountabilityAttemptLimiter.recordSuccess()
+      _messages.tryEmit(
+        if (cleanNew != null) "Updated \"$cleanLabel\" password."
+        else "Renamed partner password to \"$cleanLabel\"."
+      )
+      onResult(null)
+    }
+  }
+
+  fun removeAccountabilityPasswordSlot(
+    slotIndex: Int,
+    currentPassword: String,
+    onResult: (String?) -> Unit,
+  ) {
+    viewModelScope.launch {
+      val verifyErr =
+        repo.verifySpecificAccountabilitySlotWithCooldown(slotIndex, currentPassword)
+      if (verifyErr != null) {
+        onResult(verifyErr)
+        return@launch
+      }
+      val hasRemaining = repo.deleteAccountabilityPasswordSlot(slotIndex)
+      AccountabilityAttemptLimiter.recordSuccess()
+      _messages.tryEmit(
+        if (hasRemaining) "Accountability password removed."
+        else "All accountability passwords removed. Sub-settings locked."
+      )
+      onResult(null)
+    }
+  }
+
+  fun checkDuplicateAccountabilityPassword(
+    candidate: String,
+    excludingSlotIndex: Int?,
+    onResult: (String?) -> Unit,
+  ) {
+    viewModelScope.launch {
+      onResult(repo.findMatchingAccountabilitySlotLabel(candidate, excludingSlotIndex))
+    }
+  }
+
+  fun setSettingsPageBlockerEnabled(enabled: Boolean) {
+    viewModelScope.launch {
+      repo.setSettingsPageBlockerEnabled(enabled)
+    }
+  }
+
+  fun setSettingsPageBlockerScope(scope: com.example.data.SettingsPageBlockerScope) {
+    viewModelScope.launch {
+      repo.setSettingsPageBlockerScope(scope)
     }
   }
 

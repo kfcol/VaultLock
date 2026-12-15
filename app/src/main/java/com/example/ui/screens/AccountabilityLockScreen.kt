@@ -23,6 +23,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Nfc
@@ -61,7 +64,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.VaultLockPreferences
 import com.example.domain.AccountabilityCooldownConfig
 import com.example.domain.AccountabilityLockPolicy
+import com.example.domain.AccountabilityPasswordSlotSummary
 import com.example.domain.AccountabilityTokenCoordinator
+import com.example.domain.MAX_ACCOUNTABILITY_PASSWORDS
 import com.example.domain.QrCodeCodec
 import com.example.ui.components.ACCOUNTABILITY_FULL_DISCLOSURE_BULLETS
 import com.example.ui.components.AccountabilityCooldownCard
@@ -93,8 +98,18 @@ fun AccountabilityLockScreen(
   onSetBlockDeactivationPasswordForSchedules: (Boolean) -> Unit,
   onSetAccountabilityCooldownConfig: (AccountabilityCooldownConfig) -> Unit,
   onCheckMatchesDeactivationPassword: (String, (Boolean) -> Unit) -> Unit,
-  onSetOrChangeAccountabilityPassword: (String?, String, (String?) -> Unit) -> Unit,
+  onSetOrChangeAccountabilityPassword: (String?, String, String, (String?) -> Unit) -> Unit,
   onRemoveAccountabilityPassword: (String, (String?) -> Unit) -> Unit,
+  onSetMultiAccountabilityPasswordsEnabled: (Boolean, String?, (String?) -> Unit) -> Unit =
+    { _, _, cb -> cb(null) },
+  onAddAccountabilityPasswordSlot: (String, String, String?, (String?) -> Unit) -> Unit =
+    { _, _, _, cb -> cb(null) },
+  onUpdateAccountabilityPasswordSlot: (Int, String, String, String?, (String?) -> Unit) -> Unit =
+    { _, _, _, _, cb -> cb(null) },
+  onRemoveAccountabilityPasswordSlot: (Int, String, (String?) -> Unit) -> Unit =
+    { _, _, cb -> cb(null) },
+  onCheckDuplicateAccountabilityPassword: (String, Int?, (String?) -> Unit) -> Unit =
+    { _, _, cb -> cb(null) },
   hasNfcHardware: Boolean = false,
   isNfcEnabled: Boolean = false,
   onBindNfcTag: (String, String?, (String?) -> Unit) -> Unit = { _, _, cb -> cb(null) },
@@ -109,6 +124,8 @@ fun AccountabilityLockScreen(
   val context = LocalContext.current
   val enabled = preferences.accountabilityLockEnabled
   val hasAccPassword = preferences.hasAccountabilityPassword
+  val multiEnabled = preferences.multiAccountabilityPasswordsEnabled
+  val slots = preferences.accountabilityPasswordSlots
   val isAppLockOn = preferences.appAccountabilityLockEnabled
   val isScheduleLockOn = preferences.scheduleAccountabilityLockEnabled && !isAppLockOn
   val isActive = AccountabilityLockPolicy.isAccountabilityActive(preferences)
@@ -119,11 +136,16 @@ fun AccountabilityLockScreen(
   var showEnableAppLockWarning by remember { mutableStateOf(false) }
   var showEnableScheduleLockWarning by remember { mutableStateOf(false) }
   var showConfigurePasswordDialog by remember { mutableStateOf(false) }
+  var isAddingSlotDialog by remember { mutableStateOf(false) }
+  var editingSlot by remember { mutableStateOf<AccountabilityPasswordSlotSummary?>(null) }
   var configureError by remember { mutableStateOf<String?>(null) }
   var isSavingPassword by remember { mutableStateOf(false) }
-  var showRemovePasswordDialog by remember { mutableStateOf(false) }
+  var removingSlot by remember { mutableStateOf<AccountabilityPasswordSlotSummary?>(null) }
   var removeError by remember { mutableStateOf<String?>(null) }
   var isRemovingPassword by remember { mutableStateOf(false) }
+  var showVerifyDisableMultiDialog by remember { mutableStateOf(false) }
+  var disableMultiError by remember { mutableStateOf<String?>(null) }
+  var isDisablingMulti by remember { mutableStateOf(false) }
   var showDisclosuresDialog by remember { mutableStateOf(false) }
   var showFeaturesHelpDialog by remember { mutableStateOf(false) }
 
@@ -347,20 +369,26 @@ fun AccountabilityLockScreen(
               Column(modifier = Modifier.weight(1f)) {
                 Text(
                   text =
-                    if (hasAccPassword) "Accountability Password Set"
-                    else "Step 1: Set Accountability Password",
+                    when {
+                      !hasAccPassword -> "Step 1: Set Accountability Password"
+                      multiEnabled ->
+                        "Accountability Passwords (${slots.size}/$MAX_ACCOUNTABILITY_PASSWORDS)"
+                      else -> "Accountability Password Set"
+                    },
                   style = MaterialTheme.typography.titleMedium,
                   fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                   text =
                     when {
+                      hasAccPassword && multiEnabled ->
+                        "All ${slots.size} named passwords work interchangeably for unlocks. Editing or deleting a specific password always requires that password's original code."
                       hasAccPassword && !enabled ->
-                        "Saved while Accountability Lock is off. Changing or removing it still requires entering your current password."
+                        "Saved as \"${preferences.accountabilityPasswordPrimaryLabel}\" while Accountability Lock is off. Changing or removing it still requires entering its original password."
                       hasAccPassword ->
-                        "Separate from your Deactivation Password. Stored locally as a one-way salted PBKDF2 hash and never exported in backups."
+                        "Named \"${preferences.accountabilityPasswordPrimaryLabel}\". Separate from your Deactivation Password and stored locally as a salted PBKDF2 hash."
                       !enabled ->
-                        "You can set a password now even while Accountability Lock is off. Modes, partner NFC/QR binding, and cooldown options below activate once turned on."
+                        "You can set a named password now even while Accountability Lock is off. Modes, partner NFC/QR binding, and cooldown options below activate once turned on."
                       else ->
                         "Lock modes and partner binding below stay locked until you create a separate Accountability Password."
                     },
@@ -371,40 +399,151 @@ fun AccountabilityLockScreen(
             }
 
             if (hasAccPassword) {
-              AdaptiveButtonRow(
-                first = { btnMod ->
-                  OutlinedButton(
-                    onClick = {
-                      configureError = null
-                      showConfigurePasswordDialog = true
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = btnMod.testTag("change_accountability_password_button"),
-                  ) {
-                    SingleLineFitText(text = "Change Password")
+              if (multiEnabled) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                  slots.forEach { slot ->
+                    Surface(
+                      shape = RoundedCornerShape(12.dp),
+                      color = MaterialTheme.colorScheme.surfaceContainerLow,
+                      border =
+                        BorderStroke(
+                          1.dp,
+                          MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                        ),
+                      modifier = Modifier.fillMaxWidth().testTag("acc_slot_card_${slot.slotIndex}"),
+                    ) {
+                      Row(
+                        modifier =
+                          Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                      ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                          Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                          ) {
+                            Text(
+                              text = slot.label,
+                              style = MaterialTheme.typography.titleSmall,
+                              fontWeight = FontWeight.SemiBold,
+                            )
+                            StatusPill(
+                              text = if (slot.slotIndex == 1) "PRIMARY" else "#${slot.slotIndex}",
+                              containerColor = MaterialTheme.colorScheme.primaryContainer,
+                              contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                          }
+                          Text(
+                            text = "Edit or remove requires this slot's original password.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                          )
+                        }
+                        IconButton(
+                          onClick = {
+                            configureError = null
+                            isAddingSlotDialog = false
+                            editingSlot = slot
+                            showConfigurePasswordDialog = true
+                          },
+                          modifier = Modifier.testTag("edit_acc_slot_${slot.slotIndex}_button"),
+                        ) {
+                          Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = "Edit ${slot.label}",
+                            tint = MaterialTheme.colorScheme.primary,
+                          )
+                        }
+                        IconButton(
+                          onClick = {
+                            removeError = null
+                            removingSlot = slot
+                          },
+                          modifier = Modifier.testTag("delete_acc_slot_${slot.slotIndex}_button"),
+                        ) {
+                          Icon(
+                            imageVector = Icons.Filled.DeleteOutline,
+                            contentDescription = "Remove ${slot.label}",
+                            tint = MaterialTheme.colorScheme.error,
+                          )
+                        }
+                      }
+                    }
                   }
-                },
-                second = { btnMod ->
-                  OutlinedButton(
-                    onClick = {
-                      removeError = null
-                      showRemovePasswordDialog = true
-                    },
-                    colors =
-                      ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                      ),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = btnMod.testTag("remove_accountability_password_button"),
-                  ) {
-                    SingleLineFitText(text = "Remove Password")
+
+                  if (slots.size < MAX_ACCOUNTABILITY_PASSWORDS) {
+                    OutlinedButton(
+                      onClick = {
+                        configureError = null
+                        editingSlot = null
+                        isAddingSlotDialog = true
+                        showConfigurePasswordDialog = true
+                      },
+                      shape = RoundedCornerShape(12.dp),
+                      modifier =
+                        Modifier.fillMaxWidth().testTag("add_accountability_password_button"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Filled.GroupAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                      )
+                      Spacer(Modifier.size(8.dp))
+                      SingleLineFitText(
+                        text =
+                          "Add Partner Password (${slots.size}/$MAX_ACCOUNTABILITY_PASSWORDS)"
+                      )
+                    }
                   }
-                },
-              )
+                }
+              } else {
+                val primarySlot =
+                  slots.firstOrNull()
+                    ?: AccountabilityPasswordSlotSummary(
+                      slotIndex = 1,
+                      label = preferences.accountabilityPasswordPrimaryLabel,
+                      isSet = true,
+                    )
+                AdaptiveButtonRow(
+                  first = { btnMod ->
+                    OutlinedButton(
+                      onClick = {
+                        configureError = null
+                        isAddingSlotDialog = false
+                        editingSlot = primarySlot
+                        showConfigurePasswordDialog = true
+                      },
+                      shape = RoundedCornerShape(12.dp),
+                      modifier = btnMod.testTag("change_accountability_password_button"),
+                    ) {
+                      SingleLineFitText(text = "Edit / Rename")
+                    }
+                  },
+                  second = { btnMod ->
+                    OutlinedButton(
+                      onClick = {
+                        removeError = null
+                        removingSlot = primarySlot
+                      },
+                      colors =
+                        ButtonDefaults.outlinedButtonColors(
+                          contentColor = MaterialTheme.colorScheme.error
+                        ),
+                      shape = RoundedCornerShape(12.dp),
+                      modifier = btnMod.testTag("remove_accountability_password_button"),
+                    ) {
+                      SingleLineFitText(text = "Remove Password")
+                    }
+                  },
+                )
+              }
             } else {
               Button(
                 onClick = {
                   configureError = null
+                  isAddingSlotDialog = false
+                  editingSlot = null
                   showConfigurePasswordDialog = true
                 },
                 colors =
@@ -420,6 +559,32 @@ fun AccountabilityLockScreen(
                 SingleLineFitText(text = "Set Accountability Password")
               }
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+            SettingsToggleRow(
+              title = "Multiple Accountability Passwords (Up to 5)",
+              subtitle =
+                if (multiEnabled) {
+                  "On — add up to $MAX_ACCOUNTABILITY_PASSWORDS differently named passwords for multiple accountability partners."
+                } else {
+                  "Off by default. Turn on to allow up to $MAX_ACCOUNTABILITY_PASSWORDS distinct accountability partner passwords."
+                },
+              checked = multiEnabled,
+              testTag = "multi_accountability_passwords_switch",
+              onCheckedChange = { checked ->
+                if (checked) {
+                  modifiedSettings = true
+                  onSetMultiAccountabilityPasswordsEnabled(true, null) {}
+                } else if (isActive && slots.size > 1) {
+                  disableMultiError = null
+                  showVerifyDisableMultiDialog = true
+                } else {
+                  modifiedSettings = true
+                  onSetMultiAccountabilityPasswordsEnabled(false, null) {}
+                }
+              },
+            )
           }
         }
       }
@@ -1279,62 +1444,151 @@ fun AccountabilityLockScreen(
   }
 
   if (showConfigurePasswordDialog) {
+    val activeEditSlot = editingSlot
     ConfigureAccountabilityPasswordDialog(
-      hasExistingPassword = hasAccPassword,
+      hasExistingPassword = !isAddingSlotDialog && activeEditSlot != null,
       hasDeactivationPassword = preferences.hasDeactivationPassword,
       externalError = configureError,
       isSaving = isSavingPassword,
+      initialLabel =
+        when {
+          isAddingSlotDialog -> "Partner ${slots.size + 1}"
+          activeEditSlot != null -> activeEditSlot.label
+          else -> "Primary"
+        },
+      editingSlotIndex = activeEditSlot?.slotIndex,
+      isAddingSlot = isAddingSlotDialog,
+      requiresAuthorizingPassword = isAddingSlotDialog && hasAccPassword && isActive,
+      slotNumberForDisplay = (slots.size + 1).coerceAtMost(MAX_ACCOUNTABILITY_PASSWORDS),
+      maxSlots = MAX_ACCOUNTABILITY_PASSWORDS,
       onCheckMatchesDeactivation = onCheckMatchesDeactivationPassword,
+      onCheckDuplicatePassword = onCheckDuplicateAccountabilityPassword,
       onDismiss = {
         showConfigurePasswordDialog = false
+        isAddingSlotDialog = false
+        editingSlot = null
         configureError = null
       },
-      onSubmit = { currentPwd, newPwd ->
+      onSubmitNamed = { currentOrAuthPwd, chosenLabel, newPwd ->
         isSavingPassword = true
-        onSetOrChangeAccountabilityPassword(
-          if (hasAccPassword) currentPwd else null,
-          newPwd,
-        ) { err ->
-          isSavingPassword = false
-          if (err == null) {
-            modifiedSettings = true
-            showConfigurePasswordDialog = false
-            configureError = null
-          } else {
-            configureError = err
+        when {
+          isAddingSlotDialog -> {
+            onAddAccountabilityPasswordSlot(
+              chosenLabel,
+              newPwd,
+              if (hasAccPassword && isActive) currentOrAuthPwd else null,
+            ) { err ->
+              isSavingPassword = false
+              if (err == null) {
+                modifiedSettings = true
+                showConfigurePasswordDialog = false
+                isAddingSlotDialog = false
+                configureError = null
+              } else {
+                configureError = err
+              }
+            }
+          }
+          activeEditSlot != null -> {
+            onUpdateAccountabilityPasswordSlot(
+              activeEditSlot.slotIndex,
+              currentOrAuthPwd,
+              chosenLabel,
+              newPwd.takeIf { it.isNotEmpty() },
+            ) { err ->
+              isSavingPassword = false
+              if (err == null) {
+                modifiedSettings = true
+                showConfigurePasswordDialog = false
+                editingSlot = null
+                configureError = null
+              } else {
+                configureError = err
+              }
+            }
+          }
+          else -> {
+            onSetOrChangeAccountabilityPassword(null, newPwd, chosenLabel) { err ->
+              isSavingPassword = false
+              if (err == null) {
+                modifiedSettings = true
+                showConfigurePasswordDialog = false
+                configureError = null
+              } else {
+                configureError = err
+              }
+            }
           }
         }
       },
     )
   }
 
-  if (showRemovePasswordDialog) {
+  val activeRemovingSlot = removingSlot
+  if (activeRemovingSlot != null) {
     VerifyPasswordDialog(
-      title = "Remove Accountability Password",
+      title = "Remove \"${activeRemovingSlot.label}\"",
       subtitle =
-        "Verify your current Accountability Password (or partner key) to remove it. Removing it turns off App and Schedule Accountability Lock modes until you set a new password.",
+        if (multiEnabled && slots.size > 1) {
+          "Enter the original password that was set up for \"${activeRemovingSlot.label}\" to remove it. Other partner passwords cannot authorize removing this slot."
+        } else {
+          "Enter the original password that was set up for \"${activeRemovingSlot.label}\" to remove it. Removing your last password turns off App and Schedule Accountability Lock modes."
+        },
       confirmLabel = "Remove Password",
       isDestructive = true,
       isAccountabilityPassword = true,
       errorMessage = removeError,
       isVerifying = isRemovingPassword,
-      hasBoundNfc = preferences.hasAccountabilityNfcTag,
-      hasBoundQr = preferences.hasAccountabilityQrCode,
-      onVerifyPartnerToken = onVerifyPartnerToken,
+      hasBoundNfc = false,
+      hasBoundQr = false,
+      onVerifyPartnerToken = null,
       onDismiss = {
-        showRemovePasswordDialog = false
+        removingSlot = null
         removeError = null
       },
       onConfirm = { candidate ->
         isRemovingPassword = true
-        onRemoveAccountabilityPassword(candidate) { err ->
+        onRemoveAccountabilityPasswordSlot(activeRemovingSlot.slotIndex, candidate) { err ->
           isRemovingPassword = false
           if (err == null) {
             modifiedSettings = true
-            showRemovePasswordDialog = false
+            removingSlot = null
             removeError = null
           } else {
             removeError = err
+          }
+        }
+      },
+    )
+  }
+
+  if (showVerifyDisableMultiDialog) {
+    VerifyPasswordDialog(
+      title = "Turn Off Multiple Passwords?",
+      subtitle =
+        "Verify any active Accountability Password (or partner NFC/QR key) to turn off Multi-Password mode. Only \"${preferences.accountabilityPasswordPrimaryLabel}\" will remain active.",
+      confirmLabel = "Turn Off",
+      isDestructive = true,
+      isAccountabilityPassword = true,
+      errorMessage = disableMultiError,
+      isVerifying = isDisablingMulti,
+      hasBoundNfc = preferences.hasAccountabilityNfcTag,
+      hasBoundQr = preferences.hasAccountabilityQrCode,
+      onVerifyPartnerToken = onVerifyPartnerToken,
+      onDismiss = {
+        showVerifyDisableMultiDialog = false
+        disableMultiError = null
+      },
+      onConfirm = { candidate ->
+        isDisablingMulti = true
+        onSetMultiAccountabilityPasswordsEnabled(false, candidate) { err ->
+          isDisablingMulti = false
+          if (err == null) {
+            modifiedSettings = true
+            showVerifyDisableMultiDialog = false
+            disableMultiError = null
+          } else {
+            disableMultiError = err
           }
         }
       },
