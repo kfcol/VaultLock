@@ -482,6 +482,7 @@ fun VaultLockRoot(
   val lifecycleOwner = LocalLifecycleOwner.current
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val expansionState by viewModel.expansionState.collectAsStateWithLifecycle()
+  val activeAccountabilitySession by viewModel.activeAccountabilitySession.collectAsStateWithLifecycle()
   val navController = rememberNavController()
   val navBackStackEntry by navController.currentBackStackEntryAsState()
   val currentDestination = navBackStackEntry?.destination
@@ -615,6 +616,7 @@ fun VaultLockRoot(
           val changingConfigs = (context as? Activity)?.isChangingConfigurations == true
           if (!changingConfigs) {
             isAppUnlockedForSession = false
+            viewModel.clearAccountabilitySession()
             if (!awaitingKeyguardConfirm && isBiometricLockOn) {
               biometricBackgroundedAtMs = SystemClock.elapsedRealtime()
               if (uiState.preferences.appOpenBiometricTimeoutSeconds == 0) {
@@ -1436,6 +1438,7 @@ fun VaultLockRoot(
               onSetLockEventLogLimit = viewModel.expansion::setLockEventLogLimit,
               onVerifyAccountabilityPassword = viewModel::verifyAccountabilityPassword,
               onVerifyAccountabilityToken = viewModel::authorizePartnerToken,
+              onOpenSetup = openSetupScreen,
               scrollTo = backStackEntry.arguments?.getString("scrollTo"),
               onNotifySettingsSaved = viewModel::notifySettingsSaved,
             )
@@ -1477,6 +1480,7 @@ fun VaultLockRoot(
               onSetBlockedPopupCustomization = viewModel.expansion::setBlockedPopupCustomization,
               onSetCardDensityCompact = viewModel.expansion::setCardDensityCompact,
               onShowMessage = showShortMessage,
+              onOpenSetup = openSetupScreen,
               scrollTo = backStackEntry.arguments?.getString("scrollTo"),
               onNotifySettingsSaved = viewModel::notifySettingsSaved,
             )
@@ -1510,7 +1514,7 @@ fun VaultLockRoot(
               AccountabilityPasswordGateScreen(
                 title = "Advanced Settings Locked",
                 subtitle =
-                  "App Accountability Lock is active. Enter your Accountability Password or partner key to view or edit Advanced Settings. It will re-lock as soon as you exit.",
+                  "App Accountability Lock is active. Enter an Accountability Password or partner key to view or edit Advanced Settings. It will re-lock as soon as you exit.",
                 confirmLabel = "Unlock Advanced Settings",
                 showBackButton = true,
                 onBack = { navController.popBackStack() },
@@ -1519,6 +1523,9 @@ fun VaultLockRoot(
                 hasBoundNfc = uiState.preferences.hasAccountabilityNfcTag,
                 hasBoundQr = uiState.preferences.hasAccountabilityQrCode,
                 onVerifyPartnerToken = viewModel::authorizePartnerToken,
+                onVerifyPasswordWithSession = viewModel::verifyAccountabilityPasswordWithSession,
+                onVerifyPartnerTokenWithSession = viewModel::authorizePartnerTokenWithSession,
+                onUnlockedWithSession = { partner -> viewModel.setAccountabilitySession(partner) },
                 testTagPrefix = "advanced_accountability_gate",
               )
             } else {
@@ -1613,7 +1620,7 @@ fun VaultLockRoot(
               AccountabilityPasswordGateScreen(
                 title = "Accountability Lock Settings",
                 subtitle =
-                  "Verify your Accountability Password or partner key to manage password settings, partner NFC/QR keys, lock modes, and cooldowns. This page re-locks immediately when you exit.",
+                  "Verify an Accountability Password or partner key to open Accountability Lock Settings. Admin (Slot 1) has full governance access; standard partners (#2–#5) can manage their own slot & keys.",
                 confirmLabel = "Unlock Settings",
                 showBackButton = true,
                 onBack = { navController.popBackStack() },
@@ -1622,12 +1629,21 @@ fun VaultLockRoot(
                 hasBoundNfc = uiState.preferences.hasAccountabilityNfcTag,
                 hasBoundQr = uiState.preferences.hasAccountabilityQrCode,
                 onVerifyPartnerToken = viewModel::authorizePartnerToken,
+                onVerifyPasswordWithSession = viewModel::verifyAccountabilityPasswordWithSession,
+                onVerifyPartnerTokenWithSession = viewModel::authorizePartnerTokenWithSession,
+                onUnlockedWithSession = { partner -> viewModel.setAccountabilitySession(partner) },
                 testTagPrefix = "accountability_page_gate",
               )
             } else {
               AccountabilityLockScreen(
                 preferences = uiState.preferences,
-                onBack = { navController.popBackStack() },
+                activeSession = activeAccountabilitySession,
+                onBack = {
+                  if (!isAppLockActive) {
+                    viewModel.clearAccountabilitySession()
+                  }
+                  navController.popBackStack()
+                },
                 onSetAccountabilityLockEnabled = viewModel::setAccountabilityLockEnabled,
                 onSetAppAccountabilityLockEnabled = viewModel::setAppAccountabilityLockEnabled,
                 onSetScheduleAccountabilityLockEnabled =
@@ -1644,15 +1660,19 @@ fun VaultLockRoot(
                   viewModel::setMultiAccountabilityPasswordsEnabled,
                 onAddAccountabilityPasswordSlot = viewModel::addAccountabilityPasswordSlot,
                 onUpdateAccountabilityPasswordSlot = viewModel::updateAccountabilityPasswordSlot,
+                onSetSlotEnabled = viewModel::setAccountabilityPasswordSlotEnabled,
                 onRemoveAccountabilityPasswordSlot = viewModel::removeAccountabilityPasswordSlot,
+                onVerifyAdminPassword = viewModel::verifyAdminPassword,
+                onRemoveAdminDeleteAll = viewModel::removeAdminDeleteAllPartners,
+                onRemoveAdminPromotePartner = viewModel::removeAdminPromotePartner,
                 onCheckDuplicateAccountabilityPassword =
                   viewModel::checkDuplicateAccountabilityPassword,
                 hasNfcHardware = uiState.systemStatus.hasNfcHardware,
                 isNfcEnabled = uiState.systemStatus.isNfcEnabled,
-                onBindNfcTag = viewModel.expansion::bindAccountabilityNfcTag,
-                onUnbindNfcTag = viewModel.expansion::unbindAccountabilityNfcTag,
-                onGenerateQrToken = viewModel.expansion::generateAccountabilityQrToken,
-                onRevokeQrToken = viewModel.expansion::revokeAccountabilityQrToken,
+                onBindNfcTagForSlot = viewModel.expansion::bindAccountabilityNfcTagForSlot,
+                onUnbindNfcTagForSlot = viewModel.expansion::unbindAccountabilityNfcTagForSlot,
+                onGenerateQrTokenForSlot = viewModel.expansion::generateAccountabilityQrTokenForSlot,
+                onRevokeQrTokenForSlot = viewModel.expansion::revokeAccountabilityQrTokenForSlot,
                 onVerifyPartnerToken = viewModel::authorizePartnerToken,
                 scrollTo = backStackEntry.arguments?.getString("scrollTo"),
                 onNotifySettingsSaved = viewModel::notifySettingsSaved,
@@ -1713,6 +1733,7 @@ fun VaultLockRoot(
               onOpenSetup = openSetupScreen,
               onSetBlockerEnabled = viewModel::setSettingsPageBlockerEnabled,
               onSetBlockerScope = viewModel::setSettingsPageBlockerScope,
+              onSetReturnToSettings = viewModel::setSettingsPageBlockerReturnToSettings,
               onScanDeviceSettings = {
                 viewModel.expansion.refreshDiscoveredSettingsPages(showFeedback = true)
               },
@@ -1829,7 +1850,7 @@ fun VaultLockRoot(
       AccountabilityPasswordGateScreen(
         title = "Allagí is Locked",
         subtitle =
-          "App Accountability Lock is enabled. Verify your Accountability Password or partner key before using Allagí.",
+          "App Accountability Lock is enabled. Verify an Accountability Password or partner key before using Allagí.",
         badgeText = "APP ACCOUNTABILITY LOCK",
         confirmLabel = "Unlock Allagí",
         showBackButton = false,
@@ -1839,6 +1860,9 @@ fun VaultLockRoot(
         hasBoundNfc = uiState.preferences.hasAccountabilityNfcTag,
         hasBoundQr = uiState.preferences.hasAccountabilityQrCode,
         onVerifyPartnerToken = viewModel::authorizePartnerToken,
+        onVerifyPasswordWithSession = viewModel::verifyAccountabilityPasswordWithSession,
+        onVerifyPartnerTokenWithSession = viewModel::authorizePartnerTokenWithSession,
+        onUnlockedWithSession = { partner -> viewModel.setAccountabilitySession(partner) },
         testTagPrefix = "app_accountability_gate",
       )
     } else if (showBiometricGate) {

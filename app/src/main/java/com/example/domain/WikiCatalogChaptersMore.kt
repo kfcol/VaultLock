@@ -58,13 +58,16 @@ internal fun securityAndReferenceWikiChapters(): List<WikiChapter> =
         listOf(
           WikiSection(
             id = "acc_overview",
-            heading = "App Lock vs. Schedule Lock (Mutually Exclusive)",
+            heading = "App Lock vs. Schedule Lock & Admin Partner Hierarchy",
             body =
-              "Accountability Lock is Allagí's strictest self-control or partner-held protection layer, secured with a one-way salted PBKDF2 password hash stored exclusively on your device. Choose one of two modes:",
+              "Accountability Lock is Allagí's strictest self-control or partner-held protection layer, secured with one-way salted PBKDF2 password hashes (up to 5 named partner slots) stored exclusively on your device. Partner #1 is the Admin Accountability Partner; Partners #2–#5 are Standard Partners. A status bubble at the top of Accountability Settings always shows who is logged in and what permissions they hold.",
             steps =
               listOf(
-                "App Accountability Lock: Locks the entire Allagí app and all of Advanced Settings whenever opened. Ideal when an accountability partner holds the password.",
-                "Schedule Accountability Lock: Protects only schedules you tag (and their linked app lists) anytime—whether currently active or off—so you cannot disable, edit, or delete them without the password. Safe preferences stay accessible while bypassable toggles require the password.",
+                "App Accountability Lock: Locks the entire Allagí app and all of Advanced Settings whenever opened.",
+                "Schedule Accountability Lock: Protects tagged schedules (and their linked app lists) plus bypassable settings anytime.",
+                "Admin Partner (#1): Full control over all Accountability modes, policies, adding new partners, pausing/re-enabling Standard Partners, and deleting any partner's password or NFC/QR keys.",
+                "Standard Partners (#2–#5): Can unlock prompts, turn off protected schedules, edit/pause/delete their own slot, and manage their own NFC/QR keys, while global Accountability settings remain locked (Admin only).",
+                "Removing Admin (#1): Verifies the Admin password and lets you either Delete All Partners & Turn Off Accountability Lock or Promote Partner #2–#5 to Admin (confirmed by the promoted partner's password).",
               ),
             links =
               listOf(
@@ -72,19 +75,19 @@ internal fun securityAndReferenceWikiChapters(): List<WikiChapter> =
                 WikiActionLink("App Lock Mode", WikiDestination.AccountabilityLock("app_lock")),
                 WikiActionLink("Schedule Lock Mode", WikiDestination.AccountabilityLock("schedule_lock")),
               ),
-            warning = "Passwords are one-way hashed and CANNOT be recovered offline by Allagí. Only enable Accountability Mode if you trust your partner to remain reachable and hold the password (or bound NFC/QR key) when you need it.",
+            warning = "Passwords are one-way hashed and CANNOT be recovered offline by Allagí. Only enable Accountability Mode if you trust your Admin/partner to remain reachable and hold the password (or bound NFC/QR key) when you need it.",
           ),
           WikiSection(
             id = "acc_password",
-            heading = "Managing Your Accountability Password & Partner NFC / QR Keys",
+            heading = "Per-Partner Passwords, NFC Chips & QR Keys",
             body =
-              "You can open the Accountability Lock settings page even when the main toggle is OFF to set up, change, or delete your password in advance. Once a password is set, optionally bind a physical NFC chip or printable QR key so a trusted partner (like a parent or spouse) can authorize unlocks without typing the password every time.",
+              "You can open Accountability Lock settings anytime to configure up to 5 named partner slots. Each partner can bind their own physical NFC chip and/or printable QR key right inside their slot card. Binding requires the partner's own password; deleting an NFC/QR key requires either the owner's or Admin's password (NFC/QR keys are delete-only and cannot be disabled). Enabling NFC binding checks that NFC is turned on, and QR key scanning checks Camera permission.",
             steps =
               listOf(
-                "Open Advanced Settings → tap the Accountability Lock card.",
-                "Under Password Setup, enter and confirm at least 4 matching characters—the Save button enables only once both fields match (plus your current password when editing an existing one).",
-                "Under Partner NFC Chip & QR Key, tap a physical NFC tag to bind it or generate & share a Partner QR Key.",
-                "On any Accountability password prompt, tap your partner's bound NFC chip or tap Scan Partner QR Key to unlock.",
+                "Open Advanced Settings → tap the Accountability Lock card and unlock with any partner password, NFC chip, or QR key.",
+                "Check the top Logged-In Role Bubble to see whether you are signed in as ADMIN (#1) or PARTNER (#2–#5).",
+                "Inside each partner card, use Bind NFC Chip or Generate QR Key to attach credentials exclusive to that partner.",
+                "On any Accountability password prompt, tap any active partner's bound NFC chip or tap Scan Partner QR Key to unlock.",
               ),
             links =
               listOf(
@@ -203,7 +206,8 @@ internal fun securityAndReferenceWikiChapters(): List<WikiChapter> =
                 "Notification Muting & DND: Hold incoming alerts silently while locked and automatically re-post them natively once the lock finishes (or sync system DND).",
                 "Short-Form Feeds & Web Filters: Block YouTube Shorts, IG/FB Reels, TikTok, Snapchat Spotlight, popular distracting site presets, custom domains/paths, and keywords directly in browsers and social apps, with full rule editing.",
                 "Automated Context Triggers: Trigger locks on Wi-Fi networks, GPS zones, NFC chips, QR codes, or bedtime charging with any custom lock duration or \"Stay Locked Until Leaving\" mode for Wi-Fi and Geofences.",
-                "Guard Android Settings & Face Unlock Guard: Prevent bypassing permissions or Face Unlocking while a lock runs.",
+                "Settings Page Blocker & Guard Android Settings: Block sensitive Android Settings subpages (such as Multiple Users) with \"Go Back to Settings\" mode ON by default so blocked subpages step back to main Settings instead of closing out to Home.",
+                "Permission-Gated Controls: Enabling any permission-dependent feature (Accessibility, Device Admin, NFC, Camera, Location, Notification Access, DND, or Screen Lock) prompts you with a direct link to grant it first.",
               ),
             links =
               listOf(

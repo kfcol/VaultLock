@@ -56,16 +56,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.AppListEntity
 import com.example.data.ContentFilterRuleEntity
 import com.example.data.ContentFilterRuleType
 import com.example.data.ContentFilterScopeMode
+import com.example.domain.PermissionStatusHelper
 import com.example.service.ContentFilterInspector
 import com.example.ui.ExpansionUiState
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.BackToTopButton
+import com.example.ui.components.PermissionRequirementDialog
+import com.example.ui.components.PermissionRequirementKind
+import com.example.ui.components.PermissionRequirementRequest
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
 import kotlinx.coroutines.launch
@@ -82,6 +87,7 @@ fun ContentFiltersScreen(
   onDeleteRule: (Long) -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
   val rules = expansionState.contentFilterRules
   val feedRules = rules.filter { it.ruleType == ContentFilterRuleType.FEED_BLOCK }
   val webAndKeywordRules = rules.filter { it.ruleType != ContentFilterRuleType.FEED_BLOCK }
@@ -90,6 +96,19 @@ fun ContentFiltersScreen(
   var editingRule by remember { mutableStateOf<ContentFilterRuleEntity?>(null) }
   var addRuleScope by remember { mutableStateOf(ContentFilterScopeMode.DURING_LOCK) }
   var websitePresetScope by remember { mutableStateOf(ContentFilterScopeMode.DURING_LOCK) }
+  var pendingPermissionRequest by remember { mutableStateOf<PermissionRequirementRequest?>(null) }
+
+  fun requireAccessibilityForFilter(featureName: String): Boolean {
+    if (PermissionStatusHelper.isAccessibilityServiceEnabled(context)) return true
+    pendingPermissionRequest =
+      PermissionRequirementRequest(
+        kind = PermissionRequirementKind.ACCESSIBILITY,
+        featureName = featureName,
+        detail =
+          "Allagí's Accessibility Service must be enabled to inspect browser URLs, page keywords, and short-form video feeds.",
+      )
+    return false
+  }
 
   val listState = rememberLazyListState()
   val scope = rememberCoroutineScope()
@@ -270,6 +289,7 @@ fun ContentFiltersScreen(
                 Switch(
                   checked = existing?.enabled == true,
                   onCheckedChange = { checked ->
+                    if (checked && !requireAccessibilityForFilter(displayName)) return@Switch
                     if (existing != null) {
                       onSaveRule(existing.copy(enabled = checked, scopeMode = addRuleScope))
                     } else {
@@ -357,6 +377,9 @@ fun ContentFiltersScreen(
                 FilterChip(
                   selected = active,
                   onClick = {
+                    if (!active && !requireAccessibilityForFilter("Block ${preset.label}")) {
+                      return@FilterChip
+                    }
                     if (existing != null) {
                       onSaveRule(existing.copy(enabled = !active, scopeMode = websitePresetScope))
                     } else {
@@ -451,7 +474,10 @@ fun ContentFiltersScreen(
               editingRule = rule
               showAddRuleDialog = true
             },
-            onToggle = { enabled -> onToggleRule(rule.id, enabled) },
+            onToggle = { enabled ->
+              if (enabled && !requireAccessibilityForFilter(rule.pattern)) return@ContentFilterRuleCard
+              onToggleRule(rule.id, enabled)
+            },
             onDelete = { onDeleteRule(rule.id) },
           )
         }
@@ -476,12 +502,19 @@ fun ContentFiltersScreen(
         editingRule = null
       },
       onSave = { rule ->
+        if (rule.enabled && !requireAccessibilityForFilter(rule.pattern)) return@AddOrEditContentFilterRuleDialog
         showAddRuleDialog = false
         editingRule = null
         onSaveRule(rule)
       },
     )
   }
+
+  PermissionRequirementDialog(
+    request = pendingPermissionRequest,
+    onDismiss = { pendingPermissionRequest = null },
+    onOpenSetup = onOpenSetup,
+  )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

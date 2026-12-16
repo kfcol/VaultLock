@@ -83,6 +83,7 @@ import com.example.data.BlocklistBlockAction
 import com.example.data.NotificationMuteMode
 import com.example.domain.AccountabilityLockPolicy
 import com.example.domain.AlwaysAllowedPackages
+import com.example.domain.PermissionStatusHelper
 import com.example.domain.formatClockHour
 import com.example.domain.resolveIs24Hour
 import com.example.ui.VaultLockUiState
@@ -90,6 +91,9 @@ import com.example.ui.components.AccountabilityLockSettingsCard
 import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.BackToTopButton
 import com.example.ui.components.ConfigurePasswordDialog
+import com.example.ui.components.PermissionRequirementDialog
+import com.example.ui.components.PermissionRequirementKind
+import com.example.ui.components.PermissionRequirementRequest
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
@@ -161,6 +165,7 @@ fun AdvancedSettingsScreen(
   var pendingAccountabilityGate by remember { mutableStateOf<PendingAccountabilityGate?>(null) }
   var accGateError by remember { mutableStateOf<String?>(null) }
   var isAccGateVerifying by remember { mutableStateOf(false) }
+  var pendingPermissionRequest by remember { mutableStateOf<PermissionRequirementRequest?>(null) }
   var modifiedSettings by remember { mutableStateOf(false) }
 
   val prefs = uiState.preferences
@@ -868,6 +873,14 @@ fun AdvancedSettingsScreen(
                     modifiedSettings = true
                     onSetDisableFaceUnlockWhileLocked(false)
                   }
+                } else if (enable && !PermissionStatusHelper.isDeviceAdminActive(context)) {
+                  pendingPermissionRequest =
+                    PermissionRequirementRequest(
+                      kind = PermissionRequirementKind.DEVICE_ADMIN,
+                      featureName = "Disable Face Unlock while locked",
+                      detail =
+                        "Device Admin access is required so Allagí can enforce lockNow() and require your PIN, pattern, or password instead of Face Unlock.",
+                    )
                 } else {
                   modifiedSettings = true
                   onSetDisableFaceUnlockWhileLocked(enable)
@@ -927,6 +940,14 @@ fun AdvancedSettingsScreen(
                     modifiedSettings = true
                     onSetGuardAndroidSettings(false)
                   }
+                } else if (enable && !PermissionStatusHelper.isAccessibilityServiceEnabled(context)) {
+                  pendingPermissionRequest =
+                    PermissionRequirementRequest(
+                      kind = PermissionRequirementKind.ACCESSIBILITY,
+                      featureName = "Guard Android Settings during lock",
+                      detail =
+                        "Allagí's Accessibility Service must be enabled to detect and block Android System Settings during active locks.",
+                    )
                 } else {
                   modifiedSettings = true
                   onSetGuardAndroidSettings(enable)
@@ -1302,8 +1323,32 @@ fun AdvancedSettingsScreen(
                 FilterChip(
                   selected = currentMuteMode == mode,
                   onClick = {
-                    modifiedSettings = true
-                    onSetNotificationMuteMode(mode)
+                    if (
+                      mode == NotificationMuteMode.MUTE_AND_HOLD &&
+                        !PermissionStatusHelper.isNotificationListenerEnabled(context)
+                    ) {
+                      pendingPermissionRequest =
+                        PermissionRequirementRequest(
+                          kind = PermissionRequirementKind.NOTIFICATION_ACCESS,
+                          featureName = "Mute & Hold Notifications",
+                          detail =
+                            "Notification Access is required so Allagí can intercept, silence, and hold incoming notifications until your focus lock ends.",
+                        )
+                    } else if (
+                      mode == NotificationMuteMode.SYSTEM_DND &&
+                        !PermissionStatusHelper.isDndPolicyAccessGranted(context)
+                    ) {
+                      pendingPermissionRequest =
+                        PermissionRequirementRequest(
+                          kind = PermissionRequirementKind.DND_ACCESS,
+                          featureName = "System Do Not Disturb",
+                          detail =
+                            "Do Not Disturb Access is required so Allagí can automatically enable Android Do Not Disturb during active locks.",
+                        )
+                    } else {
+                      modifiedSettings = true
+                      onSetNotificationMuteMode(mode)
+                    }
                   },
                   label = { Text(mode.displayLabel) },
                   colors =
@@ -1566,9 +1611,19 @@ fun AdvancedSettingsScreen(
               subtitle = "Use DevicePolicyManager instead of Accessibility lock action when Admin is enabled.",
               checked = uiState.preferences.preferDeviceAdminLock,
               highlight = isEngineHighlighted,
-              onCheckedChange = {
-                modifiedSettings = true
-                onSetPreferDeviceAdminLock(it)
+              onCheckedChange = { enabled ->
+                if (enabled && !PermissionStatusHelper.isDeviceAdminActive(context)) {
+                  pendingPermissionRequest =
+                    PermissionRequirementRequest(
+                      kind = PermissionRequirementKind.DEVICE_ADMIN,
+                      featureName = "Prefer Device Admin lockNow()",
+                      detail =
+                        "Device Admin access must be enabled before Allagí can enforce screen locks via DevicePolicyManager.lockNow().",
+                    )
+                } else {
+                  modifiedSettings = true
+                  onSetPreferDeviceAdminLock(enabled)
+                }
               },
             )
 
@@ -2156,6 +2211,12 @@ fun AdvancedSettingsScreen(
       },
     )
   }
+
+  PermissionRequirementDialog(
+    request = pendingPermissionRequest,
+    onDismiss = { pendingPermissionRequest = null },
+    onOpenSetup = onOpenSetup,
+  )
 }
 
 private data class PendingAccountabilityGate(

@@ -142,6 +142,10 @@ object BackupManager {
         put("externalAutomationEnabled", data.preferences.externalAutomationEnabled)
         put("settingsPageBlockerEnabled", data.preferences.settingsPageBlockerEnabled)
         put("settingsPageBlockerScope", data.preferences.settingsPageBlockerScope.storageKey)
+        put(
+          "settingsPageBlockerReturnToSettings",
+          data.preferences.settingsPageBlockerReturnToSettings,
+        )
         // Intentionally never export externalAutomationSecret or accountability lock settings / hashes / NFC / QR secrets.
       }
     root.put("preferences", prefsObj)
@@ -438,6 +442,8 @@ object BackupManager {
               prefsObj.optString("settingsPageBlockerScope")
             } else null
           ),
+        settingsPageBlockerReturnToSettings =
+          prefsObj.optBoolean("settingsPageBlockerReturnToSettings", true),
       )
 
     val appListsArr = root.optJSONArray("appLists") ?: JSONArray()

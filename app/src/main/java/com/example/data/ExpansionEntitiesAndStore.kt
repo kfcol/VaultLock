@@ -2,7 +2,9 @@ package com.example.data
 
 import android.content.Context
 import com.example.domain.AccountabilityPasswordHelper
+import com.example.domain.AccountabilitySessionPartner
 import com.example.domain.BlockedSettingsPageRule
+import com.example.domain.MAX_ACCOUNTABILITY_PASSWORDS
 import com.example.domain.QrCodeCodec
 import com.example.domain.SettingsPageBlockerCatalog
 import com.example.domain.SettingsPageCategory
@@ -114,6 +116,10 @@ class ExpansionStore(
   private val appContext = context.applicationContext
   private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
   private val lock = Any()
+
+  init {
+    migrateLegacyNfcQrToSlot1Locked()
+  }
 
   private val _contentFilterRulesFlow = MutableStateFlow(loadContentFiltersLocked())
   val contentFilterRulesFlow: StateFlow<List<ContentFilterRuleEntity>> =
@@ -601,109 +607,308 @@ class ExpansionStore(
     }
   }
 
-  // --- Partner Accountability NFC & QR Binding (#15) ---
+  // --- Partner Accountability NFC & QR Binding (Per-Partner Slots 1..5) ---
 
-  suspend fun bindAccountabilityNfcTag(uidHex: String) {
+  private fun nfcSaltKey(slotIndex: Int) = "${KEY_PARTNER_NFC_SALT_PREFIX}$slotIndex"
+
+  private fun nfcHashKey(slotIndex: Int) = "${KEY_PARTNER_NFC_HASH_PREFIX}$slotIndex"
+
+  private fun qrSaltKey(slotIndex: Int) = "${KEY_PARTNER_QR_SALT_PREFIX}$slotIndex"
+
+  private fun qrHashKey(slotIndex: Int) = "${KEY_PARTNER_QR_HASH_PREFIX}$slotIndex"
+
+  private fun migrateLegacyNfcQrToSlot1Locked() {
+    synchronized(lock) {
+      val editor = prefs.edit()
+      var changed = false
+      val legNfcSalt = prefs.getString(KEY_PARTNER_NFC_SALT, "").orEmpty()
+      val legNfcHash = prefs.getString(KEY_PARTNER_NFC_HASH, "").orEmpty()
+      if (legNfcSalt.isNotBlank() && legNfcHash.isNotBlank() &&
+        prefs.getString(nfcSaltKey(1), "").isNullOrBlank()
+      ) {
+        editor.putString(nfcSaltKey(1), legNfcSalt)
+        editor.putString(nfcHashKey(1), legNfcHash)
+        changed = true
+      }
+      val legQrSalt = prefs.getString(KEY_PARTNER_QR_SALT, "").orEmpty()
+      val legQrHash = prefs.getString(KEY_PARTNER_QR_HASH, "").orEmpty()
+      if (legQrSalt.isNotBlank() && legQrHash.isNotBlank() &&
+        prefs.getString(qrSaltKey(1), "").isNullOrBlank()
+      ) {
+        editor.putString(qrSaltKey(1), legQrSalt)
+        editor.putString(qrHashKey(1), legQrHash)
+        changed = true
+      }
+      if (changed) editor.apply()
+    }
+  }
+
+  fun getNfcSlotSet(): Set<Int> =
+    synchronized(lock) {
+      (1..MAX_ACCOUNTABILITY_PASSWORDS)
+        .filter { slot ->
+          !prefs.getString(nfcSaltKey(slot), "").isNullOrBlank() &&
+            !prefs.getString(nfcHashKey(slot), "").isNullOrBlank()
+        }
+        .toSet()
+    }
+
+  fun getQrSlotSet(): Set<Int> =
+    synchronized(lock) {
+      (1..MAX_ACCOUNTABILITY_PASSWORDS)
+        .filter { slot ->
+          !prefs.getString(qrSaltKey(slot), "").isNullOrBlank() &&
+            !prefs.getString(qrHashKey(slot), "").isNullOrBlank()
+        }
+        .toSet()
+    }
+
+  suspend fun syncSlotCredentialFlagsToPrefs() {
+    prefsRepo.setAccountabilityNfcSlots(getNfcSlotSet())
+    prefsRepo.setAccountabilityQrSlots(getQrSlotSet())
+  }
+
+  suspend fun bindAccountabilityNfcTag(uidHex: String) =
+    bindAccountabilityNfcTagForSlot(slotIndex = 1, slotLabel = "Primary", uidHex = uidHex)
+
+  suspend fun bindAccountabilityNfcTagForSlot(
+    slotIndex: Int,
+    slotLabel: String,
+    uidHex: String,
+  ) {
+    val cleanSlot = slotIndex.coerceIn(1, MAX_ACCOUNTABILITY_PASSWORDS)
     val cleanUid = uidHex.trim().uppercase()
     require(cleanUid.isNotEmpty()) { "Invalid NFC UID." }
     val (salt, hash) =
       withContext(Dispatchers.Default) { AccountabilityPasswordHelper.hashPassword(cleanUid) }
     synchronized(lock) {
       prefs.edit()
-        .putString(KEY_PARTNER_NFC_SALT, salt)
-        .putString(KEY_PARTNER_NFC_HASH, hash)
+        .putString(nfcSaltKey(cleanSlot), salt)
+        .putString(nfcHashKey(cleanSlot), hash)
+        .apply {
+          if (cleanSlot == 1) {
+            putString(KEY_PARTNER_NFC_SALT, salt)
+            putString(KEY_PARTNER_NFC_HASH, hash)
+          }
+        }
         .apply()
     }
-    prefsRepo.setHasAccountabilityNfcTag(true)
+    prefsRepo.setAccountabilityNfcSlots(getNfcSlotSet())
     recordSecurityAuditEvent(
       severity = SecurityAuditSeverity.INFO,
-      summary = "Partner NFC key bound",
-      detail = "An NFC chip was bound to your Accountability Lock.",
+      summary = "Partner NFC key bound ($slotLabel)",
+      detail = "An NFC chip was bound to partner slot #$cleanSlot ($slotLabel).",
     )
   }
 
-  suspend fun unbindAccountabilityNfcTag() {
+  suspend fun unbindAccountabilityNfcTag() =
+    unbindAccountabilityNfcTagForSlot(slotIndex = 1, slotLabel = "Primary")
+
+  suspend fun unbindAccountabilityNfcTagForSlot(
+    slotIndex: Int,
+    slotLabel: String,
+  ) {
+    val cleanSlot = slotIndex.coerceIn(1, MAX_ACCOUNTABILITY_PASSWORDS)
     synchronized(lock) {
       prefs.edit()
-        .remove(KEY_PARTNER_NFC_SALT)
-        .remove(KEY_PARTNER_NFC_HASH)
+        .remove(nfcSaltKey(cleanSlot))
+        .remove(nfcHashKey(cleanSlot))
+        .apply {
+          if (cleanSlot == 1) {
+            remove(KEY_PARTNER_NFC_SALT)
+            remove(KEY_PARTNER_NFC_HASH)
+          }
+        }
         .apply()
     }
-    prefsRepo.setHasAccountabilityNfcTag(false)
+    prefsRepo.setAccountabilityNfcSlots(getNfcSlotSet())
     recordSecurityAuditEvent(
       severity = SecurityAuditSeverity.INFO,
-      summary = "Partner NFC key unbound",
-      detail = "The bound NFC chip was removed from Accountability Lock.",
+      summary = "Partner NFC key deleted ($slotLabel)",
+      detail = "The bound NFC chip was deleted from partner slot #$cleanSlot ($slotLabel).",
     )
   }
 
-  suspend fun generateAccountabilityQrToken(): String {
+  suspend fun generateAccountabilityQrToken(): String =
+    generateAccountabilityQrTokenForSlot(slotIndex = 1, slotLabel = "Primary")
+
+  suspend fun generateAccountabilityQrTokenForSlot(
+    slotIndex: Int,
+    slotLabel: String,
+  ): String {
+    val cleanSlot = slotIndex.coerceIn(1, MAX_ACCOUNTABILITY_PASSWORDS)
     val rawToken = QrCodeCodec.generateTriggerKey("acc")
     val (salt, hash) =
       withContext(Dispatchers.Default) { AccountabilityPasswordHelper.hashPassword(rawToken) }
     synchronized(lock) {
       prefs.edit()
-        .putString(KEY_PARTNER_QR_SALT, salt)
-        .putString(KEY_PARTNER_QR_HASH, hash)
+        .putString(qrSaltKey(cleanSlot), salt)
+        .putString(qrHashKey(cleanSlot), hash)
+        .apply {
+          if (cleanSlot == 1) {
+            putString(KEY_PARTNER_QR_SALT, salt)
+            putString(KEY_PARTNER_QR_HASH, hash)
+          }
+        }
         .apply()
     }
-    prefsRepo.setHasAccountabilityQrCode(true)
+    prefsRepo.setAccountabilityQrSlots(getQrSlotSet())
     recordSecurityAuditEvent(
       severity = SecurityAuditSeverity.INFO,
-      summary = "Partner QR key generated",
-      detail = "A new partner QR key was generated and hashed locally.",
+      summary = "Partner QR key generated ($slotLabel)",
+      detail = "A partner QR key was generated and hashed locally for slot #$cleanSlot ($slotLabel).",
     )
     return rawToken
   }
 
-  suspend fun revokeAccountabilityQrToken() {
+  suspend fun revokeAccountabilityQrToken() =
+    revokeAccountabilityQrTokenForSlot(slotIndex = 1, slotLabel = "Primary")
+
+  suspend fun revokeAccountabilityQrTokenForSlot(
+    slotIndex: Int,
+    slotLabel: String,
+  ) {
+    val cleanSlot = slotIndex.coerceIn(1, MAX_ACCOUNTABILITY_PASSWORDS)
     synchronized(lock) {
       prefs.edit()
-        .remove(KEY_PARTNER_QR_SALT)
-        .remove(KEY_PARTNER_QR_HASH)
+        .remove(qrSaltKey(cleanSlot))
+        .remove(qrHashKey(cleanSlot))
+        .apply {
+          if (cleanSlot == 1) {
+            remove(KEY_PARTNER_QR_SALT)
+            remove(KEY_PARTNER_QR_HASH)
+          }
+        }
         .apply()
     }
-    prefsRepo.setHasAccountabilityQrCode(false)
+    prefsRepo.setAccountabilityQrSlots(getQrSlotSet())
     recordSecurityAuditEvent(
       severity = SecurityAuditSeverity.INFO,
-      summary = "Partner QR key revoked",
-      detail = "The active partner QR key was revoked.",
+      summary = "Partner QR key deleted ($slotLabel)",
+      detail = "The partner QR key was deleted from slot #$cleanSlot ($slotLabel).",
     )
+  }
+
+  suspend fun promoteSlotCredentialsToAdmin(fromSlotIndex: Int) {
+    val cleanFrom = fromSlotIndex.coerceIn(2, MAX_ACCOUNTABILITY_PASSWORDS)
+    synchronized(lock) {
+      val nfcSalt = prefs.getString(nfcSaltKey(cleanFrom), "").orEmpty()
+      val nfcHash = prefs.getString(nfcHashKey(cleanFrom), "").orEmpty()
+      val qrSalt = prefs.getString(qrSaltKey(cleanFrom), "").orEmpty()
+      val qrHash = prefs.getString(qrHashKey(cleanFrom), "").orEmpty()
+      prefs.edit().apply {
+        remove(nfcSaltKey(cleanFrom))
+        remove(nfcHashKey(cleanFrom))
+        remove(qrSaltKey(cleanFrom))
+        remove(qrHashKey(cleanFrom))
+        if (nfcSalt.isNotBlank() && nfcHash.isNotBlank()) {
+          putString(nfcSaltKey(1), nfcSalt)
+          putString(nfcHashKey(1), nfcHash)
+          putString(KEY_PARTNER_NFC_SALT, nfcSalt)
+          putString(KEY_PARTNER_NFC_HASH, nfcHash)
+        } else {
+          remove(nfcSaltKey(1))
+          remove(nfcHashKey(1))
+          remove(KEY_PARTNER_NFC_SALT)
+          remove(KEY_PARTNER_NFC_HASH)
+        }
+        if (qrSalt.isNotBlank() && qrHash.isNotBlank()) {
+          putString(qrSaltKey(1), qrSalt)
+          putString(qrHashKey(1), qrHash)
+          putString(KEY_PARTNER_QR_SALT, qrSalt)
+          putString(KEY_PARTNER_QR_HASH, qrHash)
+        } else {
+          remove(qrSaltKey(1))
+          remove(qrHashKey(1))
+          remove(KEY_PARTNER_QR_SALT)
+          remove(KEY_PARTNER_QR_HASH)
+        }
+      }.apply()
+    }
+    syncSlotCredentialFlagsToPrefs()
+  }
+
+  suspend fun clearSlotCredentials(slotIndex: Int) {
+    val cleanSlot = slotIndex.coerceIn(1, MAX_ACCOUNTABILITY_PASSWORDS)
+    synchronized(lock) {
+      prefs.edit().apply {
+        remove(nfcSaltKey(cleanSlot))
+        remove(nfcHashKey(cleanSlot))
+        remove(qrSaltKey(cleanSlot))
+        remove(qrHashKey(cleanSlot))
+        if (cleanSlot == 1) {
+          remove(KEY_PARTNER_NFC_SALT)
+          remove(KEY_PARTNER_NFC_HASH)
+          remove(KEY_PARTNER_QR_SALT)
+          remove(KEY_PARTNER_QR_HASH)
+        }
+      }.apply()
+    }
+    syncSlotCredentialFlagsToPrefs()
+  }
+
+  suspend fun clearAllSlotAccountabilityCredentials() {
+    synchronized(lock) {
+      prefs.edit().apply {
+        for (slot in 1..MAX_ACCOUNTABILITY_PASSWORDS) {
+          remove(nfcSaltKey(slot))
+          remove(nfcHashKey(slot))
+          remove(qrSaltKey(slot))
+          remove(qrHashKey(slot))
+        }
+        remove(KEY_PARTNER_NFC_SALT)
+        remove(KEY_PARTNER_NFC_HASH)
+        remove(KEY_PARTNER_QR_SALT)
+        remove(KEY_PARTNER_QR_HASH)
+      }.apply()
+    }
+    syncSlotCredentialFlagsToPrefs()
   }
 
   suspend fun verifyAccountabilityNfcOrQrWithCooldown(
     token: String,
     isNfc: Boolean,
     nowMillis: Long = System.currentTimeMillis(),
-  ): String? {
-    val (salt, hash) =
+  ): String? = verifyAccountabilityNfcOrQrWithSlotCooldown(token, isNfc, nowMillis).first
+
+  suspend fun verifyAccountabilityNfcOrQrWithSlotCooldown(
+    token: String,
+    isNfc: Boolean,
+    nowMillis: Long = System.currentTimeMillis(),
+  ): Pair<String?, AccountabilitySessionPartner?> {
+    val slotHashes =
       synchronized(lock) {
-        if (isNfc) {
-          prefs.getString(KEY_PARTNER_NFC_SALT, "").orEmpty() to
-            prefs.getString(KEY_PARTNER_NFC_HASH, "").orEmpty()
-        } else {
-          prefs.getString(KEY_PARTNER_QR_SALT, "").orEmpty() to
-            prefs.getString(KEY_PARTNER_QR_HASH, "").orEmpty()
+        buildMap {
+          for (slot in 1..MAX_ACCOUNTABILITY_PASSWORDS) {
+            val s =
+              if (isNfc) prefs.getString(nfcSaltKey(slot), "").orEmpty()
+              else prefs.getString(qrSaltKey(slot), "").orEmpty()
+            val h =
+              if (isNfc) prefs.getString(nfcHashKey(slot), "").orEmpty()
+              else prefs.getString(qrHashKey(slot), "").orEmpty()
+            if (s.isNotBlank() && h.isNotBlank()) {
+              put(slot, s to h)
+            }
+          }
         }
       }
     val candidate = if (isNfc) token.trim().uppercase() else token.trim()
-    val result =
-      prefsRepo.verifyPartnerTokenHashWithCooldown(
+    val (err, matchedPartner) =
+      prefsRepo.verifyPartnerTokenHashesWithSlotCooldown(
         candidate = candidate,
-        salt = salt,
-        hash = hash,
+        slotHashes = slotHashes,
         isNfc = isNfc,
         nowMillis = nowMillis,
       )
-    if (result != null) {
+    if (err != null) {
       recordSecurityAuditEvent(
         severity = SecurityAuditSeverity.WARNING,
         summary = if (isNfc) "Failed partner NFC key scan" else "Failed partner QR key scan",
-        detail = result,
+        detail = err,
         occurredAtMillis = nowMillis,
       )
     }
-    return result
+    return err to matchedPartner
   }
 
   // --- Clock manipulation tamper helper (#29) ---
@@ -1005,6 +1210,10 @@ class ExpansionStore(
     private const val KEY_PARTNER_NFC_HASH = "partner_nfc_hash"
     private const val KEY_PARTNER_QR_SALT = "partner_qr_salt"
     private const val KEY_PARTNER_QR_HASH = "partner_qr_hash"
+    private const val KEY_PARTNER_NFC_SALT_PREFIX = "partner_nfc_salt_slot_"
+    private const val KEY_PARTNER_NFC_HASH_PREFIX = "partner_nfc_hash_slot_"
+    private const val KEY_PARTNER_QR_SALT_PREFIX = "partner_qr_salt_slot_"
+    private const val KEY_PARTNER_QR_HASH_PREFIX = "partner_qr_hash_slot_"
     private const val KEY_LAST_OBSERVED_WALL_MS = "last_observed_wall_ms"
     private const val KEY_ACTIVE_TRIGGER_LOCK_ID = "active_trigger_lock_id"
     private const val KEY_ACTIVE_TRIGGER_UNTIL_EXIT_LABEL = "active_trigger_until_exit_label"

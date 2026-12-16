@@ -14,13 +14,31 @@ data class AccountabilityPasswordRecord(
   val salt: String,
   val hash: String,
   val updatedAtMillis: Long = System.currentTimeMillis(),
-)
+  val enabled: Boolean = true,
+  val disabledByAdmin: Boolean = false,
+) {
+  val isAdmin: Boolean
+    get() = slotIndex == 1
+}
 
 data class AccountabilityPasswordSlotSummary(
   val slotIndex: Int,
   val label: String,
   val isSet: Boolean,
   val updatedAtMillis: Long = 0L,
+  val enabled: Boolean = true,
+  val disabledByAdmin: Boolean = false,
+  val hasNfc: Boolean = false,
+  val hasQr: Boolean = false,
+) {
+  val isAdmin: Boolean
+    get() = slotIndex == 1
+}
+
+data class AccountabilitySessionPartner(
+  val slotIndex: Int,
+  val label: String,
+  val isAdmin: Boolean = slotIndex == 1,
 )
 
 /**

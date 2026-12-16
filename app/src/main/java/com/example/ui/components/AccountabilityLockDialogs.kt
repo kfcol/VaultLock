@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Nfc
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SupervisorAccount
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
@@ -41,6 +42,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,13 +65,15 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.domain.AccountabilityPasswordSlotSummary
+import com.example.domain.AccountabilitySessionPartner
 import com.example.domain.AccountabilityTokenCoordinator
 
 /**
  * Full-screen Accountability Password gate used for:
  * - App Accountability Lock (when opening Allagí)
  * - Advanced Settings screen (re-locks on exit)
- * - Device Setup screen (re-locks on exit)
+ * - Device Setup / Accountability Lock screen (re-locks on exit)
  */
 @Composable
 fun AccountabilityPasswordGateScreen(
@@ -83,6 +88,13 @@ fun AccountabilityPasswordGateScreen(
   hasBoundNfc: Boolean = false,
   hasBoundQr: Boolean = false,
   onVerifyPartnerToken: ((String, Boolean, (String?, String?) -> Unit) -> Unit)? = null,
+  onVerifyPasswordWithSession:
+    ((candidate: String, onResult: (String?, AccountabilitySessionPartner?) -> Unit) -> Unit)? =
+    null,
+  onVerifyPartnerTokenWithSession:
+    ((String, Boolean, (String?, String?, AccountabilitySessionPartner?) -> Unit) -> Unit)? =
+    null,
+  onUnlockedWithSession: ((AccountabilitySessionPartner?) -> Unit)? = null,
   testTagPrefix: String = "accountability_gate",
   modifier: Modifier = Modifier,
 ) {
@@ -92,7 +104,9 @@ fun AccountabilityPasswordGateScreen(
   var isVerifying by remember { mutableStateOf(false) }
   var showQrScanner by remember { mutableStateOf(false) }
 
-  val partnerAuthEnabled = onVerifyPartnerToken != null && (hasBoundNfc || hasBoundQr)
+  val partnerAuthEnabled =
+    (onVerifyPartnerToken != null || onVerifyPartnerTokenWithSession != null) &&
+      (hasBoundNfc || hasBoundQr)
 
   if (partnerAuthEnabled && hasBoundNfc) {
     DisposableEffect(Unit) {
@@ -104,13 +118,27 @@ fun AccountabilityPasswordGateScreen(
         if (!isVerifying) {
           isVerifying = true
           errorMessage = null
-          onVerifyPartnerToken?.invoke(uid, true) { err, _ ->
-            isVerifying = false
-            if (err == null) {
-              password = ""
-              onUnlocked()
-            } else {
-              errorMessage = err
+          if (onVerifyPartnerTokenWithSession != null) {
+            onVerifyPartnerTokenWithSession.invoke(uid, true) { err, _, partner ->
+              isVerifying = false
+              if (err == null) {
+                password = ""
+                onUnlockedWithSession?.invoke(partner)
+                onUnlocked()
+              } else {
+                errorMessage = err
+              }
+            }
+          } else {
+            onVerifyPartnerToken?.invoke(uid, true) { err, _ ->
+              isVerifying = false
+              if (err == null) {
+                password = ""
+                onUnlockedWithSession?.invoke(null)
+                onUnlocked()
+              } else {
+                errorMessage = err
+              }
             }
           }
         }
@@ -126,13 +154,27 @@ fun AccountabilityPasswordGateScreen(
     if (!isVerifying && password.isNotEmpty()) {
       isVerifying = true
       errorMessage = null
-      onVerifyPassword(password) { err ->
-        isVerifying = false
-        if (err == null) {
-          password = ""
-          onUnlocked()
-        } else {
-          errorMessage = err
+      if (onVerifyPasswordWithSession != null) {
+        onVerifyPasswordWithSession.invoke(password) { err, partner ->
+          isVerifying = false
+          if (err == null) {
+            password = ""
+            onUnlockedWithSession?.invoke(partner)
+            onUnlocked()
+          } else {
+            errorMessage = err
+          }
+        }
+      } else {
+        onVerifyPassword(password) { err ->
+          isVerifying = false
+          if (err == null) {
+            password = ""
+            onUnlockedWithSession?.invoke(null)
+            onUnlocked()
+          } else {
+            errorMessage = err
+          }
         }
       }
     }
@@ -322,7 +364,7 @@ fun AccountabilityPasswordGateScreen(
     }
   }
 
-  if (showQrScanner && onVerifyPartnerToken != null) {
+  if (showQrScanner && (onVerifyPartnerToken != null || onVerifyPartnerTokenWithSession != null)) {
     QrScannerDialog(
       title = "Scan Partner QR Key",
       subtitle = "Scan or pick your accountability partner's QR key to unlock.",
@@ -331,13 +373,27 @@ fun AccountabilityPasswordGateScreen(
         showQrScanner = false
         isVerifying = true
         errorMessage = null
-        onVerifyPartnerToken(raw, false) { err, _ ->
-          isVerifying = false
-          if (err == null) {
-            password = ""
-            onUnlocked()
-          } else {
-            errorMessage = err
+        if (onVerifyPartnerTokenWithSession != null) {
+          onVerifyPartnerTokenWithSession.invoke(raw, false) { err, _, partner ->
+            isVerifying = false
+            if (err == null) {
+              password = ""
+              onUnlockedWithSession?.invoke(partner)
+              onUnlocked()
+            } else {
+              errorMessage = err
+            }
+          }
+        } else {
+          onVerifyPartnerToken?.invoke(raw, false) { err, _ ->
+            isVerifying = false
+            if (err == null) {
+              password = ""
+              onUnlockedWithSession?.invoke(null)
+              onUnlocked()
+            } else {
+              errorMessage = err
+            }
           }
         }
       },
@@ -562,7 +618,7 @@ fun ConfigureAccountabilityPasswordDialog(
         localError = "Enter the original password set up for \"$cleanLabel\"."
       }
       isAddingSlot && requiresAuthorizingPassword && currentPassword.isEmpty() -> {
-        localError = "Enter an active Accountability Password to authorize adding a partner."
+        localError = "Enter the Admin (Slot 1) Accountability Password to add a partner."
       }
       !isRenameOnly && newPassword.length < 4 -> {
         localError = "Accountability password must be at least 4 characters."
@@ -599,9 +655,9 @@ fun ConfigureAccountabilityPasswordDialog(
       Text(
         text =
           when {
-            isAddingSlot -> "Add Partner Password ($slotNumberForDisplay/$maxSlots)"
+            isAddingSlot -> "Add Partner ($slotNumberForDisplay/$maxSlots)"
             isEditingExisting -> "Edit \"${initialLabel.ifBlank { "Password" }}\""
-            else -> "Set Accountability Password"
+            else -> "Set Admin Accountability Password"
           },
         style = MaterialTheme.typography.titleLarge,
       )
@@ -615,11 +671,11 @@ fun ConfigureAccountabilityPasswordDialog(
           text =
             when {
               isAddingSlot ->
-                "Give this partner password a clear name and unique password. All active accountability passwords work interchangeably for locks, and editing or removing this slot later will require its own original password."
+                "Give this standard partner a clear name and unique password. Standard partners can manage their own password, NFC/QR keys, and turn off schedules."
               isEditingExisting ->
-                "Editing or deleting this password strictly requires the original password that was set up for this slot."
+                "Editing this password strictly requires the original password that was set up for this slot."
               else ->
-                "Give this password a name so you know whose it is. Stored as a one-way salted PBKDF2 hash — never saved in plain text or exported in backups."
+                "The first partner you add is the Admin Accountability Partner (full governance control). Stored locally as a one-way salted PBKDF2 hash — never exported in backups."
             },
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -647,7 +703,7 @@ fun ConfigureAccountabilityPasswordDialog(
             },
             label = {
               Text(
-                if (isAddingSlot) "Authorize With Any Active Password"
+                if (isAddingSlot) "Admin (Slot 1) Accountability Password"
                 else "Original Password for \"${initialLabel.ifBlank { "This Slot" }}\""
               )
             },
@@ -784,12 +840,14 @@ fun AccountabilityFeaturesHelpDialog(
   val items =
     remember {
       listOf(
+        "Admin & Partner Roles" to
+          "The first partner added (Slot 1) is the Admin and controls Accountability settings, pausing/deleting partners, and deleting other partners' NFC/QR keys. Standard partners (#2–#5) can manage their own password/NFC/QR and disable schedules.",
         "App Lock" to
           "Locks the entire Allagí app and all Advanced Settings behind your Accountability Password.",
         "Schedule Lock" to
           "Protects only the schedules you tag (plus their linked lists and bypassable toggles), leaving safe settings open.",
-        "Separate Password" to
-          "Independent from your regular Deactivation Password, which you can optionally pause or override.",
+        "Per-Partner NFC & QR Keys" to
+          "Each partner slot (1–5) can bind its own NFC chip and printable QR key using its own password. NFC/QR keys cannot be disabled—only deleted by the owner or Admin.",
         "Repeating Cooldowns" to
           "Slows wrong guesses using presets or custom typed delays (up to 24h) that repeat at your cap instead of growing forever.",
         "Clean Backups" to
@@ -814,7 +872,7 @@ fun AccountabilityFeaturesHelpDialog(
       ) {
         Text(
           text =
-            "Designed for a separate password (such as one kept by a friend or partner) when you want stricter locks. Choose one mode at a time:",
+            "Designed for separate partner credentials when you want stricter locks. Choose one mode at a time:",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -845,4 +903,271 @@ fun AccountabilityFeaturesHelpDialog(
     },
   )
 }
+
+/**
+ * 2-choice dialog shown after the Admin Accountability Partner verifies their password to delete
+ * Slot 1 while other partners (Slots 2..5) still exist:
+ * 1) Delete ALL partners + NFC/QR keys and turn off Accountability Lock.
+ * 2) Promote one of Slots 2..5 to Admin (confirmed by that partner's own password).
+ */
+@Composable
+fun AdminRemoveDecisionDialog(
+  adminLabel: String,
+  otherSlots: List<AccountabilityPasswordSlotSummary>,
+  externalError: String?,
+  isBusy: Boolean,
+  onDismiss: () -> Unit,
+  onDeleteAllPartners: () -> Unit,
+  onPromotePartner: (targetSlotIndex: Int, targetPartnerPassword: String) -> Unit,
+) {
+  var promoteMode by remember { mutableStateOf(false) }
+  var selectedSlotIndex by remember(otherSlots) {
+    mutableIntStateOf(otherSlots.firstOrNull()?.slotIndex ?: 2)
+  }
+  var targetPassword by remember { mutableStateOf("") }
+  var showTargetPassword by remember { mutableStateOf(false) }
+  var localError by remember { mutableStateOf<String?>(null) }
+
+  val selectedSlot = otherSlots.firstOrNull { it.slotIndex == selectedSlotIndex } ?: otherSlots.firstOrNull()
+  val displayedError = externalError ?: localError
+
+  AlertDialog(
+    onDismissRequest = { if (!isBusy) onDismiss() },
+    icon = {
+      Icon(
+        imageVector = Icons.Filled.SupervisorAccount,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.error,
+      )
+    },
+    title = { Text("Remove Admin \"$adminLabel\"") },
+    text = {
+      Column(
+        modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Text(
+          text =
+            "Other accountability partners are still configured. Choose how to handle Admin access:",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        // Choice 1: Delete all & turn off
+        Surface(
+          onClick = {
+            if (!isBusy) {
+              promoteMode = false
+              localError = null
+            }
+          },
+          shape = RoundedCornerShape(12.dp),
+          color =
+            if (!promoteMode) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+            else MaterialTheme.colorScheme.surfaceContainerLow,
+          border =
+            BorderStroke(
+              if (!promoteMode) 1.5.dp else 1.dp,
+              if (!promoteMode) MaterialTheme.colorScheme.error
+              else MaterialTheme.colorScheme.outlineVariant,
+            ),
+          modifier = Modifier.fillMaxWidth().testTag("admin_remove_choice_delete_all"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            RadioButton(selected = !promoteMode, onClick = null)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(
+                text = "Delete all partners & turn off Accountability Lock",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.error,
+              )
+              Text(
+                text =
+                  "Deletes all ${otherSlots.size + 1} partner passwords, removes all bound NFC/QR keys, and disables Accountability Lock.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        }
+
+        // Choice 2: Promote partner to Admin
+        Surface(
+          onClick = {
+            if (!isBusy) {
+              promoteMode = true
+              localError = null
+            }
+          },
+          shape = RoundedCornerShape(12.dp),
+          color =
+            if (promoteMode) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            else MaterialTheme.colorScheme.surfaceContainerLow,
+          border =
+            BorderStroke(
+              if (promoteMode) 1.5.dp else 1.dp,
+              if (promoteMode) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant,
+            ),
+          modifier = Modifier.fillMaxWidth().testTag("admin_remove_choice_promote"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            RadioButton(selected = promoteMode, onClick = null)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(
+                text = "Promote another partner to Admin",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text =
+                  "Removes \"$adminLabel\" and makes the chosen partner the new Admin (requires their own password to confirm).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        }
+
+        if (promoteMode && selectedSlot != null) {
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+              text = "Select new Admin partner",
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            otherSlots.forEach { candidate ->
+              val isChosen = candidate.slotIndex == selectedSlot.slotIndex
+              Surface(
+                onClick = {
+                  if (!isBusy) {
+                    selectedSlotIndex = candidate.slotIndex
+                    targetPassword = ""
+                    localError = null
+                  }
+                },
+                shape = RoundedCornerShape(10.dp),
+                color =
+                  if (isChosen) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                  else MaterialTheme.colorScheme.surfaceContainer,
+                border =
+                  BorderStroke(
+                    1.dp,
+                    if (isChosen) MaterialTheme.colorScheme.secondary
+                    else MaterialTheme.colorScheme.outlineVariant,
+                  ),
+                modifier =
+                  Modifier.fillMaxWidth().testTag("admin_promote_pick_slot_${candidate.slotIndex}"),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  RadioButton(selected = isChosen, onClick = null)
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = "${candidate.label} (#${candidate.slotIndex})",
+                      style = MaterialTheme.typography.bodyMedium,
+                      fontWeight = FontWeight.Medium,
+                    )
+                    if (!candidate.enabled) {
+                      Text(
+                        text =
+                          if (candidate.disabledByAdmin) "Currently disabled by Admin (promoting will re-enable)"
+                          else "Currently paused (promoting will re-enable)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
+                  }
+                }
+              }
+            }
+
+            OutlinedTextField(
+              value = targetPassword,
+              onValueChange = {
+                targetPassword = it
+                localError = null
+              },
+              label = { Text("${selectedSlot.label}'s Password to Confirm Promotion") },
+              singleLine = true,
+              isError = displayedError != null,
+              visualTransformation =
+                if (showTargetPassword) VisualTransformation.None else PasswordVisualTransformation(),
+              keyboardOptions =
+                KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+              trailingIcon = {
+                IconButton(onClick = { showTargetPassword = !showTargetPassword }) {
+                  Icon(
+                    imageVector =
+                      if (showTargetPassword) Icons.Filled.VisibilityOff
+                      else Icons.Filled.Visibility,
+                    contentDescription =
+                      if (showTargetPassword) "Hide password" else "Show password",
+                  )
+                }
+              },
+              modifier = Modifier.fillMaxWidth().testTag("admin_promote_target_password_input"),
+            )
+          }
+        }
+
+        if (displayedError != null) {
+          Text(
+            text = displayedError,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("admin_remove_decision_error"),
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = {
+          if (!promoteMode) {
+            onDeleteAllPartners()
+          } else if (selectedSlot == null) {
+            localError = "Choose a partner to promote."
+          } else if (targetPassword.isEmpty()) {
+            localError = "Enter ${selectedSlot.label}'s password to confirm promotion."
+          } else {
+            onPromotePartner(selectedSlot.slotIndex, targetPassword)
+          }
+        },
+        enabled = !isBusy && (!promoteMode || (selectedSlot != null && targetPassword.isNotEmpty())),
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.onError,
+          ),
+        modifier = Modifier.testTag("admin_remove_decision_confirm_button"),
+      ) {
+        Text(
+          when {
+            isBusy -> "Working..."
+            promoteMode -> "Promote & Remove Admin"
+            else -> "Delete All & Turn Off"
+          }
+        )
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Cancel") }
+    },
+  )
+}
+
 

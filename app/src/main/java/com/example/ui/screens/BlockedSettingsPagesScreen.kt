@@ -71,6 +71,9 @@ import com.example.ui.ExpansionUiState
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.BackToTopButton
+import com.example.ui.components.PermissionRequirementDialog
+import com.example.ui.components.PermissionRequirementKind
+import com.example.ui.components.PermissionRequirementRequest
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
@@ -94,6 +97,7 @@ fun BlockedSettingsPagesScreen(
   onOpenSetup: () -> Unit,
   onSetBlockerEnabled: (Boolean) -> Unit,
   onSetBlockerScope: (SettingsPageBlockerScope) -> Unit,
+  onSetReturnToSettings: (Boolean) -> Unit = {},
   onScanDeviceSettings: () -> Unit,
   onSetPageEnabled: (BlockedSettingsPageRule, Boolean) -> Unit,
   onAddCustomPage: (title: String, keywordsRaw: String) -> Boolean,
@@ -107,6 +111,7 @@ fun BlockedSettingsPagesScreen(
   val prefs = uiState.preferences
   val blockerEnabled = prefs.settingsPageBlockerEnabled
   val blockerScope = prefs.settingsPageBlockerScope
+  val returnToSettingsOnBlock = prefs.settingsPageBlockerReturnToSettings
   val allPages = expansionState.blockedSettingsPages
   val enabledCount = allPages.count { it.enabled }
   val multipleUsersRule =
@@ -124,6 +129,7 @@ fun BlockedSettingsPagesScreen(
   var pendingGate by remember { mutableStateOf<PendingSettingsBlockerGate?>(null) }
   var gateError by remember { mutableStateOf<String?>(null) }
   var isVerifyingGate by remember { mutableStateOf(false) }
+  var pendingPermissionRequest by remember { mutableStateOf<PermissionRequirementRequest?>(null) }
   var modifiedSettings by remember { mutableStateOf(false) }
 
   val listState = rememberLazyListState()
@@ -361,6 +367,14 @@ fun BlockedSettingsPagesScreen(
                     ) {
                       onSetBlockerEnabled(false)
                     }
+                  } else if (!uiState.systemStatus.isAccessibilityEnabled) {
+                    pendingPermissionRequest =
+                      PermissionRequirementRequest(
+                        kind = PermissionRequirementKind.ACCESSIBILITY,
+                        featureName = "Settings Page Blocker",
+                        detail =
+                          "Enable Allagí's Accessibility Service in Android Settings so it can detect and block selected Settings screens.",
+                      )
                   } else {
                     modifiedSettings = true
                     onSetBlockerEnabled(true)
@@ -405,8 +419,18 @@ fun BlockedSettingsPagesScreen(
                   )
                   FilledTonalButton(
                     onClick = {
-                      modifiedSettings = true
-                      onSetBlockerEnabled(true)
+                      if (!uiState.systemStatus.isAccessibilityEnabled) {
+                        pendingPermissionRequest =
+                          PermissionRequirementRequest(
+                            kind = PermissionRequirementKind.ACCESSIBILITY,
+                            featureName = "Settings Page Blocker",
+                            detail =
+                              "Enable Allagí's Accessibility Service in Android Settings so it can detect and block selected Settings screens.",
+                          )
+                      } else {
+                        modifiedSettings = true
+                        onSetBlockerEnabled(true)
+                      }
                     },
                     shape = RoundedCornerShape(8.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -485,6 +509,56 @@ fun BlockedSettingsPagesScreen(
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            HorizontalDivider(
+              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(
+                modifier = Modifier.weight(1f).padding(end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                Text(
+                  text = "Go Back to Settings on Block",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text =
+                    if (returnToSettingsOnBlock) {
+                      "On by default. The blocked popup button says \"Go Back to Settings\" and returns you to the main Android Settings screen instead of Home."
+                    } else {
+                      "Off — the blocked popup shows \"Return to Home\" and exits Settings to the home screen."
+                    },
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Switch(
+                checked = returnToSettingsOnBlock,
+                onCheckedChange = { enable ->
+                  if (!enable) {
+                    requestProtectedChange(
+                      title = "Turn Off Go Back to Settings",
+                      subtitle =
+                        "Turning this off sends blocked Settings popups back to the Home screen instead of returning to main Android Settings.",
+                      confirmLabel = "Turn Off",
+                    ) {
+                      onSetReturnToSettings(false)
+                    }
+                  } else {
+                    modifiedSettings = true
+                    onSetReturnToSettings(true)
+                  }
+                },
+                modifier = Modifier.testTag("blocked_settings_return_to_settings_switch"),
+              )
+            }
           }
         }
       }
@@ -883,6 +957,12 @@ fun BlockedSettingsPagesScreen(
       },
     )
   }
+
+  PermissionRequirementDialog(
+    request = pendingPermissionRequest,
+    onDismiss = { pendingPermissionRequest = null },
+    onOpenSetup = onOpenSetup,
+  )
 }
 
 @Composable

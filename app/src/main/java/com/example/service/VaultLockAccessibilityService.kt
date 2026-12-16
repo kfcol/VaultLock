@@ -1396,6 +1396,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
             putExtra(BlockedAppActivity.EXTRA_LIST_NAME, "Settings Page Blocker")
             putExtra(BlockedAppActivity.EXTRA_REASON_SUBTITLE, reasonSubtitle)
             putExtra(BlockedAppActivity.EXTRA_SHOW_DRAWER_BUTTON, false)
+            putExtra(BlockedAppActivity.EXTRA_IS_SETTINGS_PAGE_BLOCK, true)
           }
         )
       },

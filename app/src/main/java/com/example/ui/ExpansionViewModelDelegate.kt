@@ -18,6 +18,7 @@ import com.example.data.QuarantinedAppEntity
 import com.example.data.SecurityAuditEventEntity
 import com.example.data.SecurityAuditSeverity
 import com.example.domain.AccountabilityLockPolicy
+import com.example.domain.AccountabilitySessionPartner
 import com.example.domain.BlockedSettingsPageRule
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
 import com.example.domain.LockEvaluator
@@ -61,6 +62,7 @@ class ExpansionViewModelDelegate(
   private val scope: CoroutineScope,
   private val onEmitMessage: (String) -> Unit,
   private val onRefreshBoundaryClock: () -> Unit,
+  private val getActiveAccountabilitySession: () -> AccountabilitySessionPartner? = { null },
 ) {
 
   private val repo = app.repository
@@ -529,26 +531,52 @@ class ExpansionViewModelDelegate(
     scope.launch { repo.setExternalAutomation(enabled, secret) }
   }
 
-  // --- Partner Accountability NFC & QR Binding ---
+  // --- Partner Accountability NFC & QR Binding (Per-Partner Slots 1..5) ---
 
   fun bindAccountabilityNfcTag(uidHex: String, password: String?, onResult: (String?) -> Unit) {
+    bindAccountabilityNfcTagForSlot(
+      slotIndex = 1,
+      slotLabel = "Primary",
+      uidHex = uidHex,
+      password = password,
+      onResult = onResult,
+    )
+  }
+
+  fun bindAccountabilityNfcTagForSlot(
+    slotIndex: Int,
+    slotLabel: String,
+    uidHex: String,
+    password: String?,
+    onResult: (String?) -> Unit,
+  ) {
     scope.launch {
       val prefs = repo.getPreferences()
+      val session = getActiveAccountabilitySession()
+      if (session != null && !session.isAdmin && session.slotIndex != slotIndex) {
+        onResult("Only the owner of this slot can bind or replace its NFC chip.")
+        return@launch
+      }
+      val slotSummary = prefs.accountabilityPasswordSlots.firstOrNull { it.slotIndex == slotIndex }
+      if (slotSummary?.disabledByAdmin == true && session?.isAdmin != true) {
+        onResult("This partner slot is disabled by Admin.")
+        return@launch
+      }
       if (prefs.hasAccountabilityPassword) {
-        val err = repo.verifyAccountabilityPasswordWithCooldown(password.orEmpty())
+        val err = repo.verifySpecificAccountabilitySlotWithCooldown(slotIndex, password.orEmpty())
         if (err != null) {
           expansionStore.recordSecurityAuditEvent(
             severity = SecurityAuditSeverity.WARNING,
-            summary = "Failed NFC chip bind verification",
+            summary = "Failed NFC chip bind verification ($slotLabel)",
             detail = err,
           )
           onResult(err)
           return@launch
         }
       }
-      runCatching { expansionStore.bindAccountabilityNfcTag(uidHex) }
+      runCatching { expansionStore.bindAccountabilityNfcTagForSlot(slotIndex, slotLabel, uidHex) }
         .onSuccess {
-          onEmitMessage("Partner NFC chip bound.")
+          onEmitMessage("NFC chip bound for $slotLabel.")
           onResult(null)
         }
         .onFailure { onResult(it.message ?: "Could not bind NFC chip.") }
@@ -556,17 +584,36 @@ class ExpansionViewModelDelegate(
   }
 
   fun unbindAccountabilityNfcTag(password: String?, onResult: (String?) -> Unit) {
+    unbindAccountabilityNfcTagForSlot(
+      slotIndex = 1,
+      slotLabel = "Primary",
+      password = password,
+      onResult = onResult,
+    )
+  }
+
+  fun unbindAccountabilityNfcTagForSlot(
+    slotIndex: Int,
+    slotLabel: String,
+    password: String?,
+    onResult: (String?) -> Unit,
+  ) {
     scope.launch {
       val prefs = repo.getPreferences()
+      val session = getActiveAccountabilitySession()
+      if (session != null && !session.isAdmin && session.slotIndex != slotIndex) {
+        onResult("Only the owner or Admin partner can delete this NFC chip.")
+        return@launch
+      }
       if (prefs.hasAccountabilityPassword) {
-        val err = repo.verifyAccountabilityPasswordWithCooldown(password.orEmpty())
+        val err = repo.verifyOwnerOrAdminSlotWithCooldown(slotIndex, password.orEmpty())
         if (err != null) {
           onResult(err)
           return@launch
         }
       }
-      expansionStore.unbindAccountabilityNfcTag()
-      onEmitMessage("Partner NFC chip removed.")
+      expansionStore.unbindAccountabilityNfcTagForSlot(slotIndex, slotLabel)
+      onEmitMessage("NFC chip deleted for $slotLabel.")
       onResult(null)
     }
   }
@@ -575,33 +622,76 @@ class ExpansionViewModelDelegate(
     password: String?,
     onResult: (String?, String?) -> Unit,
   ) {
+    generateAccountabilityQrTokenForSlot(
+      slotIndex = 1,
+      slotLabel = "Primary",
+      password = password,
+      onResult = onResult,
+    )
+  }
+
+  fun generateAccountabilityQrTokenForSlot(
+    slotIndex: Int,
+    slotLabel: String,
+    password: String?,
+    onResult: (String?, String?) -> Unit,
+  ) {
     scope.launch {
       val prefs = repo.getPreferences()
+      val session = getActiveAccountabilitySession()
+      if (session != null && !session.isAdmin && session.slotIndex != slotIndex) {
+        onResult("Only the owner of this slot can generate or rotate its QR key.", null)
+        return@launch
+      }
+      val slotSummary = prefs.accountabilityPasswordSlots.firstOrNull { it.slotIndex == slotIndex }
+      if (slotSummary?.disabledByAdmin == true && session?.isAdmin != true) {
+        onResult("This partner slot is disabled by Admin.", null)
+        return@launch
+      }
       if (prefs.hasAccountabilityPassword) {
-        val err = repo.verifyAccountabilityPasswordWithCooldown(password.orEmpty())
+        val err = repo.verifySpecificAccountabilitySlotWithCooldown(slotIndex, password.orEmpty())
         if (err != null) {
           onResult(err, null)
           return@launch
         }
       }
-      val token = expansionStore.generateAccountabilityQrToken()
-      onEmitMessage("Generated new partner QR key.")
+      val token = expansionStore.generateAccountabilityQrTokenForSlot(slotIndex, slotLabel)
+      onEmitMessage("Generated QR key for $slotLabel.")
       onResult(null, token)
     }
   }
 
   fun revokeAccountabilityQrToken(password: String?, onResult: (String?) -> Unit) {
+    revokeAccountabilityQrTokenForSlot(
+      slotIndex = 1,
+      slotLabel = "Primary",
+      password = password,
+      onResult = onResult,
+    )
+  }
+
+  fun revokeAccountabilityQrTokenForSlot(
+    slotIndex: Int,
+    slotLabel: String,
+    password: String?,
+    onResult: (String?) -> Unit,
+  ) {
     scope.launch {
       val prefs = repo.getPreferences()
+      val session = getActiveAccountabilitySession()
+      if (session != null && !session.isAdmin && session.slotIndex != slotIndex) {
+        onResult("Only the owner or Admin partner can delete this QR key.")
+        return@launch
+      }
       if (prefs.hasAccountabilityPassword) {
-        val err = repo.verifyAccountabilityPasswordWithCooldown(password.orEmpty())
+        val err = repo.verifyOwnerOrAdminSlotWithCooldown(slotIndex, password.orEmpty())
         if (err != null) {
           onResult(err)
           return@launch
         }
       }
-      expansionStore.revokeAccountabilityQrToken()
-      onEmitMessage("Partner QR key revoked.")
+      expansionStore.revokeAccountabilityQrTokenForSlot(slotIndex, slotLabel)
+      onEmitMessage("QR key deleted for $slotLabel.")
       onResult(null)
     }
   }

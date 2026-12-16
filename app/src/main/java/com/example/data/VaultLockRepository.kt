@@ -1252,6 +1252,9 @@ class VaultLockRepository(
 
   suspend fun clearAccountabilityPassword() = prefsRepo.clearAccountabilityPassword()
 
+  suspend fun deleteAllAccountabilityPartnersAndTurnOff() =
+    prefsRepo.deleteAllAccountabilityPartnersAndTurnOff()
+
   suspend fun setMultiAccountabilityPasswordsEnabled(enabled: Boolean) =
     prefsRepo.setMultiAccountabilityPasswordsEnabled(enabled)
 
@@ -1272,16 +1275,36 @@ class VaultLockRepository(
   suspend fun deleteAccountabilityPasswordSlot(slotIndex: Int): Boolean =
     prefsRepo.deleteAccountabilityPasswordSlot(slotIndex)
 
+  suspend fun setAccountabilityPasswordSlotEnabled(
+    slotIndex: Int,
+    enabled: Boolean,
+    disabledByAdmin: Boolean,
+  ): Boolean = prefsRepo.setAccountabilityPasswordSlotEnabled(slotIndex, enabled, disabledByAdmin)
+
+  suspend fun promoteAccountabilitySlotToAdmin(targetSlotIndex: Int): Boolean =
+    prefsRepo.promoteAccountabilitySlotToAdmin(targetSlotIndex)
+
   suspend fun verifySpecificAccountabilitySlotWithCooldown(
     slotIndex: Int,
     candidate: String,
   ): String? = prefsRepo.verifySpecificAccountabilitySlotWithCooldown(slotIndex, candidate)
+
+  suspend fun verifyAdminAccountabilityPasswordWithCooldown(candidate: String): String? =
+    prefsRepo.verifyAdminAccountabilityPasswordWithCooldown(candidate)
+
+  suspend fun verifyOwnerOrAdminSlotWithCooldown(
+    slotIndex: Int,
+    candidate: String,
+  ): String? = prefsRepo.verifyOwnerOrAdminSlotWithCooldown(slotIndex, candidate)
 
   suspend fun setSettingsPageBlockerEnabled(enabled: Boolean) =
     prefsRepo.setSettingsPageBlockerEnabled(enabled)
 
   suspend fun setSettingsPageBlockerScope(scope: SettingsPageBlockerScope) =
     prefsRepo.setSettingsPageBlockerScope(scope)
+
+  suspend fun setSettingsPageBlockerReturnToSettings(enabled: Boolean) =
+    prefsRepo.setSettingsPageBlockerReturnToSettings(enabled)
 
   suspend fun setAccountabilityCooldownConfig(
     config: com.example.domain.AccountabilityCooldownConfig
@@ -1292,6 +1315,9 @@ class VaultLockRepository(
 
   suspend fun verifyAccountabilityPasswordWithCooldown(candidate: String): String? =
     prefsRepo.verifyAccountabilityPasswordWithCooldown(candidate)
+
+  suspend fun verifyAccountabilityPasswordWithSlotWithCooldown(candidate: String) =
+    prefsRepo.verifyAccountabilityPasswordWithSlotWithCooldown(candidate)
 
   suspend fun verifyPartnerTokenHashWithCooldown(
     candidate: String,

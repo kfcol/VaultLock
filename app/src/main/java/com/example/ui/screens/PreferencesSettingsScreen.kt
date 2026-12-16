@@ -57,6 +57,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -66,11 +67,15 @@ import com.example.data.HapticFeedbackMode
 import com.example.data.TimeFormatPreference
 import com.example.domain.AccountabilityLockPolicy
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
+import com.example.domain.PermissionStatusHelper
 import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import com.example.domain.formatDurationCompact
 import com.example.domain.formatDurationHuman
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.BackToTopButton
+import com.example.ui.components.PermissionRequirementDialog
+import com.example.ui.components.PermissionRequirementKind
+import com.example.ui.components.PermissionRequirementRequest
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VerifyPasswordDialog
@@ -101,10 +106,12 @@ fun PreferencesSettingsScreen(
   onSetLockEventLogLimit: (Int) -> Unit,
   onVerifyAccountabilityPassword: (String, (String?) -> Unit) -> Unit = { _, cb -> cb(null) },
   onVerifyAccountabilityToken: ((String, Boolean, (String?, String?) -> Unit) -> Unit)? = null,
+  onOpenSetup: (() -> Unit)? = null,
   scrollTo: String? = null,
   onNotifySettingsSaved: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
   val prefs = uiState.preferences
   val allowExtendedDuration = prefs.allowExtendedLockDuration
   val maxDuration =
@@ -120,6 +127,7 @@ fun PreferencesSettingsScreen(
 
   var showAddPresetDialog by remember { mutableStateOf(false) }
   var pendingDelayUntilCloseApproval by remember { mutableStateOf(false) }
+  var pendingPermissionRequest by remember { mutableStateOf<PermissionRequirementRequest?>(null) }
   var accGateError by remember { mutableStateOf<String?>(null) }
   var isAccGateVerifying by remember { mutableStateOf(false) }
   var modifiedSettings by remember { mutableStateOf(false) }
@@ -639,8 +647,18 @@ fun PreferencesSettingsScreen(
               testTag = "toggle_auto_block_new_installs",
               highlight = highlightedId == "auto_block_new_installs",
               onCheckedChange = { enabled ->
-                modifiedSettings = true
-                onSetAutoBlockNewInstalls(enabled, prefs.autoBlockNewInstallsMode)
+                if (enabled && !PermissionStatusHelper.isAccessibilityServiceEnabled(context)) {
+                  pendingPermissionRequest =
+                    PermissionRequirementRequest(
+                      kind = PermissionRequirementKind.ACCESSIBILITY,
+                      featureName = "Auto-block newly installed apps",
+                      detail =
+                        "Allagí's Accessibility Service must be enabled to detect and automatically block newly installed apps while a lock is active.",
+                    )
+                } else {
+                  modifiedSettings = true
+                  onSetAutoBlockNewInstalls(enabled, prefs.autoBlockNewInstallsMode)
+                }
               },
             )
 
@@ -740,8 +758,18 @@ fun PreferencesSettingsScreen(
               testTag = "toggle_app_open_biometric_lock",
               highlight = isHighlighted,
               onCheckedChange = { enabled ->
-                modifiedSettings = true
-                onSetAppOpenBiometricLock(enabled, prefs.appOpenBiometricTimeoutSeconds)
+                if (enabled && !PermissionStatusHelper.isDeviceSecure(context)) {
+                  pendingPermissionRequest =
+                    PermissionRequirementRequest(
+                      kind = PermissionRequirementKind.DEVICE_SCREEN_LOCK,
+                      featureName = "App-Open Privacy Lock",
+                      detail =
+                        "Your device needs a PIN, pattern, password, or biometric screen lock set up in Android Security Settings before App-Open Privacy Lock can protect Allagí.",
+                    )
+                } else {
+                  modifiedSettings = true
+                  onSetAppOpenBiometricLock(enabled, prefs.appOpenBiometricTimeoutSeconds)
+                }
               },
             )
 
@@ -1070,6 +1098,12 @@ fun PreferencesSettingsScreen(
       },
     )
   }
+
+  PermissionRequirementDialog(
+    request = pendingPermissionRequest,
+    onDismiss = { pendingPermissionRequest = null },
+    onOpenSetup = onOpenSetup,
+  )
 }
 
 @Composable

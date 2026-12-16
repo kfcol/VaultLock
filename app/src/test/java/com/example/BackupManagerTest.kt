@@ -98,6 +98,8 @@ class BackupManagerTest {
             dailyBudgetResetHour = 5,
             externalAutomationEnabled = true,
             externalAutomationSecret = "should-never-export",
+            settingsPageBlockerEnabled = true,
+            settingsPageBlockerReturnToSettings = false,
           ),
         appLists =
           listOf(
@@ -249,6 +251,8 @@ class BackupManagerTest {
     assertEquals(5, parsed.preferences.dailyBudgetResetHour)
     assertTrue(parsed.preferences.externalAutomationEnabled)
     assertEquals("", parsed.preferences.externalAutomationSecret)
+    assertTrue(parsed.preferences.settingsPageBlockerEnabled)
+    assertFalse(parsed.preferences.settingsPageBlockerReturnToSettings)
     assertFalse(json.contains("should-never-export"))
 
     assertEquals(2, parsed.appLists.size)
@@ -316,6 +320,7 @@ class BackupManagerTest {
     assertEquals(7, v2Result.preferences.statsChartDays)
     assertFalse(v2Result.preferences.themedAppIconEnabled)
     assertNull(v2Result.preferences.customAppIconKey)
+    assertTrue(v2Result.preferences.settingsPageBlockerReturnToSettings)
 
     assertTrue(BackupManager.parseFromJson("{not-json").isFailure)
     assertTrue(BackupManager.parseFromJson("""{"backupVersion": 999}""").isFailure)

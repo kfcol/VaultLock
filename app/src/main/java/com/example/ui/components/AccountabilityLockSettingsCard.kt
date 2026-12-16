@@ -196,7 +196,7 @@ fun AccountabilityLockSettingsCard(
         subtitle =
           if (enabled) {
             if (needsPasswordToDisableHere) {
-              "Turning off requires your Accountability Password."
+              "Turning off requires the Admin (Slot 1) Accountability Password."
             } else {
               "Turn off to disable Accountability Lock protection."
             }
@@ -377,7 +377,8 @@ fun AccountabilityLockSettingsCard(
     VerifyPasswordDialog(
       title = "Turn Off Accountability Lock",
       subtitle =
-        "Enter your Accountability Password to turn off Accountability Lock protection across Allagí.",
+        "Enter the Admin (Slot 1) Accountability Password to turn off Accountability Lock protection across Allagí.",
+      passwordLabel = "Admin (Slot 1) Password",
       confirmLabel = "Turn Off",
       isDestructive = true,
       isAccountabilityPassword = true,

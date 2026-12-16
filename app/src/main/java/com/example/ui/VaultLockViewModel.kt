@@ -30,6 +30,7 @@ import com.example.data.VaultLockPreferences
 import com.example.data.VaultLockRepository
 import com.example.domain.AccountabilityAttemptLimiter
 import com.example.domain.AccountabilityLockPolicy
+import com.example.domain.AccountabilitySessionPartner
 import com.example.domain.ActiveLockState
 import com.example.domain.AlwaysAllowedPackages
 import com.example.domain.AppIconManager
@@ -42,6 +43,7 @@ import com.example.domain.DEFAULT_LOCK_DURATION_PRESETS
 import com.example.domain.DEFAULT_QUICK_LOCK_DURATION_MINUTES
 import com.example.domain.EXTENDED_MAX_DURATION_MINUTES
 import com.example.domain.LockEvaluator
+import com.example.domain.MAX_ACCOUNTABILITY_PASSWORDS
 import com.example.domain.MAX_SCHEDULE_EXTRA_DAYS
 import com.example.domain.PermissionStatusHelper
 import com.example.domain.STANDARD_MAX_DURATION_MINUTES
@@ -144,16 +146,31 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     _messages.tryEmit("Settings saved")
   }
 
+  private val _activeAccountabilitySession = MutableStateFlow<AccountabilitySessionPartner?>(null)
+  val activeAccountabilitySession: StateFlow<AccountabilitySessionPartner?> =
+    _activeAccountabilitySession
+
+  fun setAccountabilitySession(partner: AccountabilitySessionPartner?) {
+    _activeAccountabilitySession.value = partner
+  }
+
+  fun clearAccountabilitySession() {
+    _activeAccountabilitySession.value = null
+  }
+
   val expansion =
     ExpansionViewModelDelegate(
       app = app,
       scope = viewModelScope,
       onEmitMessage = { _messages.tryEmit(it) },
       onRefreshBoundaryClock = ::refreshBoundaryClock,
+      getActiveAccountabilitySession = { _activeAccountabilitySession.value },
     )
   val expansionState: StateFlow<ExpansionUiState> = expansion.expansionState
 
   private val authorizedPartnerTokens = ConcurrentHashMap.newKeySet<String>()
+  private val authorizedPartnerSessions =
+    ConcurrentHashMap<String, AccountabilitySessionPartner>()
   private var pendingStrictNoCancel: Boolean = false
 
   fun authorizePartnerToken(
@@ -161,14 +178,27 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     isNfc: Boolean,
     onResult: (String?, String?) -> Unit,
   ) {
+    authorizePartnerTokenWithSession(rawToken, isNfc) { err, token, _ ->
+      onResult(err, token)
+    }
+  }
+
+  fun authorizePartnerTokenWithSession(
+    rawToken: String,
+    isNfc: Boolean,
+    onResult: (String?, String?, AccountabilitySessionPartner?) -> Unit,
+  ) {
     viewModelScope.launch {
-      val err = app.expansionStore.verifyAccountabilityNfcOrQrWithCooldown(rawToken, isNfc)
+      val (err, partner) = app.expansionStore.verifyAccountabilityNfcOrQrWithSlotCooldown(rawToken, isNfc)
       if (err == null) {
         val token = "partner_auth_${UUID.randomUUID()}"
         authorizedPartnerTokens.add(token)
-        onResult(null, token)
+        if (partner != null) {
+          authorizedPartnerSessions[token] = partner
+        }
+        onResult(null, token, partner)
       } else {
-        onResult(err, null)
+        onResult(err, null, null)
       }
     }
   }
@@ -365,6 +395,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     refreshSystemStatus(application)
     viewModelScope.launch {
       repo.preserveUpgradeOnboardingIfNeeded(app)
+      app.expansionStore.syncSlotCredentialFlagsToPrefs()
       val now = System.currentTimeMillis()
       repo.completeExpiredLockNowSessionIfNeeded(now)
       val session = repo.getLockSession()
@@ -850,6 +881,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       }
       RequiredPasswordKind.ACCOUNTABILITY -> {
         if (!candidate.isNullOrBlank() && authorizedPartnerTokens.remove(candidate)) {
+          authorizedPartnerSessions.remove(candidate)
           return null
         }
         repo.verifyAccountabilityPasswordWithCooldown(candidate.orEmpty())
@@ -1084,19 +1116,45 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     }
   }
 
+  private fun isNonAdminSessionLocked(prefs: VaultLockPreferences): Boolean =
+    AccountabilityLockPolicy.isAccountabilityActive(prefs) &&
+      _activeAccountabilitySession.value?.isAdmin == false
+
   fun verifyAccountabilityPassword(candidate: String, onResult: (String?) -> Unit) {
+    verifyAccountabilityPasswordWithSession(candidate) { err, _ -> onResult(err) }
+  }
+
+  fun verifyAccountabilityPasswordWithSession(
+    candidate: String,
+    onResult: (String?, AccountabilitySessionPartner?) -> Unit,
+  ) {
     viewModelScope.launch {
       val prefs = repo.getPreferences()
       if (!AccountabilityLockPolicy.isAccountabilityActive(prefs)) {
-        onResult(null)
+        onResult(null, _activeAccountabilitySession.value)
         return@launch
       }
-      onResult(verifyRequiredPassword(RequiredPasswordKind.ACCOUNTABILITY, candidate))
+      if (candidate.isNotBlank() && authorizedPartnerTokens.remove(candidate)) {
+        val partner = authorizedPartnerSessions.remove(candidate)
+        onResult(null, partner)
+        return@launch
+      }
+      val (err, partner) = repo.verifyAccountabilityPasswordWithSlotWithCooldown(candidate)
+      onResult(err, partner)
     }
   }
 
   fun setAccountabilityLockEnabled(enabled: Boolean) {
     viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      if (isNonAdminSessionLocked(prefs)) {
+        _messages.tryEmit("Admin Accountability Partner access is required to change this setting.")
+        return@launch
+      }
+      if (!enabled && AccountabilityLockPolicy.isAccountabilityActive(prefs)) {
+        _messages.tryEmit("Verify Admin password to turn off Accountability Lock.")
+        return@launch
+      }
       repo.setAccountabilityLockEnabled(enabled)
       _messages.tryEmit(
         if (enabled) "Accountability Lock enabled. Tap the card to configure settings."
@@ -1108,8 +1166,12 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   fun verifyAndDisableAccountabilityLock(candidate: String, onResult: (String?) -> Unit) {
     viewModelScope.launch {
       val prefs = repo.getPreferences()
+      if (isNonAdminSessionLocked(prefs)) {
+        onResult("Only the Admin Accountability Partner can turn off Accountability Lock.")
+        return@launch
+      }
       if (AccountabilityLockPolicy.requiresAccountabilityForAccountabilityPage(prefs)) {
-        val err = verifyRequiredPassword(RequiredPasswordKind.ACCOUNTABILITY, candidate)
+        val err = repo.verifyAdminAccountabilityPasswordWithCooldown(candidate)
         if (err != null) {
           onResult(err)
           return@launch
@@ -1123,6 +1185,11 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun setAccountabilityCooldownConfig(config: com.example.domain.AccountabilityCooldownConfig) {
     viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      if (isNonAdminSessionLocked(prefs)) {
+        _messages.tryEmit("Admin Accountability Partner access is required for cooldown settings.")
+        return@launch
+      }
       repo.setAccountabilityCooldownConfig(config.sanitized())
     }
   }
@@ -1130,6 +1197,10 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   fun setAppAccountabilityLockEnabled(enabled: Boolean) {
     viewModelScope.launch {
       val prefs = repo.getPreferences()
+      if (isNonAdminSessionLocked(prefs)) {
+        _messages.tryEmit("Admin Accountability Partner access is required for Accountability Lock modes.")
+        return@launch
+      }
       if (enabled && (!prefs.accountabilityLockEnabled || !prefs.hasAccountabilityPassword)) {
         _messages.tryEmit("Set an Accountability Password first.")
         return@launch
@@ -1141,6 +1212,10 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   fun setScheduleAccountabilityLockEnabled(enabled: Boolean) {
     viewModelScope.launch {
       val prefs = repo.getPreferences()
+      if (isNonAdminSessionLocked(prefs)) {
+        _messages.tryEmit("Admin Accountability Partner access is required for Accountability Lock modes.")
+        return@launch
+      }
       if (enabled && (!prefs.accountabilityLockEnabled || !prefs.hasAccountabilityPassword)) {
         _messages.tryEmit("Set an Accountability Password first.")
         return@launch
@@ -1151,12 +1226,22 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun setPauseDeactivationPasswordForAppLock(enabled: Boolean) {
     viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      if (isNonAdminSessionLocked(prefs)) {
+        _messages.tryEmit("Admin Accountability Partner access is required for this setting.")
+        return@launch
+      }
       repo.setPauseDeactivationPasswordForAppLock(enabled)
     }
   }
 
   fun setBlockDeactivationPasswordForSchedules(enabled: Boolean) {
     viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      if (isNonAdminSessionLocked(prefs)) {
+        _messages.tryEmit("Admin Accountability Partner access is required for this setting.")
+        return@launch
+      }
       repo.setBlockDeactivationPasswordForSchedules(enabled)
     }
   }
@@ -1180,6 +1265,11 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   ) {
     viewModelScope.launch {
       val prefs = repo.getPreferences()
+      val session = _activeAccountabilitySession.value
+      if (AccountabilityLockPolicy.isAccountabilityActive(prefs) && session != null && !session.isAdmin) {
+        onResult("Only the Admin partner can edit Slot 1.")
+        return@launch
+      }
       val cleanLabel = label.trim()
       if (cleanLabel.isEmpty()) {
         onResult("Give this accountability password a name.")
@@ -1202,11 +1292,16 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         onResult("This password is already used for \"$duplicateLabel\". Choose a different password.")
         return@launch
       }
+      val hadPasswordBefore = prefs.hasAccountabilityPassword
       repo.setAccountabilityPassword(newPassword, cleanLabel)
       AccountabilityAttemptLimiter.recordSuccess()
+      if (!hadPasswordBefore || session?.slotIndex == 1) {
+        _activeAccountabilitySession.value =
+          AccountabilitySessionPartner(slotIndex = 1, label = cleanLabel, isAdmin = true)
+      }
       _messages.tryEmit(
-        if (prefs.hasAccountabilityPassword) "Accountability password updated."
-        else "Accountability password \"$cleanLabel\" saved."
+        if (hadPasswordBefore) "Admin accountability password updated."
+        else "Admin accountability partner \"$cleanLabel\" saved."
       )
       onResult(null)
     }
@@ -1223,8 +1318,14 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   ) {
     viewModelScope.launch {
       val prefs = repo.getPreferences()
+      if (isNonAdminSessionLocked(prefs)) {
+        val msg = "Only the Admin Accountability Partner can change Multi-Partner mode."
+        _messages.tryEmit(msg)
+        onResult(msg)
+        return@launch
+      }
       if (!enabled && AccountabilityLockPolicy.isAccountabilityActive(prefs) && prefs.accountabilityPasswordSlots.size > 1) {
-        val err = verifyRequiredPassword(RequiredPasswordKind.ACCOUNTABILITY, authPassword)
+        val err = repo.verifyAdminAccountabilityPasswordWithCooldown(authPassword.orEmpty())
         if (err != null) {
           onResult(err)
           return@launch
@@ -1232,8 +1333,8 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       }
       repo.setMultiAccountabilityPasswordsEnabled(enabled)
       _messages.tryEmit(
-        if (enabled) "Multiple accountability passwords enabled (up to 5)."
-        else "Multiple accountability passwords turned off."
+        if (enabled) "Multiple accountability partners enabled (up to 5)."
+        else "Multiple accountability partners turned off."
       )
       onResult(null)
     }
@@ -1247,9 +1348,13 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   ) {
     viewModelScope.launch {
       val prefs = repo.getPreferences()
+      if (isNonAdminSessionLocked(prefs)) {
+        onResult("Only the Admin Accountability Partner can add new partners.")
+        return@launch
+      }
       val cleanLabel = label.trim()
       if (cleanLabel.isEmpty()) {
-        onResult("Give this accountability password a name.")
+        onResult("Give this accountability partner a name.")
         return@launch
       }
       if (newPassword.length < 4) {
@@ -1257,7 +1362,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         return@launch
       }
       if (prefs.hasAccountabilityPassword && AccountabilityLockPolicy.isAccountabilityActive(prefs)) {
-        val authErr = verifyRequiredPassword(RequiredPasswordKind.ACCOUNTABILITY, authorizingPassword)
+        val authErr = repo.verifyAdminAccountabilityPasswordWithCooldown(authorizingPassword.orEmpty())
         if (authErr != null) {
           onResult(authErr)
           return@launch
@@ -1269,7 +1374,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         return@launch
       }
       AccountabilityAttemptLimiter.recordSuccess()
-      _messages.tryEmit("Added accountability password \"$cleanLabel\".")
+      _messages.tryEmit("Added accountability partner \"$cleanLabel\".")
       onResult(null)
     }
   }
@@ -1282,6 +1387,17 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     onResult: (String?) -> Unit,
   ) {
     viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      val session = _activeAccountabilitySession.value
+      if (isNonAdminSessionLocked(prefs) && session?.slotIndex != slotIndex) {
+        onResult("Only the Admin partner or the slot owner can modify this slot.")
+        return@launch
+      }
+      val slotSummary = prefs.accountabilityPasswordSlots.firstOrNull { it.slotIndex == slotIndex }
+      if (slotSummary?.disabledByAdmin == true && session?.isAdmin != true) {
+        onResult("This partner is disabled by the Admin partner.")
+        return@launch
+      }
       val cleanLabel = newLabel.trim()
       if (cleanLabel.isEmpty()) {
         onResult("Give this accountability password a name.")
@@ -1303,10 +1419,69 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         onResult(saveErr)
         return@launch
       }
+      if (session?.slotIndex == slotIndex) {
+        _activeAccountabilitySession.value = session.copy(label = cleanLabel)
+      }
       AccountabilityAttemptLimiter.recordSuccess()
       _messages.tryEmit(
         if (cleanNew != null) "Updated \"$cleanLabel\" password."
-        else "Renamed partner password to \"$cleanLabel\"."
+        else "Renamed partner to \"$cleanLabel\"."
+      )
+      onResult(null)
+    }
+  }
+
+  fun setAccountabilityPasswordSlotEnabled(
+    slotIndex: Int,
+    enabled: Boolean,
+    verifyingPassword: String? = null,
+    onResult: (String?) -> Unit,
+  ) {
+    viewModelScope.launch {
+      if (slotIndex !in 2..MAX_ACCOUNTABILITY_PASSWORDS) {
+        onResult("The Admin partner slot cannot be disabled.")
+        return@launch
+      }
+      val prefs = repo.getPreferences()
+      val session = _activeAccountabilitySession.value
+      val target = prefs.accountabilityPasswordSlots.firstOrNull { it.slotIndex == slotIndex }
+      if (target == null) {
+        onResult("Partner slot not found.")
+        return@launch
+      }
+      if (session != null && !session.isAdmin && session.slotIndex != slotIndex) {
+        onResult("Only the Admin Accountability Partner can disable or enable other partners.")
+        return@launch
+      }
+      if (enabled && target.disabledByAdmin) {
+        if (session?.isAdmin == false) {
+          onResult("Disabled by Admin — only the Admin partner can re-enable this partner.")
+          return@launch
+        }
+        if (session == null && prefs.hasAccountabilityPassword) {
+          val adminErr =
+            repo.verifyAdminAccountabilityPasswordWithCooldown(verifyingPassword.orEmpty())
+          if (adminErr != null) {
+            onResult(adminErr)
+            return@launch
+          }
+        }
+      } else if (session == null && prefs.hasAccountabilityPassword) {
+        val err = repo.verifyOwnerOrAdminSlotWithCooldown(slotIndex, verifyingPassword.orEmpty())
+        if (err != null) {
+          onResult(err)
+          return@launch
+        }
+      }
+      val disabledByAdminFlag = if (!enabled && session?.isAdmin != false && session?.slotIndex != slotIndex) true else false
+      val updated = repo.setAccountabilityPasswordSlotEnabled(slotIndex, enabled, disabledByAdminFlag)
+      if (!updated) {
+        onResult("Could not update partner status.")
+        return@launch
+      }
+      _messages.tryEmit(
+        if (enabled) "${target.label} re-enabled."
+        else "${target.label} paused."
       )
       onResult(null)
     }
@@ -1318,18 +1493,106 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     onResult: (String?) -> Unit,
   ) {
     viewModelScope.launch {
-      val verifyErr =
-        repo.verifySpecificAccountabilitySlotWithCooldown(slotIndex, currentPassword)
+      val prefs = repo.getPreferences()
+      val session = _activeAccountabilitySession.value
+      if (session != null && !session.isAdmin && session.slotIndex != slotIndex) {
+        onResult("Only the Admin Accountability Partner can remove other partners.")
+        return@launch
+      }
+      val verifyErr = repo.verifyOwnerOrAdminSlotWithCooldown(slotIndex, currentPassword)
       if (verifyErr != null) {
         onResult(verifyErr)
         return@launch
       }
+      app.expansionStore.clearSlotCredentials(slotIndex)
       val hasRemaining = repo.deleteAccountabilityPasswordSlot(slotIndex)
+      if (session?.slotIndex == slotIndex) {
+        _activeAccountabilitySession.value = null
+      }
       AccountabilityAttemptLimiter.recordSuccess()
       _messages.tryEmit(
-        if (hasRemaining) "Accountability password removed."
-        else "All accountability passwords removed. Sub-settings locked."
+        if (hasRemaining) "Partner removed."
+        else "All accountability partners removed. Accountability Lock turned off."
       )
+      onResult(null)
+    }
+  }
+
+  fun verifyAdminPassword(candidate: String, onResult: (String?) -> Unit) {
+    viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      if (isNonAdminSessionLocked(prefs)) {
+        onResult("Only the Admin Accountability Partner can remove Admin.")
+        return@launch
+      }
+      onResult(repo.verifyAdminAccountabilityPasswordWithCooldown(candidate))
+    }
+  }
+
+  fun removeAdminDeleteAllPartners(adminPassword: String, onResult: (String?) -> Unit) {
+    viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      if (isNonAdminSessionLocked(prefs)) {
+        onResult("Only the Admin Accountability Partner can remove all partners.")
+        return@launch
+      }
+      val verifyErr = repo.verifyAdminAccountabilityPasswordWithCooldown(adminPassword)
+      if (verifyErr != null) {
+        onResult(verifyErr)
+        return@launch
+      }
+      app.expansionStore.clearAllSlotAccountabilityCredentials()
+      repo.deleteAllAccountabilityPartnersAndTurnOff()
+      _activeAccountabilitySession.value = null
+      AccountabilityAttemptLimiter.recordSuccess()
+      _messages.tryEmit("All accountability partners deleted and Accountability Lock turned off.")
+      onResult(null)
+    }
+  }
+
+  fun removeAdminPromotePartner(
+    adminPassword: String,
+    targetSlotIndex: Int,
+    targetPartnerPassword: String,
+    onResult: (String?) -> Unit,
+  ) {
+    viewModelScope.launch {
+      val prefs = repo.getPreferences()
+      if (isNonAdminSessionLocked(prefs)) {
+        onResult("Only the Admin Accountability Partner can promote another partner.")
+        return@launch
+      }
+      val adminErr = repo.verifyAdminAccountabilityPasswordWithCooldown(adminPassword)
+      if (adminErr != null) {
+        onResult(adminErr)
+        return@launch
+      }
+      if (targetSlotIndex !in 2..MAX_ACCOUNTABILITY_PASSWORDS) {
+        onResult("Select a valid partner to promote to Admin.")
+        return@launch
+      }
+      val targetSummary =
+        prefs.accountabilityPasswordSlots.firstOrNull { it.slotIndex == targetSlotIndex }
+      if (targetSummary == null) {
+        onResult("Selected partner was not found.")
+        return@launch
+      }
+      val targetErr =
+        repo.verifySpecificAccountabilitySlotWithCooldown(targetSlotIndex, targetPartnerPassword)
+      if (targetErr != null) {
+        onResult(targetErr)
+        return@launch
+      }
+      app.expansionStore.promoteSlotCredentialsToAdmin(targetSlotIndex)
+      val ok = repo.promoteAccountabilitySlotToAdmin(targetSlotIndex)
+      if (!ok) {
+        onResult("Could not promote partner to Admin.")
+        return@launch
+      }
+      _activeAccountabilitySession.value =
+        AccountabilitySessionPartner(slotIndex = 1, label = targetSummary.label, isAdmin = true)
+      AccountabilityAttemptLimiter.recordSuccess()
+      _messages.tryEmit("\"${targetSummary.label}\" promoted to Admin Accountability Partner.")
       onResult(null)
     }
   }
@@ -1353,6 +1616,12 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   fun setSettingsPageBlockerScope(scope: com.example.data.SettingsPageBlockerScope) {
     viewModelScope.launch {
       repo.setSettingsPageBlockerScope(scope)
+    }
+  }
+
+  fun setSettingsPageBlockerReturnToSettings(enabled: Boolean) {
+    viewModelScope.launch {
+      repo.setSettingsPageBlockerReturnToSettings(enabled)
     }
   }
 

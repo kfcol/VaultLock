@@ -3,6 +3,7 @@ package com.example
 import android.content.Context
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.ExpansionStore
 import com.example.data.SettingsPageBlockerScope
 import com.example.data.UserPreferencesRepository
 import com.example.data.VaultLockPreferences
@@ -42,10 +43,11 @@ class MultiPasswordAndSettingsBlockerTest {
   }
 
   @Test
-  fun `new preferences default to off`() {
+  fun `new preferences default to off except settings return to settings`() {
     val defaults = VaultLockPreferences()
     assertFalse(defaults.multiAccountabilityPasswordsEnabled)
     assertFalse(defaults.settingsPageBlockerEnabled)
+    assertTrue(defaults.settingsPageBlockerReturnToSettings)
     assertEquals(SettingsPageBlockerScope.ALWAYS, defaults.settingsPageBlockerScope)
   }
 
@@ -207,5 +209,89 @@ class MultiPasswordAndSettingsBlockerTest {
         settingsPageBlockerEnabled = true,
       )
     assertTrue(AccountabilityLockPolicy.requiresAccountabilityToModifySettingsPageBlocker(activeScheduleAcc))
+  }
+
+  @Test
+  fun `admin partner hierarchy promotion delete-all and per-partner nfc qr isolation work`() = runTest {
+    val expansionStore = ExpansionStore(context, prefsRepo)
+    expansionStore.clearAllSlotAccountabilityCredentials()
+    prefsRepo.clearAccountabilityPassword()
+
+    // Setup Slot 1 (Admin) + Slot 2 (Standard Partner)
+    prefsRepo.setAccountabilityPassword("admin11", label = "Admin One")
+    prefsRepo.setMultiAccountabilityPasswordsEnabled(true)
+    prefsRepo.setAccountabilityLockEnabled(true)
+    prefsRepo.setScheduleAccountabilityLockEnabled(true)
+    assertNull(prefsRepo.addAccountabilityPasswordSlot("Partner Two", "partner22"))
+
+    val initialPrefs = prefsRepo.preferencesFlow.first()
+    assertEquals(2, initialPrefs.accountabilityPasswordSlots.size)
+    assertTrue(initialPrefs.accountabilityPasswordSlots.first { it.slotIndex == 1 }.isAdmin)
+    assertFalse(initialPrefs.accountabilityPasswordSlots.first { it.slotIndex == 2 }.isAdmin)
+
+    // Bind distinct NFC & QR credentials for Slot 1 and Slot 2
+    expansionStore.bindAccountabilityNfcTagForSlot(1, "Admin One", "AABB1122")
+    val adminQr = expansionStore.generateAccountabilityQrTokenForSlot(1, "Admin One")
+    expansionStore.bindAccountabilityNfcTagForSlot(2, "Partner Two", "CCDD3344")
+    val partner2Qr = expansionStore.generateAccountabilityQrTokenForSlot(2, "Partner Two")
+
+    assertEquals(setOf(1, 2), expansionStore.getNfcSlotSet())
+    assertEquals(setOf(1, 2), expansionStore.getQrSlotSet())
+
+    // NFC / QR scan resolves the exact partner identity & admin status
+    val (nfc1Err, nfc1Partner) = expansionStore.verifyAccountabilityNfcOrQrWithSlotCooldown("aabb1122", isNfc = true)
+    assertNull(nfc1Err)
+    assertEquals(1, nfc1Partner?.slotIndex)
+    assertTrue(nfc1Partner?.isAdmin == true)
+
+    val (qr2Err, qr2Partner) = expansionStore.verifyAccountabilityNfcOrQrWithSlotCooldown(partner2Qr, isNfc = false)
+    assertNull(qr2Err)
+    assertEquals(2, qr2Partner?.slotIndex)
+    assertFalse(qr2Partner?.isAdmin == true)
+
+    // Admin disables Slot 2 -> Partner Two cannot unlock via password, NFC, or QR while disabledByAdmin
+    assertTrue(prefsRepo.setAccountabilityPasswordSlotEnabled(slotIndex = 2, enabled = false, disabledByAdmin = true))
+    val pausedPrefs = prefsRepo.preferencesFlow.first()
+    val pausedSlot2 = pausedPrefs.accountabilityPasswordSlots.first { it.slotIndex == 2 }
+    assertFalse(pausedSlot2.enabled)
+    assertTrue(pausedSlot2.disabledByAdmin)
+
+    assertNotNull(prefsRepo.verifyAccountabilityPasswordWithCooldown("partner22"))
+    assertNotNull(expansionStore.verifyAccountabilityNfcOrQrWithSlotCooldown("CCDD3344", isNfc = true).first)
+    assertNotNull(expansionStore.verifyAccountabilityNfcOrQrWithSlotCooldown(partner2Qr, isNfc = false).first)
+
+    // Admin re-enables Slot 2 -> credentials work again
+    assertTrue(prefsRepo.setAccountabilityPasswordSlotEnabled(slotIndex = 2, enabled = true, disabledByAdmin = false))
+    assertNull(prefsRepo.verifyAccountabilityPasswordWithCooldown("partner22"))
+
+    // verifyOwnerOrAdminSlotWithCooldown: Slot 1 strictly requires Admin password; Slot 2 accepts Partner Two OR Admin
+    assertNull(prefsRepo.verifyOwnerOrAdminSlotWithCooldown(1, "admin11"))
+    assertNotNull(prefsRepo.verifyOwnerOrAdminSlotWithCooldown(1, "partner22"))
+    assertNull(prefsRepo.verifyOwnerOrAdminSlotWithCooldown(2, "partner22"))
+    assertNull(prefsRepo.verifyOwnerOrAdminSlotWithCooldown(2, "admin11"))
+
+    // Promote Partner Two (Slot 2) to Admin (Slot 1) and carry over NFC/QR credentials cleanly
+    assertTrue(prefsRepo.promoteAccountabilitySlotToAdmin(2))
+    expansionStore.promoteSlotCredentialsToAdmin(2)
+    val promotedPrefs = prefsRepo.preferencesFlow.first()
+    assertEquals(1, promotedPrefs.accountabilityPasswordSlots.size)
+    assertEquals("Partner Two", promotedPrefs.accountabilityPasswordSlots.first().label)
+    assertTrue(promotedPrefs.accountabilityPasswordSlots.first().isAdmin)
+    assertNull(prefsRepo.verifyAdminAccountabilityPasswordWithCooldown("partner22"))
+    assertNotNull(prefsRepo.verifyAdminAccountabilityPasswordWithCooldown("admin11"))
+    assertNull(expansionStore.verifyAccountabilityNfcOrQrWithSlotCooldown("CCDD3344", isNfc = true).first)
+    assertNotNull(expansionStore.verifyAccountabilityNfcOrQrWithSlotCooldown("AABB1122", isNfc = true).first)
+    assertNull(expansionStore.verifyAccountabilityNfcOrQrWithSlotCooldown(partner2Qr, isNfc = false).first)
+    assertNotNull(expansionStore.verifyAccountabilityNfcOrQrWithSlotCooldown(adminQr, isNfc = false).first)
+
+    // Delete all partners & turn off Accountability Lock clears everything cleanly
+    expansionStore.clearAllSlotAccountabilityCredentials()
+    prefsRepo.deleteAllAccountabilityPartnersAndTurnOff()
+    val cleared = prefsRepo.preferencesFlow.first()
+    assertFalse(cleared.hasAccountabilityPassword)
+    assertFalse(cleared.accountabilityLockEnabled)
+    assertTrue(cleared.accountabilityPasswordSlots.isEmpty())
+    assertTrue(expansionStore.getNfcSlotSet().isEmpty())
+    assertTrue(expansionStore.getQrSlotSet().isEmpty())
   }
 }

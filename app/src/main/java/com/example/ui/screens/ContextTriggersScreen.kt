@@ -89,6 +89,9 @@ import com.example.ui.ExpansionUiState
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.BackToTopButton
+import com.example.ui.components.PermissionRequirementDialog
+import com.example.ui.components.PermissionRequirementKind
+import com.example.ui.components.PermissionRequirementRequest
 import com.example.ui.components.QrCodePreviewBox
 import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.SingleLineFitText
@@ -111,6 +114,59 @@ fun ContextTriggersScreen(
   var showTriggerDialog by remember { mutableStateOf(false) }
   var editingTrigger by remember { mutableStateOf<ContextTriggerEntity?>(null) }
   var previewQrTrigger by remember { mutableStateOf<ContextTriggerEntity?>(null) }
+  var pendingPermissionRequest by remember { mutableStateOf<PermissionRequirementRequest?>(null) }
+
+  fun checkTriggerPermission(
+    triggerType: String,
+    featureLabel: String,
+    onGrantedAction: () -> Unit,
+  ): Boolean {
+    return when (triggerType) {
+      ContextTriggerType.WIFI_SSID,
+      ContextTriggerType.GEOFENCE -> {
+        if (PermissionStatusHelper.hasLocationPermission(context)) {
+          true
+        } else {
+          pendingPermissionRequest =
+            PermissionRequirementRequest(
+              kind = PermissionRequirementKind.LOCATION_PERMISSION,
+              featureName = featureLabel,
+              detail =
+                if (triggerType == ContextTriggerType.WIFI_SSID) {
+                  "Location permission is required on Android to detect the connected Wi-Fi network SSID."
+                } else {
+                  "Location permission is required on Android to monitor geofence entry and exit triggers."
+                },
+              onRuntimeGranted = onGrantedAction,
+            )
+          false
+        }
+      }
+      ContextTriggerType.NFC_TAG -> {
+        val snap = PermissionStatusHelper.inspect(context)
+        if (!snap.hasNfcHardware) {
+          pendingPermissionRequest =
+            PermissionRequirementRequest(
+              kind = PermissionRequirementKind.NFC_UNSUPPORTED,
+              featureName = featureLabel,
+              detail = "This device does not appear to have NFC hardware.",
+            )
+          false
+        } else if (!snap.isNfcEnabled) {
+          pendingPermissionRequest =
+            PermissionRequirementRequest(
+              kind = PermissionRequirementKind.NFC_ENABLED,
+              featureName = featureLabel,
+              detail = "Turn on NFC in Android Settings before enabling an NFC Chip trigger.",
+            )
+          false
+        } else {
+          true
+        }
+      }
+      else -> true
+    }
+  }
 
   val listState = rememberLazyListState()
   val scope = rememberCoroutineScope()
@@ -210,7 +266,16 @@ fun ContextTriggersScreen(
               editingTrigger = trigger
               showTriggerDialog = true
             },
-            onToggle = { onToggleTrigger(trigger.id, it) },
+            onToggle = { enabled ->
+              if (
+                !enabled ||
+                  checkTriggerPermission(trigger.triggerType, trigger.label) {
+                    onToggleTrigger(trigger.id, true)
+                  }
+              ) {
+                onToggleTrigger(trigger.id, enabled)
+              }
+            },
             onDelete = { onDeleteTrigger(trigger.id) },
             onPreviewQr = { previewQrTrigger = trigger },
           )
@@ -239,9 +304,27 @@ fun ContextTriggersScreen(
         editingTrigger = null
       },
       onSave = { trigger ->
-        showTriggerDialog = false
-        editingTrigger = null
-        onSaveTrigger(trigger)
+        if (
+          !trigger.enabled ||
+            checkTriggerPermission(trigger.triggerType, trigger.label) {
+              showTriggerDialog = false
+              editingTrigger = null
+              onSaveTrigger(trigger)
+            }
+        ) {
+          showTriggerDialog = false
+          editingTrigger = null
+          onSaveTrigger(trigger)
+        }
+      },
+      onRequestCameraPermission = { onGranted ->
+        pendingPermissionRequest =
+          PermissionRequirementRequest(
+            kind = PermissionRequirementKind.CAMERA_PERMISSION,
+            featureName = "Scan Trigger QR",
+            detail = "Camera permission is needed to scan an existing QR code for this trigger.",
+            onRuntimeGranted = onGranted,
+          )
       },
     )
   }
@@ -288,6 +371,11 @@ fun ContextTriggersScreen(
       },
     )
   }
+
+  PermissionRequirementDialog(
+    request = pendingPermissionRequest,
+    onDismiss = { pendingPermissionRequest = null },
+  )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -426,6 +514,7 @@ private fun AddOrEditContextTriggerDialog(
   onShowMessage: (String) -> Unit,
   onDismiss: () -> Unit,
   onSave: (ContextTriggerEntity) -> Unit,
+  onRequestCameraPermission: ((() -> Unit) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val initialListId =
@@ -620,7 +709,16 @@ private fun AddOrEditContextTriggerDialog(
                 }
               },
               second = { m ->
-                OutlinedButton(onClick = { showQrScanner = true }, modifier = m) {
+                OutlinedButton(
+                  onClick = {
+                    if (PermissionStatusHelper.hasCameraPermission(context) || onRequestCameraPermission == null) {
+                      showQrScanner = true
+                    } else {
+                      onRequestCameraPermission { showQrScanner = true }
+                    }
+                  },
+                  modifier = m,
+                ) {
                   SingleLineFitText("Scan Existing")
                 }
               },

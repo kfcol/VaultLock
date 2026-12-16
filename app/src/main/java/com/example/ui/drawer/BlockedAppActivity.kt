@@ -2,6 +2,7 @@ package com.example.ui.drawer
 
 import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -88,6 +90,7 @@ class BlockedAppActivity : ComponentActivity() {
   private var explicitListName by mutableStateOf<String?>(null)
   private var explicitReasonSubtitle by mutableStateOf<String?>(null)
   private var showDrawerButtonExtra by mutableStateOf(false)
+  private var isSettingsPageBlockExtra by mutableStateOf(false)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -112,6 +115,7 @@ class BlockedAppActivity : ComponentActivity() {
           explicitListName = explicitListName,
           explicitReasonSubtitle = explicitReasonSubtitle,
           showDrawerButtonExtra = showDrawerButtonExtra,
+          isSettingsPageBlock = isSettingsPageBlockExtra,
           preferences = prefs,
           onOpenDrawer = {
             startActivity(
@@ -121,6 +125,7 @@ class BlockedAppActivity : ComponentActivity() {
             )
             finishAndRemoveTask()
           },
+          onReturnToSettings = { returnToSettingsAndFinish() },
           onReturnHome = { returnToHomeAndFinish() },
           onDeactivatedAll = { returnToHomeAndFinish() },
         )
@@ -140,6 +145,7 @@ class BlockedAppActivity : ComponentActivity() {
     explicitReasonSubtitle =
       intent?.getStringExtra(EXTRA_REASON_SUBTITLE)?.takeIf { it.isNotBlank() }
     showDrawerButtonExtra = intent?.getBooleanExtra(EXTRA_SHOW_DRAWER_BUTTON, false) == true
+    isSettingsPageBlockExtra = intent?.getBooleanExtra(EXTRA_IS_SETTINGS_PAGE_BLOCK, false) == true
   }
 
   override fun onStart() {
@@ -155,6 +161,23 @@ class BlockedAppActivity : ComponentActivity() {
     super.onStop()
     VaultLockAccessibilityService.requestFloatingButtonSync()
     if (!isChangingConfigurations && !isFinishing) {
+      finishAndRemoveTask()
+    }
+  }
+
+  private fun returnToSettingsAndFinish() {
+    val settingsIntent =
+      Intent(Settings.ACTION_SETTINGS).apply {
+        addFlags(
+          Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
+        )
+      }
+    val launched = runCatching { startActivity(settingsIntent); true }.getOrDefault(false)
+    if (!launched) {
+      returnToHomeAndFinish()
+    } else {
       finishAndRemoveTask()
     }
   }
@@ -177,6 +200,7 @@ class BlockedAppActivity : ComponentActivity() {
     const val EXTRA_LIST_NAME = "extra_list_name"
     const val EXTRA_REASON_SUBTITLE = "extra_reason_subtitle"
     const val EXTRA_SHOW_DRAWER_BUTTON = "extra_show_drawer_button"
+    const val EXTRA_IS_SETTINGS_PAGE_BLOCK = "extra_is_settings_page_block"
 
     @Volatile
     var isVisible: Boolean = false
@@ -195,8 +219,10 @@ private fun BlockedAppPopupContent(
   explicitListName: String?,
   explicitReasonSubtitle: String?,
   showDrawerButtonExtra: Boolean,
+  isSettingsPageBlock: Boolean,
   preferences: VaultLockPreferences,
   onOpenDrawer: () -> Unit,
+  onReturnToSettings: () -> Unit,
   onReturnHome: () -> Unit,
   onDeactivatedAll: () -> Unit,
 ) {
@@ -214,12 +240,16 @@ private fun BlockedAppPopupContent(
   var passwordError by remember { mutableStateOf<String?>(null) }
   var isVerifying by remember { mutableStateOf(false) }
 
+  val useGoBackToSettings = isSettingsPageBlock && preferences.settingsPageBlockerReturnToSettings
+
   BackHandler {
     if (showDrawerButtonExtra ||
       activeState.resolvedAllowlistAction(preferences.allowlistEnforcementAction) ==
         AllowlistEnforcementAction.LOCKED_POPUP_AND_DRAWER
     ) {
       onOpenDrawer()
+    } else if (useGoBackToSettings) {
+      onReturnToSettings()
     } else {
       onReturnHome()
     }
@@ -504,6 +534,21 @@ private fun BlockedAppPopupContent(
             Spacer(Modifier.width(8.dp))
             SingleLineFitText(
               text = "Go to Allowed Apps Drawer",
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        } else if (useGoBackToSettings) {
+          Button(
+            onClick = onReturnToSettings,
+            shape = RoundedCornerShape(16.dp),
+            modifier =
+              Modifier.fillMaxWidth().height(54.dp).testTag("blocked_app_return_settings_button"),
+          ) {
+            Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            SingleLineFitText(
+              text = "Go Back to Settings",
               style = MaterialTheme.typography.titleMedium,
               fontWeight = FontWeight.SemiBold,
             )

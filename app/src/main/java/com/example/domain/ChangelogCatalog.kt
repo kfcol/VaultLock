@@ -17,10 +17,25 @@ object ChangelogCatalog {
   val entries: List<ChangelogEntry> =
     listOf(
       ChangelogEntry(
+        versionLabel = "v3.2.0-pre",
+        dateLabel = "Dec 16, 2026",
+        title = "Admin Accountability Hierarchy, Per-Partner NFC/QR Keys, Settings Blocker Return & Permission Gates",
+        isLatest = true,
+        highlights =
+          listOf(
+            "Promoted Partner #1 to Admin Accountability Partner with exclusive authority to change global Accountability Lock rules, add partners, or pause/delete any other partner's password and NFC/QR keys.",
+            "Added a live Logged-In Partner & Permissions bubble at the top of Accountability Lock Settings showing who unlocked the screen (Admin vs. Standard Partner #2–#5) and what actions their role allows (Standard Partners can manage their own slot & NFC/QR credentials and turn off schedules, while global settings stay Admin-only).",
+            "Upgraded Partner NFC Chips & QR Keys to per-partner credentials inside each partner's card (Slots 1–5): binding/replacing requires the slot owner's password, and NFC/QR keys are delete-only (removable by the creator or Admin) with no disable toggle.",
+            "Replaced silent Slot 1 deletion with a 2-step Admin Removal dialog (requires Admin password) letting you either Delete All Partners & Turn Off Accountability Lock or Promote Partner #2–#5 to Admin (confirmed by that partner's password, preserving their NFC/QR credentials).",
+            "Added \"Go Back to Settings\" mode on the Settings Page Blocker (ON by default, protected alongside the Settings Page Blocker under Accountability Lock) so blocked Settings subpages return you directly to Android's main Settings menu instead of exiting to Home.",
+            "Added permission-granted enforcement with clear setup/Android Settings dialogs across Accountability NFC/QR keys, Settings Page Blocker, Device Admin & Accessibility guards, Notification Access & System DND muting, Auto-block New Installs, App-Open Privacy Lock, Floating Drawer Button, Short-Form/Web Filters, and Wi-Fi/Geofence/NFC/QR Context Triggers.",
+          ),
+      ),
+      ChangelogEntry(
         versionLabel = "v3.0.0",
         dateLabel = "Dec 12, 2026",
         title = "Live Feed/Web Filter Engine, Website Editing & Presets, 24h Reset & Until-Exit Triggers",
-        isLatest = true,
+        isLatest = false,
         highlights =
           listOf(
             "Rebuilt the Short-Form Feed, Website & Keyword blocking engine to listen to live scrolling, clicks, typing, and window content changes with deep UI tree traversal, multi-window browser inspection, and host-boundary + path matching (YouTube Shorts, Instagram/Facebook Reels, TikTok, Snapchat Spotlight, browser domains & page keywords).",

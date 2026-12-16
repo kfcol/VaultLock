@@ -83,12 +83,16 @@ import com.example.data.DrawerSortMode
 import com.example.domain.AppIconPreset
 import com.example.domain.AppThemeOption
 import com.example.domain.CustomThemePalette
+import com.example.domain.PermissionStatusHelper
 import com.example.service.VaultLockTileService
 import com.example.ui.VaultLockUiState
 import com.example.ui.components.AdaptiveButtonRow
 import com.example.ui.components.BackToTopButton
 import com.example.ui.components.CustomThemeEditorDialog
 import com.example.ui.components.PaletteMiniDots
+import com.example.ui.components.PermissionRequirementDialog
+import com.example.ui.components.PermissionRequirementKind
+import com.example.ui.components.PermissionRequirementRequest
 import com.example.ui.components.SingleLineFitText
 import com.example.ui.components.StatusPill
 import com.example.ui.components.ThemedAppIconSection
@@ -128,6 +132,7 @@ fun CosmeticsSettingsScreen(
   onSetBlockedPopupCustomization: (String, String, Boolean) -> Unit = { _, _, _ -> },
   onSetCardDensityCompact: (Boolean) -> Unit = {},
   onShowMessage: (String) -> Unit,
+  onOpenSetup: (() -> Unit)? = null,
   scrollTo: String? = null,
   onNotifySettingsSaved: () -> Unit = {},
   modifier: Modifier = Modifier,
@@ -144,6 +149,7 @@ fun CosmeticsSettingsScreen(
   val hiddenAppCount = uiState.drawerAppConfigs.values.count { it.isHidden }
 
   var showCustomThemeEditor by remember { mutableStateOf(false) }
+  var pendingPermissionRequest by remember { mutableStateOf<PermissionRequirementRequest?>(null) }
   var speedDialInput by remember(prefs.drawerPinnedDialNumbers) {
     mutableStateOf(prefs.drawerPinnedDialNumbers)
   }
@@ -409,8 +415,18 @@ fun CosmeticsSettingsScreen(
                   testTag = "toggle_floating_drawer_button",
                   highlight = highlightedId == "floating_drawer_button",
                   onCheckedChange = { enabled ->
-                    modifiedSettings = true
-                    onSetFloatingDrawerButtonEnabled(enabled)
+                    if (enabled && !PermissionStatusHelper.isAccessibilityServiceEnabled(context)) {
+                      pendingPermissionRequest =
+                        PermissionRequirementRequest(
+                          kind = PermissionRequirementKind.ACCESSIBILITY,
+                          featureName = "Floating Drawer Button",
+                          detail =
+                            "Allagí's Accessibility Service must be enabled to render the floating Allowed Apps button over other apps during Allowlist locks.",
+                        )
+                    } else {
+                      modifiedSettings = true
+                      onSetFloatingDrawerButtonEnabled(enabled)
+                    }
                   },
                 )
 
@@ -1166,4 +1182,10 @@ fun CosmeticsSettingsScreen(
       },
     )
   }
+
+  PermissionRequirementDialog(
+    request = pendingPermissionRequest,
+    onDismiss = { pendingPermissionRequest = null },
+    onOpenSetup = onOpenSetup,
+  )
 }
