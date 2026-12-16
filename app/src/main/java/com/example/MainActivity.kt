@@ -686,7 +686,16 @@ fun VaultLockRoot(
           navController.popBackStack(ROUTE_MAIN_TABS, inclusive = false)
           coroutineScope.launch { pagerState.scrollToPage(targetIndex) }
         } else if (pagerState.currentPage != targetIndex || pagerState.targetPage != targetIndex) {
-          coroutineScope.launch { pagerState.scrollToPage(targetIndex) }
+          coroutineScope.launch {
+            if (kotlin.math.abs(pagerState.currentPage - targetIndex) <= 1) {
+              pagerState.animateScrollToPage(
+                page = targetIndex,
+                animationSpec = tween(240, easing = FastOutSlowInEasing),
+              )
+            } else {
+              pagerState.scrollToPage(targetIndex)
+            }
+          }
         }
       }
     }
@@ -999,23 +1008,37 @@ fun VaultLockRoot(
           navController = navController,
           startDestination = ROUTE_MAIN_TABS,
           enterTransition = {
-            fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+            fadeIn(tween(240, easing = FastOutSlowInEasing)) +
               slideIntoContainer(
                 towards = AnimatedContentTransitionScope.SlideDirection.Start,
-                animationSpec = tween(220, easing = FastOutSlowInEasing),
-                initialOffset = { it / 14 },
+                animationSpec = tween(250, easing = FastOutSlowInEasing),
+                initialOffset = { it / 10 },
               )
           },
-          exitTransition = { fadeOut(tween(150)) },
+          exitTransition = {
+            fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+              slideOutOfContainer(
+                towards = AnimatedContentTransitionScope.SlideDirection.Start,
+                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                targetOffset = { it / 14 },
+              )
+          },
           popEnterTransition = {
-            fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+            fadeIn(tween(240, easing = FastOutSlowInEasing)) +
               slideIntoContainer(
                 towards = AnimatedContentTransitionScope.SlideDirection.End,
-                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                animationSpec = tween(250, easing = FastOutSlowInEasing),
                 initialOffset = { it / 14 },
               )
           },
-          popExitTransition = { fadeOut(tween(150)) },
+          popExitTransition = {
+            fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+              slideOutOfContainer(
+                towards = AnimatedContentTransitionScope.SlideDirection.End,
+                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                targetOffset = { it / 10 },
+              )
+          },
           modifier = Modifier.fillMaxSize(),
         ) {
           composable(ROUTE_MAIN_TABS) {
@@ -1099,6 +1122,143 @@ fun VaultLockRoot(
                   }
                 }
               }
+              val onOpenAllowlistTab: () -> Unit =
+                remember(navigateToTab) { { navigateToTab(ROUTE_ALLOWLIST) } }
+              val onOpenAdvancedRoot =
+                remember(openAdvancedSettingsScreen) { { openAdvancedSettingsScreen(null) } }
+              val onOpenDrawerForList: (Long?) -> Unit =
+                remember(openDrawerOrganizerScreen) { { listId -> openDrawerOrganizerScreen(listId, null) } }
+              val onDismissNoPasswordNotice: () -> Unit =
+                remember(viewModel) { { viewModel.setHasDismissedNoPasswordNotice(true) } }
+              val onDraggingChangedCb: (Boolean) -> Unit =
+                remember { { dragging -> isChildListDragging = dragging } }
+              val onOpenStatsAppFilter =
+                remember(navController) {
+                  { navController.navigate(ROUTE_STATS_APP_FILTER) { launchSingleTop = true } }
+                }
+              val onOpenChangelogScreen =
+                remember(navController) {
+                  { navController.navigate(ROUTE_CHANGELOG) { launchSingleTop = true } }
+                }
+              val onOpenPrivacyPolicyScreen =
+                remember(navController) {
+                  { navController.navigate(ROUTE_PRIVACY_POLICY) { launchSingleTop = true } }
+                }
+              val onOpenAccountabilityFromSettings: (String?) -> Unit =
+                remember(openAccountabilitySettingsScreen) {
+                  { scrollTo -> openAccountabilitySettingsScreen(scrollTo, false) }
+                }
+              val onExportBackupUri: (Uri) -> Unit =
+                remember(viewModel, context) { { uri -> viewModel.exportBackupToUri(context, uri) } }
+              val onImportBackupUri: (Uri) -> Unit =
+                remember(viewModel, context) { { uri -> viewModel.importBackupFromUri(context, uri) } }
+              val onVerifyImportBackupUri: (Uri, String?, (String?) -> Unit) -> Unit =
+                remember(viewModel, context) {
+                  { uri, pwd, cb -> viewModel.verifyAndImportBackupFromUri(context, uri, pwd, cb) }
+                }
+              val onLockNowCreateListExtended: (
+                com.example.ui.components.AppListEditorResult,
+                Boolean,
+                (Long) -> Unit,
+              ) -> Unit =
+                remember(viewModel) {
+                  { res, assignToLockNow, onCreated ->
+                    viewModel.createAppList(
+                      name = res.name,
+                      isBlocklistMode = res.isBlocklistMode,
+                      packages = res.selectedPackages,
+                      setAsDefault = res.setAsDefault,
+                      assignToLockNow = assignToLockNow,
+                      onCreated = onCreated,
+                      listMode = res.listMode,
+                      dailyBudgetMinutes = res.dailyBudgetMinutes,
+                      budgetAction = res.budgetAction,
+                      dailyLaunchLimit = res.dailyLaunchLimit,
+                      maxMinutesPerLaunch = res.maxMinutesPerLaunch,
+                      pauseBeforeOpenSeconds = res.pauseBeforeOpenSeconds,
+                      pauseDurationChoices = res.pauseDurationChoices,
+                      pauseCustomMessage = res.pauseCustomMessage,
+                      colorTagKey = res.colorTagKey,
+                      iconTagKey = res.iconTagKey,
+                    )
+                  }
+                }
+              val onSchedulesCreateList: (
+                String,
+                Boolean,
+                Set<String>,
+                Boolean,
+                (Long) -> Unit,
+              ) -> Unit =
+                remember(viewModel) {
+                  { name, isBlocklistMode, packages, setAsDefault, onCreated ->
+                    viewModel.createAppList(
+                      name = name,
+                      isBlocklistMode = isBlocklistMode,
+                      packages = packages,
+                      setAsDefault = setAsDefault,
+                      assignToLockNow = false,
+                      onCreated = onCreated,
+                    )
+                  }
+                }
+              val onCreateListExtendedNoAssign: (
+                com.example.ui.components.AppListEditorResult,
+                (Long) -> Unit,
+              ) -> Unit =
+                remember(viewModel) {
+                  { res, onCreated ->
+                    viewModel.createAppList(
+                      name = res.name,
+                      isBlocklistMode = res.isBlocklistMode,
+                      packages = res.selectedPackages,
+                      setAsDefault = res.setAsDefault,
+                      assignToLockNow = false,
+                      onCreated = onCreated,
+                      listMode = res.listMode,
+                      dailyBudgetMinutes = res.dailyBudgetMinutes,
+                      budgetAction = res.budgetAction,
+                      dailyLaunchLimit = res.dailyLaunchLimit,
+                      maxMinutesPerLaunch = res.maxMinutesPerLaunch,
+                      pauseBeforeOpenSeconds = res.pauseBeforeOpenSeconds,
+                      pauseDurationChoices = res.pauseDurationChoices,
+                      pauseCustomMessage = res.pauseCustomMessage,
+                      colorTagKey = res.colorTagKey,
+                      iconTagKey = res.iconTagKey,
+                    )
+                  }
+                }
+              val onVerifyUpdateListExtended: (
+                Long,
+                com.example.ui.components.AppListEditorResult,
+                String?,
+                (String?) -> Unit,
+              ) -> Unit =
+                remember(viewModel) {
+                  { listId, res, pwd, cb ->
+                    viewModel.verifyAndUpdateAppList(
+                      listId = listId,
+                      name = res.name,
+                      isBlocklistMode = res.isBlocklistMode,
+                      packages = res.selectedPackages,
+                      setAsDefault = res.setAsDefault,
+                      password = pwd,
+                      onResult = cb,
+                      listMode = res.listMode,
+                      dailyBudgetMinutes = res.dailyBudgetMinutes,
+                      budgetAction = res.budgetAction,
+                      dailyLaunchLimit = res.dailyLaunchLimit,
+                      maxMinutesPerLaunch = res.maxMinutesPerLaunch,
+                      pauseBeforeOpenSeconds = res.pauseBeforeOpenSeconds,
+                      pauseDurationChoices = res.pauseDurationChoices,
+                      pauseCustomMessage = res.pauseCustomMessage,
+                      colorTagKey = res.colorTagKey,
+                      iconTagKey = res.iconTagKey,
+                      updateTagsAndLimits = true,
+                    )
+                  }
+                }
+
               HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = !isChildListDragging,
@@ -1125,53 +1285,13 @@ fun VaultLockRoot(
                     onVerifyAndCancelLockNow = viewModel::verifyAndCancelLockNow,
                     onVerifyAndDeactivateAll = viewModel::verifyAndDeactivateAll,
                     onOpenSetup = openSetupScreen,
-                    onOpenAllowlist = { navigateToTab(ROUTE_ALLOWLIST) },
-                    onOpenAdvancedSettings = { openAdvancedSettingsScreen(null) },
-                    onOpenDrawerOrganizer = { listId -> openDrawerOrganizerScreen(listId, null) },
-                    onDismissNoPasswordNotice = { viewModel.setHasDismissedNoPasswordNotice(true) },
+                    onOpenAllowlist = onOpenAllowlistTab,
+                    onOpenAdvancedSettings = onOpenAdvancedRoot,
+                    onOpenDrawerOrganizer = onOpenDrawerForList,
+                    onDismissNoPasswordNotice = onDismissNoPasswordNotice,
                     onStartLockNowUntilClockTime = viewModel.expansion::startLockNowUntilClockTime,
-                    onCreateAppListExtended = { res, assignToLockNow, onCreated ->
-                      viewModel.createAppList(
-                        name = res.name,
-                        isBlocklistMode = res.isBlocklistMode,
-                        packages = res.selectedPackages,
-                        setAsDefault = res.setAsDefault,
-                        assignToLockNow = assignToLockNow,
-                        onCreated = onCreated,
-                        listMode = res.listMode,
-                        dailyBudgetMinutes = res.dailyBudgetMinutes,
-                        budgetAction = res.budgetAction,
-                        dailyLaunchLimit = res.dailyLaunchLimit,
-                        maxMinutesPerLaunch = res.maxMinutesPerLaunch,
-                        pauseBeforeOpenSeconds = res.pauseBeforeOpenSeconds,
-                        pauseDurationChoices = res.pauseDurationChoices,
-                        pauseCustomMessage = res.pauseCustomMessage,
-                        colorTagKey = res.colorTagKey,
-                        iconTagKey = res.iconTagKey,
-                      )
-                    },
-                    onVerifyAndUpdateAppListExtended = { listId, res, pwd, cb ->
-                      viewModel.verifyAndUpdateAppList(
-                        listId = listId,
-                        name = res.name,
-                        isBlocklistMode = res.isBlocklistMode,
-                        packages = res.selectedPackages,
-                        setAsDefault = res.setAsDefault,
-                        password = pwd,
-                        onResult = cb,
-                        listMode = res.listMode,
-                        dailyBudgetMinutes = res.dailyBudgetMinutes,
-                        budgetAction = res.budgetAction,
-                        dailyLaunchLimit = res.dailyLaunchLimit,
-                        maxMinutesPerLaunch = res.maxMinutesPerLaunch,
-                        pauseBeforeOpenSeconds = res.pauseBeforeOpenSeconds,
-                        pauseDurationChoices = res.pauseDurationChoices,
-                        pauseCustomMessage = res.pauseCustomMessage,
-                        colorTagKey = res.colorTagKey,
-                        iconTagKey = res.iconTagKey,
-                        updateTagsAndLimits = true,
-                      )
-                    },
+                    onCreateAppListExtended = onLockNowCreateListExtended,
+                    onVerifyAndUpdateAppListExtended = onVerifyUpdateListExtended,
                     onVerifyPartnerToken = viewModel::authorizePartnerToken,
                     activeUntilExitTriggerLabel = expansionState.activeUntilExitTriggerLabel,
                     scrollResetToken = pageScrollResetTokens[page],
@@ -1186,137 +1306,41 @@ fun VaultLockRoot(
                     onVerifyAndSaveSchedule = viewModel::verifyAndSaveSchedule,
                     onVerifyAndDeleteSchedule = viewModel::verifyAndDeleteSchedule,
                     onVerifyAndDeactivateAll = viewModel::verifyAndDeactivateAll,
-                    onCreateAppList = { name, isBlocklistMode, packages, setAsDefault, onCreated ->
-                      viewModel.createAppList(
-                        name = name,
-                        isBlocklistMode = isBlocklistMode,
-                        packages = packages,
-                        setAsDefault = setAsDefault,
-                        assignToLockNow = false,
-                        onCreated = onCreated,
-                      )
-                    },
+                    onCreateAppList = onSchedulesCreateList,
                     onVerifyAndUpdateAppList = viewModel::verifyAndUpdateAppList,
                     onMarkFirstLockConfirmed = viewModel::markFirstLockConfirmed,
                     onSetWarnZeroAllowedApps = viewModel::setWarnZeroAllowedApps,
                     onOpenSetup = openSetupScreen,
-                    onOpenAdvancedSettings = { openAdvancedSettingsScreen(null) },
-                    onOpenDrawerOrganizer = { listId -> openDrawerOrganizerScreen(listId, null) },
+                    onOpenAdvancedSettings = onOpenAdvancedRoot,
+                    onOpenDrawerOrganizer = onOpenDrawerForList,
                     onReorderSchedules = viewModel::reorderSchedules,
                     onVerifyAndDeleteSchedules = viewModel::verifyAndDeleteSchedules,
-                    onDraggingChanged = { dragging -> isChildListDragging = dragging },
+                    onDraggingChanged = onDraggingChangedCb,
                     onDuplicateSchedule = viewModel.expansion::duplicateSchedule,
                     onSkipNextOccurrence = viewModel.expansion::skipNextScheduleOccurrence,
                     onClearScheduleSkip = viewModel.expansion::clearScheduleSkip,
                     onBulkSetSchedulesEnabled = viewModel.expansion::bulkSetSchedulesEnabled,
                     onSetVacationPauseHours = viewModel.expansion::setVacationPauseHours,
                     onOpenContextTriggers = openContextTriggersScreen,
-                    onCreateAppListExtended = { res, onCreated ->
-                      viewModel.createAppList(
-                        name = res.name,
-                        isBlocklistMode = res.isBlocklistMode,
-                        packages = res.selectedPackages,
-                        setAsDefault = res.setAsDefault,
-                        assignToLockNow = false,
-                        onCreated = onCreated,
-                        listMode = res.listMode,
-                        dailyBudgetMinutes = res.dailyBudgetMinutes,
-                        budgetAction = res.budgetAction,
-                        dailyLaunchLimit = res.dailyLaunchLimit,
-                        maxMinutesPerLaunch = res.maxMinutesPerLaunch,
-                        pauseBeforeOpenSeconds = res.pauseBeforeOpenSeconds,
-                        pauseDurationChoices = res.pauseDurationChoices,
-                        pauseCustomMessage = res.pauseCustomMessage,
-                        colorTagKey = res.colorTagKey,
-                        iconTagKey = res.iconTagKey,
-                      )
-                    },
-                    onVerifyAndUpdateAppListExtended = { listId, res, pwd, cb ->
-                      viewModel.verifyAndUpdateAppList(
-                        listId = listId,
-                        name = res.name,
-                        isBlocklistMode = res.isBlocklistMode,
-                        packages = res.selectedPackages,
-                        setAsDefault = res.setAsDefault,
-                        password = pwd,
-                        onResult = cb,
-                        listMode = res.listMode,
-                        dailyBudgetMinutes = res.dailyBudgetMinutes,
-                        budgetAction = res.budgetAction,
-                        dailyLaunchLimit = res.dailyLaunchLimit,
-                        maxMinutesPerLaunch = res.maxMinutesPerLaunch,
-                        pauseBeforeOpenSeconds = res.pauseBeforeOpenSeconds,
-                        pauseDurationChoices = res.pauseDurationChoices,
-                        pauseCustomMessage = res.pauseCustomMessage,
-                        colorTagKey = res.colorTagKey,
-                        iconTagKey = res.iconTagKey,
-                        updateTagsAndLimits = true,
-                      )
-                    },
+                    onCreateAppListExtended = onCreateListExtendedNoAssign,
+                    onVerifyAndUpdateAppListExtended = onVerifyUpdateListExtended,
                     onVerifyPartnerToken = viewModel::authorizePartnerToken,
                     scrollResetToken = pageScrollResetTokens[page],
                   )
                 ROUTE_ALLOWLIST ->
                   AllowlistScreen(
                     uiState = uiState,
-                    onCreateList = { name, isBlocklistMode, packages, setAsDefault, onCreated ->
-                      viewModel.createAppList(
-                        name = name,
-                        isBlocklistMode = isBlocklistMode,
-                        packages = packages,
-                        setAsDefault = setAsDefault,
-                        onCreated = onCreated,
-                      )
-                    },
+                    onCreateList = onSchedulesCreateList,
                     onVerifyAndUpdateList = viewModel::verifyAndUpdateAppList,
                     onVerifyAndDeleteList = viewModel::verifyAndDeleteAppList,
                     onSetDefaultList = viewModel::setDefaultAppListId,
                     onVerifyAndSetDefaultList = viewModel::verifyAndSetDefaultAppListId,
-                    onOpenDrawerOrganizer = { listId -> openDrawerOrganizerScreen(listId, null) },
+                    onOpenDrawerOrganizer = onOpenDrawerForList,
                     onReorderLists = viewModel::reorderAppLists,
                     onVerifyAndDeleteLists = viewModel::verifyAndDeleteAppLists,
-                    onDraggingChanged = { dragging -> isChildListDragging = dragging },
-                    onCreateListExtended = { res, onCreated ->
-                      viewModel.createAppList(
-                        name = res.name,
-                        isBlocklistMode = res.isBlocklistMode,
-                        packages = res.selectedPackages,
-                        setAsDefault = res.setAsDefault,
-                        onCreated = onCreated,
-                        listMode = res.listMode,
-                        dailyBudgetMinutes = res.dailyBudgetMinutes,
-                        budgetAction = res.budgetAction,
-                        dailyLaunchLimit = res.dailyLaunchLimit,
-                        maxMinutesPerLaunch = res.maxMinutesPerLaunch,
-                        pauseBeforeOpenSeconds = res.pauseBeforeOpenSeconds,
-                        pauseDurationChoices = res.pauseDurationChoices,
-                        pauseCustomMessage = res.pauseCustomMessage,
-                        colorTagKey = res.colorTagKey,
-                        iconTagKey = res.iconTagKey,
-                      )
-                    },
-                    onVerifyAndUpdateListExtended = { listId, res, pwd, cb ->
-                      viewModel.verifyAndUpdateAppList(
-                        listId = listId,
-                        name = res.name,
-                        isBlocklistMode = res.isBlocklistMode,
-                        packages = res.selectedPackages,
-                        setAsDefault = res.setAsDefault,
-                        password = pwd,
-                        onResult = cb,
-                        listMode = res.listMode,
-                        dailyBudgetMinutes = res.dailyBudgetMinutes,
-                        budgetAction = res.budgetAction,
-                        dailyLaunchLimit = res.dailyLaunchLimit,
-                        maxMinutesPerLaunch = res.maxMinutesPerLaunch,
-                        pauseBeforeOpenSeconds = res.pauseBeforeOpenSeconds,
-                        pauseDurationChoices = res.pauseDurationChoices,
-                        pauseCustomMessage = res.pauseCustomMessage,
-                        colorTagKey = res.colorTagKey,
-                        iconTagKey = res.iconTagKey,
-                        updateTagsAndLimits = true,
-                      )
-                    },
+                    onDraggingChanged = onDraggingChangedCb,
+                    onCreateListExtended = onCreateListExtendedNoAssign,
+                    onVerifyAndUpdateListExtended = onVerifyUpdateListExtended,
                     onDuplicateList = viewModel.expansion::duplicateAppList,
                     onOpenContentFilters = openContentFiltersScreen,
                     onVerifyPartnerToken = viewModel::authorizePartnerToken,
@@ -1329,9 +1353,7 @@ fun VaultLockRoot(
                     onSelectChartDays = viewModel::setStatsChartDays,
                     onSetUsageBaselineWindowDays = viewModel::setUsageBaselineWindowDays,
                     onResetUsageTracking = viewModel::resetUsageTracking,
-                    onOpenStatsAppFilter = {
-                      navController.navigate(ROUTE_STATS_APP_FILTER) { launchSingleTop = true }
-                    },
+                    onOpenStatsAppFilter = onOpenStatsAppFilter,
                     scrollResetToken = pageScrollResetTokens[page],
                   )
                 ROUTE_SETTINGS ->
@@ -1342,25 +1364,17 @@ fun VaultLockRoot(
                     onOpenDrawerOrganizer = openDrawerOrganizerScreen,
                     onOpenAdvancedSettings = openAdvancedSettingsScreen,
                     onOpenBlockedSettingsPages = openBlockedSettingsPagesScreen,
-                    onOpenAccountabilitySettings = { scrollTo ->
-                      openAccountabilitySettingsScreen(scrollTo, false)
-                    },
+                    onOpenAccountabilitySettings = onOpenAccountabilityFromSettings,
                     onOpenContentFilters = openContentFiltersScreen,
                     onOpenContextTriggers = openContextTriggersScreen,
                     onOpenSecurityAudit = openSecurityAuditScreen,
-                    onExportBackup = { uri -> viewModel.exportBackupToUri(context, uri) },
-                    onImportBackup = { uri -> viewModel.importBackupFromUri(context, uri) },
-                    onVerifyAndImportBackup = { uri, pwd, cb ->
-                      viewModel.verifyAndImportBackupFromUri(context, uri, pwd, cb)
-                    },
+                    onExportBackup = onExportBackupUri,
+                    onImportBackup = onImportBackupUri,
+                    onVerifyAndImportBackup = onVerifyImportBackupUri,
                     onShowMessage = showShortMessage,
                     onOpenSetup = openSetupScreen,
-                    onOpenChangelog = {
-                      navController.navigate(ROUTE_CHANGELOG) { launchSingleTop = true }
-                    },
-                    onOpenPrivacyPolicy = {
-                      navController.navigate(ROUTE_PRIVACY_POLICY) { launchSingleTop = true }
-                    },
+                    onOpenChangelog = onOpenChangelogScreen,
+                    onOpenPrivacyPolicy = onOpenPrivacyPolicyScreen,
                     onOpenWiki = openWikiScreen,
                     initialHighlightCardKey = pendingSettingsHighlightKey,
                     onConsumeInitialHighlight = { pendingSettingsHighlightKey = null },
@@ -1724,6 +1738,7 @@ fun VaultLockRoot(
           }
           composable(ROUTE_BLOCKED_SETTINGS_PAGES) {
             LaunchedEffect(Unit) {
+              delay(260L)
               viewModel.expansion.refreshDiscoveredSettingsPages(showFeedback = false)
             }
             BlockedSettingsPagesScreen(

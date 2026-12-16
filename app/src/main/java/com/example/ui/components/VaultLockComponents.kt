@@ -92,8 +92,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
@@ -101,6 +103,8 @@ import androidx.core.graphics.drawable.toBitmap
 import com.example.domain.AccountabilityTokenCoordinator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -117,34 +121,57 @@ fun SingleLineFitText(
   textAlign: TextAlign? = null,
   minFontSizeRatio: Float = 0.72f,
 ) {
-  var multiplier by remember(text, style) { mutableFloatStateOf(1f) }
-  var readyToDraw by remember(text, style) { mutableStateOf(false) }
-
-  val baseFontSize = if (style.fontSize.isSpecified) style.fontSize else MaterialTheme.typography.labelLarge.fontSize
-  val scaledStyle = style.copy(fontSize = baseFontSize * multiplier)
+  val baseFontSize =
+    if (style.fontSize.isSpecified) style.fontSize else MaterialTheme.typography.labelLarge.fontSize
+  val textMeasurer = rememberTextMeasurer()
+  var multiplier by remember(text, baseFontSize, fontWeight) { mutableFloatStateOf(1f) }
+  val resolvedStyle =
+    remember(style, baseFontSize, fontWeight, multiplier) {
+      style.copy(
+        fontSize = baseFontSize * multiplier,
+        fontWeight = fontWeight ?: style.fontWeight,
+      )
+    }
 
   Text(
     text = text,
-    style = scaledStyle,
+    style = resolvedStyle,
     color = color,
-    fontWeight = fontWeight,
     textAlign = textAlign,
     maxLines = 1,
     softWrap = false,
     overflow = TextOverflow.Ellipsis,
     onTextLayout = { result ->
-      if (result.didOverflowWidth && multiplier > minFontSizeRatio) {
-        multiplier = (multiplier * 0.91f).coerceAtLeast(minFontSizeRatio)
-      } else {
-        readyToDraw = true
+      if (result.didOverflowWidth && multiplier > minFontSizeRatio && result.size.width > 0) {
+        val baseStyle = style.copy(fontSize = baseFontSize, fontWeight = fontWeight ?: style.fontWeight)
+        val intrinsicWidth =
+          textMeasurer
+            .measure(
+              text = text,
+              style = baseStyle,
+              maxLines = 1,
+              softWrap = false,
+              constraints = Constraints(),
+            )
+            .size
+            .width
+        val nextMultiplier =
+          if (intrinsicWidth > result.size.width) {
+            ((result.size.width.toFloat() / intrinsicWidth.toFloat()) * 0.97f).coerceIn(
+              minFontSizeRatio,
+              1f,
+            )
+          } else {
+            minFontSizeRatio
+          }
+        if (nextMultiplier < multiplier - 0.01f) {
+          multiplier = nextMultiplier
+        } else if (multiplier > minFontSizeRatio) {
+          multiplier = minFontSizeRatio
+        }
       }
     },
-    modifier =
-      modifier.drawWithContent {
-        if (readyToDraw || multiplier <= minFontSizeRatio) {
-          drawContent()
-        }
-      },
+    modifier = modifier,
   )
 }
 
@@ -185,6 +212,7 @@ fun AdaptiveButtonRow(
 
 private object AppIconCache {
   private val cache = LruCache<String, ImageBitmap>(250)
+  val decodeSemaphore = Semaphore(permits = 4)
 
   fun get(packageName: String): ImageBitmap? = synchronized(cache) { cache.get(packageName) }
 
@@ -206,14 +234,17 @@ fun AppIconThumbnail(
   LaunchedEffect(packageName) {
     if (bitmap == null) {
       val loaded =
-        withContext(Dispatchers.IO) {
-          runCatching {
-              context.packageManager
-                .getApplicationIcon(packageName)
-                .toBitmap(96, 96)
-                .asImageBitmap()
+        AppIconCache.decodeSemaphore.withPermit {
+          AppIconCache.get(packageName)
+            ?: withContext(Dispatchers.IO) {
+              runCatching {
+                  context.packageManager
+                    .getApplicationIcon(packageName)
+                    .toBitmap(96, 96)
+                    .asImageBitmap()
+                }
+                .getOrNull()
             }
-            .getOrNull()
         }
       if (loaded != null) {
         AppIconCache.put(packageName, loaded)

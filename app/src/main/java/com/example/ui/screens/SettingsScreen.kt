@@ -58,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -609,6 +610,11 @@ fun SettingsScreen(
   var highlightedCardKey by remember { mutableStateOf<String?>(null) }
   val searchFocusRequester = remember { FocusRequester() }
   val listState = rememberLazyListState()
+  val isScrolled by remember {
+    derivedStateOf {
+      listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8
+    }
+  }
   val coroutineScope = rememberCoroutineScope()
   var lastAppliedResetToken by rememberSaveable { mutableStateOf(scrollResetToken) }
 
@@ -838,7 +844,7 @@ fun SettingsScreen(
         }
       }
 
-      if (isSearchOpen || listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8) {
+      if (isSearchOpen || isScrolled) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
       }
 
@@ -866,7 +872,11 @@ fun SettingsScreen(
             }
           }
         } else {
-          items(filteredSearchEntries, key = { "search_${it.id}" }) { entry ->
+          items(
+            items = filteredSearchEntries,
+            key = { "search_${it.id}" },
+            contentType = { "settings_search_result" },
+          ) { entry ->
             val locationText = "In ${entry.locationLabel}"
             SettingsNavigationCard(
               icon = entry.icon,
@@ -875,21 +885,24 @@ fun SettingsScreen(
               subtitle = entry.description,
               summary = locationText,
               highlightedTitle =
-                buildHighlightedText(
+                if (searchTokens.isEmpty()) null
+                else buildHighlightedText(
                   text = entry.title,
                   tokens = searchTokens,
                   colors = highlightColors,
                   activeRange = activeRangeForField(activeMatch, entry.id, "title"),
                 ),
               highlightedSubtitle =
-                buildHighlightedText(
+                if (searchTokens.isEmpty()) null
+                else buildHighlightedText(
                   text = entry.description,
                   tokens = searchTokens,
                   colors = highlightColors,
                   activeRange = activeRangeForField(activeMatch, entry.id, "description"),
                 ),
               highlightedSummary =
-                buildHighlightedText(
+                if (searchTokens.isEmpty()) null
+                else buildHighlightedText(
                   text = locationText,
                   tokens = searchTokens,
                   colors = highlightColors,
@@ -938,7 +951,7 @@ fun SettingsScreen(
                   }
                 }
               },
-              modifier = Modifier.animateItem(),
+              modifier = Modifier,
             )
           }
         }
@@ -948,7 +961,6 @@ fun SettingsScreen(
             DeviceSetupCard(
               canEnforceLock = false,
               onOpenSetup = onOpenSetup,
-              modifier = Modifier.animateItem(),
             )
           }
         }
@@ -969,7 +981,6 @@ fun SettingsScreen(
               },
             testTag = "open_preferences_settings_button",
             onClick = { onOpenPreferences(null) },
-            modifier = Modifier.animateItem(),
           )
         }
 
@@ -983,7 +994,6 @@ fun SettingsScreen(
             summary = "Theme: $activeThemeLabel • $folderCount ${if (folderCount == 1) "folder" else "folders"}${if (uiState.preferences.cardDensityCompact) " • Compact" else ""}",
             testTag = "open_cosmetics_settings_button",
             onClick = { onOpenCosmetics(null) },
-            modifier = Modifier.animateItem(),
           )
         }
 
@@ -1018,29 +1028,24 @@ fun SettingsScreen(
               },
             testTag = "open_advanced_settings_button",
             onClick = { onOpenAdvancedSettings(null) },
-            modifier = Modifier.animateItem(),
           )
         }
 
         // 3. Backup & Restore Card
         item(key = "backup_card", contentType = "backup_card") {
-          val backupBorderColor by
-            animateColorAsState(
-              targetValue =
-                if (highlightedCardKey == "backup_card") MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.outlineVariant,
-              animationSpec = tween(220),
-              label = "backup_card_border",
-            )
+          val isHighlighted = highlightedCardKey == "backup_card"
+          val backupBorderColor =
+            if (isHighlighted) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant
           Surface(
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainer,
             border =
               BorderStroke(
-                if (highlightedCardKey == "backup_card") 2.dp else 1.dp,
+                if (isHighlighted) 2.dp else 1.dp,
                 backupBorderColor,
               ),
-            modifier = Modifier.fillMaxWidth().animateItem(),
+            modifier = Modifier.fillMaxWidth(),
           ) {
             Column(
               modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -1111,7 +1116,6 @@ fun SettingsScreen(
             DeviceSetupCard(
               canEnforceLock = true,
               onOpenSetup = onOpenSetup,
-              modifier = Modifier.animateItem(),
             )
           }
         }
@@ -1119,23 +1123,19 @@ fun SettingsScreen(
         // 5. Change Log & Tutorial Card
         item(key = "changelog_card", contentType = "changelog_card") {
           val latest = ChangelogCatalog.entries.firstOrNull()
-          val changelogBorderColor by
-            animateColorAsState(
-              targetValue =
-                if (highlightedCardKey == "changelog_card") MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.outlineVariant,
-              animationSpec = tween(220),
-              label = "changelog_card_border",
-            )
+          val isHighlighted = highlightedCardKey == "changelog_card"
+          val changelogBorderColor =
+            if (isHighlighted) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant
           Surface(
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainer,
             border =
               BorderStroke(
-                if (highlightedCardKey == "changelog_card") 2.dp else 1.dp,
+                if (isHighlighted) 2.dp else 1.dp,
                 changelogBorderColor,
               ),
-            modifier = Modifier.fillMaxWidth().animateItem(),
+            modifier = Modifier.fillMaxWidth(),
           ) {
             Column(
               modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -1352,14 +1352,9 @@ private fun SettingsNavigationCard(
   highlightedSummary: AnnotatedString? = null,
   isActiveMatch: Boolean = false,
 ) {
-  val borderColor by
-    animateColorAsState(
-      targetValue =
-        if (isActiveMatch) MaterialTheme.colorScheme.primary
-        else MaterialTheme.colorScheme.outlineVariant,
-      animationSpec = tween(180),
-      label = "settings_nav_card_border",
-    )
+  val borderColor =
+    if (isActiveMatch) MaterialTheme.colorScheme.primary
+    else MaterialTheme.colorScheme.outlineVariant
   Surface(
     onClick = onClick,
     shape = MaterialTheme.shapes.large,

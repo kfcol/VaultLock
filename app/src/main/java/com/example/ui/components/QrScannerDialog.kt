@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -43,12 +44,15 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -65,6 +69,9 @@ import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun QrCodePreviewBox(
@@ -72,22 +79,37 @@ fun QrCodePreviewBox(
   modifier: Modifier = Modifier,
   size: Dp = 200.dp,
 ) {
-  val bitmap = remember(payload) { QrCodeCodec.encodeToBitmap(payload, 512)?.asImageBitmap() }
+  var isLoading by remember(payload) { mutableStateOf(true) }
+  val bitmap by
+    produceState<ImageBitmap?>(initialValue = null, payload) {
+      isLoading = true
+      value = withContext(Dispatchers.Default) { QrCodeCodec.encodeToBitmap(payload, 512)?.asImageBitmap() }
+      isLoading = false
+    }
   Surface(
     shape = RoundedCornerShape(16.dp),
     color = Color.White,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     modifier = modifier.size(size),
   ) {
-    if (bitmap != null) {
-      Image(
-        bitmap = bitmap,
-        contentDescription = "QR code image",
-        modifier = Modifier.fillMaxSize().padding(12.dp),
-      )
-    } else {
-      Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-        Text("QR unavailable", style = MaterialTheme.typography.bodySmall, color = Color.Black)
+    val current = bitmap
+    when {
+      current != null -> {
+        Image(
+          bitmap = current,
+          contentDescription = "QR code image",
+          modifier = Modifier.fillMaxSize().padding(12.dp),
+        )
+      }
+      isLoading -> {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+          CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+        }
+      }
+      else -> {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+          Text("QR unavailable", style = MaterialTheme.typography.bodySmall, color = Color.Black)
+        }
       }
     }
   }
@@ -101,7 +123,7 @@ fun QrScannerDialog(
   onScanned: (String) -> Unit,
 ) {
   val context = LocalContext.current
-  val lifecycleOwner = LocalLifecycleOwner.current
+  val scope = rememberCoroutineScope()
   var hasCameraPermission by remember {
     mutableStateOf(
       ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -121,11 +143,13 @@ fun QrScannerDialog(
   val photoPickerLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
       if (uri != null) {
-        val decoded = QrCodeCodec.decodeFromUri(context, uri)
-        if (!decoded.isNullOrBlank()) {
-          onScanned(decoded)
-        } else {
-          scanError = "No readable QR code found in the selected image."
+        scope.launch {
+          val decoded = withContext(Dispatchers.IO) { QrCodeCodec.decodeFromUri(context, uri) }
+          if (!decoded.isNullOrBlank()) {
+            onScanned(decoded)
+          } else {
+            scanError = "No readable QR code found in the selected image."
+          }
         }
       }
     }

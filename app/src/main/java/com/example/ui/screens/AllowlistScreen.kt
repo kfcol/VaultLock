@@ -505,62 +505,37 @@ fun AllowlistScreen(
             val isArmedCard = selectionState.armedId == list.id
             val isSelectedCard = selectionState.isSelected(list.id)
             val isEmphasized = isSelectedCard || isDraggingCard || isArmedCard
-            val dragScale by
-              animateFloatAsState(
-                targetValue =
-                  when {
-                    isDraggingCard -> 1.02f
-                    isArmedCard -> 1.01f
-                    else -> 1f
-                  },
-                animationSpec = tween(140),
-                label = "list_drag_scale",
-              )
-            val dragElevation by
-              animateDpAsState(
-                targetValue =
-                  when {
-                    isDraggingCard -> 10.dp
-                    isArmedCard -> 4.dp
-                    else -> 0.dp
-                  },
-                animationSpec = tween(140),
-                label = "list_drag_elevation",
-              )
+            val dragScale =
+              when {
+                isDraggingCard -> 1.02f
+                isArmedCard -> 1.01f
+                else -> 1f
+              }
+            val dragElevation =
+              when {
+                isDraggingCard -> 10.dp
+                isArmedCard -> 4.dp
+                else -> 0.dp
+              }
             val resolvedMode = list.resolvedListMode()
             val tagColor = resolveCardTagColor(list.colorTagKey)
             val tagIcon = resolveCardTagIcon(list.iconTagKey)
-            val accentColor by
-              animateColorAsState(
-                targetValue =
-                  when {
-                    tagColor != null -> tagColor
-                    resolvedMode == AppListMode.BLOCKLIST -> MaterialTheme.colorScheme.error
-                    resolvedMode == AppListMode.PAUSE_TO_OPEN -> MaterialTheme.colorScheme.tertiary
-                    else -> MaterialTheme.colorScheme.secondary
-                  },
-                animationSpec = tween(220),
-                label = "list_card_outline",
-              )
-            val cardBorderColor by
-              animateColorAsState(
-                targetValue =
-                  if (isEmphasized) MaterialTheme.colorScheme.primary
-                  else accentColor.copy(alpha = 0.82f),
-                animationSpec = tween(180),
-                label = "list_card_border",
-              )
-            val cardContainerColor by
-              animateColorAsState(
-                targetValue =
-                  when {
-                    isDraggingCard -> MaterialTheme.colorScheme.surfaceContainerHigh
-                    isSelectedCard -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
-                    else -> MaterialTheme.colorScheme.surfaceContainer
-                  },
-                animationSpec = tween(180),
-                label = "list_card_container",
-              )
+            val accentColor =
+              when {
+                tagColor != null -> tagColor
+                resolvedMode == AppListMode.BLOCKLIST -> MaterialTheme.colorScheme.error
+                resolvedMode == AppListMode.PAUSE_TO_OPEN -> MaterialTheme.colorScheme.tertiary
+                else -> MaterialTheme.colorScheme.secondary
+              }
+            val cardBorderColor =
+              if (isEmphasized) MaterialTheme.colorScheme.primary
+              else accentColor.copy(alpha = 0.82f)
+            val cardContainerColor =
+              when {
+                isDraggingCard -> MaterialTheme.colorScheme.surfaceContainerHigh
+                isSelectedCard -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
+                else -> MaterialTheme.colorScheme.surfaceContainer
+              }
 
             Surface(
               onClick = {
@@ -576,7 +551,10 @@ fun AllowlistScreen(
               border = BorderStroke(width = if (isEmphasized) 2.25.dp else 1.75.dp, color = cardBorderColor),
               modifier =
                 Modifier.fillMaxWidth()
-                  .then(if (isDraggingCard) Modifier else Modifier.animateItem())
+                  .then(
+                    if (selectionState.draggingId != null && !isDraggingCard) Modifier.animateItem()
+                    else Modifier
+                  )
                   .zIndex(if (isDraggingCard) 1f else 0f)
                   .graphicsLayer {
                     translationY = if (isDraggingCard) selectionState.dragOffsetY else 0f

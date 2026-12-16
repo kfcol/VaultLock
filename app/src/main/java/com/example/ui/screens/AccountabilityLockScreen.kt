@@ -477,17 +477,12 @@ fun AccountabilityLockScreen(
 
       // 2. Active Status & Master Toggle
       item(key = "status_master", contentType = "status_master_card") {
-        val statusBorder by
-          animateColorAsState(
-            targetValue =
-              when {
-                isActive -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
-                enabled -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
-                else -> MaterialTheme.colorScheme.outlineVariant
-              },
-            animationSpec = tween(220),
-            label = "acc_status_border",
-          )
+        val statusBorder =
+          when {
+            isActive -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+            enabled -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+            else -> MaterialTheme.colorScheme.outlineVariant
+          }
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,

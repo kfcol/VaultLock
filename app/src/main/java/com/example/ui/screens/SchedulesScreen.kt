@@ -581,7 +581,10 @@ fun SchedulesScreen(
           val pauseUntil = uiState.preferences.vacationPauseUntilMillis
           if (pauseUntil > System.currentTimeMillis()) {
             item(contentType = "vacation_pause_banner") {
-              val fmt = SimpleDateFormat(if (is24Hour) "EEE MMM d, HH:mm" else "EEE MMM d, h:mm a", Locale.getDefault())
+              val fmt =
+                remember(is24Hour) {
+                  SimpleDateFormat(if (is24Hour) "EEE MMM d, HH:mm" else "EEE MMM d, h:mm a", Locale.getDefault())
+                }
               Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
@@ -812,34 +815,39 @@ fun SchedulesScreen(
               schedule.isMultiDay && !uiState.preferences.allowExtendedLockDuration
             val isActiveNow =
               !isMultiDayDisabled && uiState.activeScheduleIds.contains(schedule.id)
-            val resolvedInfo = resolveScheduleListInfo(schedule, uiState)
+            val resolvedInfo =
+              remember(
+                schedule,
+                uiState.appLists,
+                uiState.defaultAppList,
+                uiState.allowedPackagesByScope,
+                uiState.preferences.separateAllowlists,
+                uiState.scheduledBlockedPackages,
+                uiState.lockNowBlockedPackages,
+                uiState.scheduledAllowedPackages,
+                uiState.lockNowAllowedPackages,
+              ) {
+                resolveScheduleListInfo(schedule, uiState)
+              }
             val isAccountabilityProtected =
-              AccountabilityLockPolicy.isScheduleProtected(uiState.preferences, schedule)
+              remember(uiState.preferences, schedule) {
+                AccountabilityLockPolicy.isScheduleProtected(uiState.preferences, schedule)
+              }
             val isDraggingCard = selectionState.draggingId == schedule.id
             val isArmedCard = selectionState.armedId == schedule.id
             val isSelectedCard = selectionState.isSelected(schedule.id)
-            val dragScale by
-              animateFloatAsState(
-                targetValue =
-                  when {
-                    isDraggingCard -> 1.02f
-                    isArmedCard -> 1.01f
-                    else -> 1f
-                  },
-                animationSpec = tween(140),
-                label = "schedule_drag_scale",
-              )
-            val dragElevation by
-              animateDpAsState(
-                targetValue =
-                  when {
-                    isDraggingCard -> 10.dp
-                    isArmedCard -> 4.dp
-                    else -> 0.dp
-                  },
-                animationSpec = tween(140),
-                label = "schedule_drag_elevation",
-              )
+            val dragScale =
+              when {
+                isDraggingCard -> 1.02f
+                isArmedCard -> 1.01f
+                else -> 1f
+              }
+            val dragElevation =
+              when {
+                isDraggingCard -> 10.dp
+                isArmedCard -> 4.dp
+                else -> 0.dp
+              }
             ScheduleCard(
               schedule = schedule,
               isActiveNow = isActiveNow,
@@ -916,7 +924,7 @@ fun SchedulesScreen(
                 }
               },
               modifier =
-                (if (isDraggingCard) Modifier else Modifier.animateItem())
+                (if (selectionState.draggingId != null && !isDraggingCard) Modifier.animateItem() else Modifier)
                   .zIndex(if (isDraggingCard) 1f else 0f)
                   .graphicsLayer {
                     translationY = if (isDraggingCard) selectionState.dragOffsetY else 0f
@@ -1572,32 +1580,22 @@ private fun ScheduleCard(
   val tagIcon = resolveCardTagIcon(schedule.iconTagKey)
   val isSkipped = schedule.skipUntilMillis > System.currentTimeMillis()
   val isEmphasized = isSelected || isDragging || isArmed
-  val borderColor by
-    animateColorAsState(
-      targetValue =
-        when {
-          isEmphasized -> MaterialTheme.colorScheme.primary
-          isMultiDayDisabled -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-          isActiveNow -> MaterialTheme.colorScheme.tertiary
-          isAccountabilityProtected -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
-          tagColor != null -> tagColor.copy(alpha = 0.72f)
-          else -> MaterialTheme.colorScheme.outlineVariant
-        },
-      animationSpec = tween(180),
-      label = "schedule_card_border",
-    )
-  val cardContainerColor by
-    animateColorAsState(
-      targetValue =
-        when {
-          isDragging -> MaterialTheme.colorScheme.surfaceContainerHigh
-          isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
-          isMultiDayDisabled -> MaterialTheme.colorScheme.surfaceContainerLow
-          else -> MaterialTheme.colorScheme.surfaceContainer
-        },
-      animationSpec = tween(180),
-      label = "schedule_card_container",
-    )
+  val borderColor =
+    when {
+      isEmphasized -> MaterialTheme.colorScheme.primary
+      isMultiDayDisabled -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+      isActiveNow -> MaterialTheme.colorScheme.tertiary
+      isAccountabilityProtected -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+      tagColor != null -> tagColor.copy(alpha = 0.72f)
+      else -> MaterialTheme.colorScheme.outlineVariant
+    }
+  val cardContainerColor =
+    when {
+      isDragging -> MaterialTheme.colorScheme.surfaceContainerHigh
+      isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
+      isMultiDayDisabled -> MaterialTheme.colorScheme.surfaceContainerLow
+      else -> MaterialTheme.colorScheme.surfaceContainer
+    }
   val effectivelyEnabled = schedule.enabled && !isMultiDayDisabled
   val contentAlpha = if (isMultiDayDisabled && !isSelected) 0.48f else 1f
 

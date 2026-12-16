@@ -17,10 +17,23 @@ object ChangelogCatalog {
   val entries: List<ChangelogEntry> =
     listOf(
       ChangelogEntry(
+        versionLabel = "v3.2.1-pre",
+        dateLabel = "Dec 16, 2026",
+        title = "UI Smoothness, Scroll Responsiveness & Transition Performance Fix",
+        isLatest = true,
+        highlights =
+          listOf(
+            "Fixed per-pixel scroll recompositions and removed outer container layout animations on the Lock Now and Settings screens so scrolling stays smooth.",
+            "Reworked SingleLineFitText to calculate size adjustments in a single pass without hidden first-frame draw delays or multi-pass layout thrashing across navigation tabs, pills, and cards.",
+            "Moved ViewModel state combine calculations and QR preview bitmap generation off the main UI thread, added distinctUntilChanged filtering, and throttled concurrent app-icon decoding during fast flings.",
+            "Eliminated idle per-card color/elevation animations inside Schedules, App Lists, Settings, and App Picker lists, stabilized tab callbacks, and smoothed screen & tab transitions.",
+          ),
+      ),
+      ChangelogEntry(
         versionLabel = "v3.2.0-pre",
         dateLabel = "Dec 16, 2026",
         title = "Admin Accountability Hierarchy, Per-Partner NFC/QR Keys, Settings Blocker Return & Permission Gates",
-        isLatest = true,
+        isLatest = false,
         highlights =
           listOf(
             "Promoted Partner #1 to Admin Accountability Partner with exclusive authority to change global Accountability Lock rules, add partners, or pause/delete any other partner's password and NFC/QR keys.",

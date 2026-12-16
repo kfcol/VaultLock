@@ -1140,14 +1140,9 @@ fun AppListEditorDialog(
                 }
 
               val isActiveMatch = activeMatch?.itemKey == appInfo.packageName
-              val rowBorderColor by
-                animateColorAsState(
-                  targetValue =
-                    if (isActiveMatch) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                  animationSpec = tween(180),
-                  label = "editor_app_row_border",
-                )
+              val rowBorderColor =
+                if (isActiveMatch) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
 
               Surface(
                 shape = RoundedCornerShape(12.dp),
@@ -1174,18 +1169,27 @@ fun AppListEditorDialog(
                     size = 36.dp,
                   )
                   Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                      text =
-                        buildHighlightedText(
-                          text = appInfo.label,
-                          tokens = searchTokens,
-                          colors = highlightColors,
-                          activeRange = activeRangeForField(activeMatch, appInfo.packageName, "label"),
-                        ),
-                      style = MaterialTheme.typography.bodyLarge,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                    )
+                    if (searchTokens.isEmpty()) {
+                      Text(
+                        text = appInfo.label,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    } else {
+                      Text(
+                        text =
+                          buildHighlightedText(
+                            text = appInfo.label,
+                            tokens = searchTokens,
+                            colors = highlightColors,
+                            activeRange = activeRangeForField(activeMatch, appInfo.packageName, "label"),
+                          ),
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
                     val subtitleRaw =
                       when {
                         isSettingsGuarded -> "Guarded while locked"
@@ -1197,50 +1201,55 @@ fun AppListEditorDialog(
                         usageHint != null -> "$usageHint • ${appInfo.packageName}"
                         else -> appInfo.packageName
                       }
-                    val subtitlePrefixLen =
-                      if (
-                        !isSettingsGuarded &&
-                          !isAlwaysAllowed &&
-                          !((isBlocklistMode || isPauseMode) && isChecked) &&
-                          usageHint != null
-                      ) {
-                        usageHint.length + 3
-                      } else {
-                        0
-                      }
-                    val rawSubtitleActiveRange =
-                      activeRangeForField(activeMatch, appInfo.packageName, "subtitle")
-                    val shiftedActiveRange =
-                      rawSubtitleActiveRange?.let {
-                        (it.first + subtitlePrefixLen)..(it.last + subtitlePrefixLen)
-                      }
                     val showsPackageName =
                       !isSettingsGuarded && !isAlwaysAllowed && !((isBlocklistMode || isPauseMode) && isChecked)
-                    Text(
-                      text =
-                        if (showsPackageName && searchTokens.isNotEmpty()) {
+                    if (showsPackageName && searchTokens.isNotEmpty()) {
+                      val subtitlePrefixLen =
+                        if (usageHint != null) usageHint.length + 3 else 0
+                      val rawSubtitleActiveRange =
+                        activeRangeForField(activeMatch, appInfo.packageName, "subtitle")
+                      val shiftedActiveRange =
+                        rawSubtitleActiveRange?.let {
+                          (it.first + subtitlePrefixLen)..(it.last + subtitlePrefixLen)
+                        }
+                      Text(
+                        text =
                           buildHighlightedText(
                             text = subtitleRaw,
                             tokens = searchTokens,
                             colors = highlightColors,
                             activeRange = shiftedActiveRange,
-                          )
-                        } else {
-                          androidx.compose.ui.text.AnnotatedString(subtitleRaw)
-                        },
-                      style = MaterialTheme.typography.bodySmall,
-                      color =
-                        when {
-                          isSettingsGuarded || (isBlocklistMode && isChecked) ->
-                            MaterialTheme.colorScheme.error
-                          isPauseMode && isChecked -> MaterialTheme.colorScheme.tertiary
-                          isAlwaysAllowed -> MaterialTheme.colorScheme.primary
-                          usageHint != null -> MaterialTheme.colorScheme.secondary
-                          else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                    )
+                          ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color =
+                          when {
+                            isSettingsGuarded || (isBlocklistMode && isChecked) ->
+                              MaterialTheme.colorScheme.error
+                            isPauseMode && isChecked -> MaterialTheme.colorScheme.tertiary
+                            isAlwaysAllowed -> MaterialTheme.colorScheme.primary
+                            usageHint != null -> MaterialTheme.colorScheme.secondary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                          },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    } else {
+                      Text(
+                        text = subtitleRaw,
+                        style = MaterialTheme.typography.bodySmall,
+                        color =
+                          when {
+                            isSettingsGuarded || (isBlocklistMode && isChecked) ->
+                              MaterialTheme.colorScheme.error
+                            isPauseMode && isChecked -> MaterialTheme.colorScheme.tertiary
+                            isAlwaysAllowed -> MaterialTheme.colorScheme.primary
+                            usageHint != null -> MaterialTheme.colorScheme.secondary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                          },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
                   }
                   Switch(
                     checked = isChecked,

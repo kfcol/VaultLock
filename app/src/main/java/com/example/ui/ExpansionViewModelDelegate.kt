@@ -42,6 +42,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -84,7 +86,7 @@ class ExpansionViewModelDelegate(
         securityAuditEvents = audit,
         activeUntilExitTriggerLabel = untilExitLabel,
       )
-    }
+    }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
   val expansionState: StateFlow<ExpansionUiState> =
     combine(
@@ -96,11 +98,13 @@ class ExpansionViewModelDelegate(
         blockedSettingsPages = settingsPages,
         isScanningSettingsPages = scanningSettings,
       )
-    }.stateIn(
-      scope = scope,
-      started = SharingStarted.WhileSubscribed(5000L),
-      initialValue = ExpansionUiState(),
-    )
+    }.distinctUntilChanged()
+      .flowOn(Dispatchers.Default)
+      .stateIn(
+        scope = scope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = ExpansionUiState(),
+      )
 
   fun extendActiveLockNowChecked(additionalMinutes: Int) {
     scope.launch {

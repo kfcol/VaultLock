@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -63,12 +64,14 @@ data class SearchHighlightColors(
 @Composable
 fun rememberSearchHighlightColors(): SearchHighlightColors {
   val scheme = MaterialTheme.colorScheme
-  return SearchHighlightColors(
-    activeBackground = scheme.primary,
-    activeContent = scheme.onPrimary,
-    passiveBackground = scheme.tertiaryContainer.copy(alpha = 0.82f),
-    passiveContent = scheme.onTertiaryContainer,
-  )
+  return remember(scheme) {
+    SearchHighlightColors(
+      activeBackground = scheme.primary,
+      activeContent = scheme.onPrimary,
+      passiveBackground = scheme.tertiaryContainer.copy(alpha = 0.82f),
+      passiveContent = scheme.onTertiaryContainer,
+    )
+  }
 }
 
 /**

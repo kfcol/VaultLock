@@ -200,6 +200,9 @@ fun BlockedSettingsPagesScreen(
       }
     }
 
+  val categoryCounts =
+    remember(allPages) { allPages.groupingBy { it.category }.eachCount() }
+
   Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
       state = listState,
@@ -208,7 +211,7 @@ fun BlockedSettingsPagesScreen(
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       // Top Bar
-      item(key = "top_bar") {
+      item(key = "top_bar", contentType = "top_bar") {
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
@@ -256,7 +259,7 @@ fun BlockedSettingsPagesScreen(
       }
 
       if (!uiState.systemStatus.isAccessibilityEnabled) {
-        item(key = "a11y_banner") {
+        item(key = "a11y_banner", contentType = "a11y_banner") {
           Surface(
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
@@ -565,7 +568,7 @@ fun BlockedSettingsPagesScreen(
 
       // Featured Quick-Toggle Highlight: Block Multiple Users / Profiles
       if (multipleUsersRule != null) {
-        item(key = "featured_multiple_users") {
+        item(key = "featured_multiple_users", contentType = "featured_multiple_users") {
           val isOn = multipleUsersRule.enabled
           Surface(
             shape = MaterialTheme.shapes.large,
@@ -644,7 +647,7 @@ fun BlockedSettingsPagesScreen(
       }
 
       // Scan Device Settings + Add Custom Page + Search + Category Filter Chips
-      item(key = "browse_controls") {
+      item(key = "browse_controls", contentType = "browse_controls") {
         Column(
           modifier = Modifier.fillMaxWidth(),
           verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -723,7 +726,7 @@ fun BlockedSettingsPagesScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(vertical = 2.dp),
           ) {
-            item(key = "cat_all") {
+            item(key = "cat_all", contentType = "category_chip") {
               FilterChip(
                 selected = selectedCategory == null,
                 onClick = { selectedCategory = null },
@@ -731,8 +734,12 @@ fun BlockedSettingsPagesScreen(
                 modifier = Modifier.testTag("settings_category_chip_all"),
               )
             }
-            items(SettingsPageCategory.entries, key = { it.name }) { category ->
-              val count = allPages.count { it.category == category }
+            items(
+              items = SettingsPageCategory.entries,
+              key = { it.name },
+              contentType = { "category_chip" },
+            ) { category ->
+              val count = categoryCounts[category] ?: 0
               if (count > 0) {
                 FilterChip(
                   selected = selectedCategory == category,
@@ -749,7 +756,7 @@ fun BlockedSettingsPagesScreen(
       }
 
       if (filteredPages.isEmpty()) {
-        item(key = "empty_filtered") {
+        item(key = "empty_filtered", contentType = "empty_filtered") {
           Surface(
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainer,
@@ -781,7 +788,11 @@ fun BlockedSettingsPagesScreen(
           }
         }
       } else {
-        items(filteredPages, key = { it.id }) { rule ->
+        items(
+          items = filteredPages,
+          key = { it.id },
+          contentType = { "blocked_settings_rule" },
+        ) { rule ->
           BlockedSettingsPageRuleCard(
             rule = rule,
             requiresAccountabilityGuard = requiresAccountabilityGuard,

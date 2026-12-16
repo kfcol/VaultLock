@@ -69,6 +69,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -264,7 +266,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         allowedByScope = allowedByScope,
         prefs = prefs,
       )
-    }
+    }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
   private val drawerDataFlow =
     combine(
@@ -296,7 +298,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         configsByListId = configsByList,
         dayStats = dayStats,
       )
-    }
+    }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
   private val auxUiFlow =
     combine(
@@ -316,7 +318,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       val filter = values[4] as FilterState
       val countdown = values[5] as Int?
       AuxUiSnapshot(apps, loadingApps, alwaysAllowed, sysStatus, filter, countdown)
-    }
+    }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
   private val statsFlow =
     combine(
@@ -326,7 +328,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       repo.observeRecentLockLogSessions(),
     ) { report, pkgUsage, loading, lockLogs ->
       StatsAndLogSnapshot(report, pkgUsage, loading, lockLogs)
-    }
+    }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
   val uiState: StateFlow<VaultLockUiState> =
     combine(
@@ -384,11 +386,13 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         isLoadingUsageStats = stats.isLoadingUsageStats,
         lockLogSessions = stats.lockLogSessions,
       )
-    }.stateIn(
-      scope = viewModelScope,
-      started = SharingStarted.WhileSubscribed(5000L),
-      initialValue = VaultLockUiState(),
-    )
+    }.distinctUntilChanged()
+      .flowOn(Dispatchers.Default)
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = VaultLockUiState(),
+      )
 
   init {
     refreshInstalledApps()
@@ -567,17 +571,21 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
         try {
           val prefs = repo.getPreferences()
           val dayStats = repo.getLockDayStats()
-          val report =
-            UsageStatsTracker.loadReport(
-              context = app,
-              rangeDays = sanitized,
-              preferences = prefs,
-              dayStats = dayStats,
-              onPersistBaseline = { dailyMs, recordedAt ->
-                repo.setUsageBaseline(dailyMs, recordedAt)
-              },
-            )
-          val packageUsage = UsageStatsTracker.loadPackageUsageMillis(context = app, rangeDays = 30)
+          val (report, packageUsage) =
+            withContext(Dispatchers.Default) {
+              val rep =
+                UsageStatsTracker.loadReport(
+                  context = app,
+                  rangeDays = sanitized,
+                  preferences = prefs,
+                  dayStats = dayStats,
+                  onPersistBaseline = { dailyMs, recordedAt ->
+                    repo.setUsageBaseline(dailyMs, recordedAt)
+                  },
+                )
+              val pkg = UsageStatsTracker.loadPackageUsageMillis(context = app, rangeDays = 30)
+              rep to pkg
+            }
           usageReportFlow.value = report
           appUsageMillisFlow.value = packageUsage
         } finally {

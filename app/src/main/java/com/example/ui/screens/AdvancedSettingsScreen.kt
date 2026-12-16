@@ -2238,14 +2238,9 @@ internal fun SettingsToggleRow(
   enabled: Boolean = true,
   lockedByAccountability: Boolean = false,
 ) {
-  val highlightBg by
-    animateColorAsState(
-      targetValue =
-        if (highlight) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-        else Color.Transparent,
-      animationSpec = tween(220),
-      label = "toggle_row_highlight",
-    )
+  val highlightBg =
+    if (highlight) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+    else Color.Transparent
   Row(
     modifier =
       Modifier.fillMaxWidth()

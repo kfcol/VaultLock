@@ -290,8 +290,7 @@ fun LockNowScreen(
         Modifier.widthIn(max = 600.dp)
           .fillMaxSize()
           .verticalScroll(scrollState)
-          .padding(horizontal = if (compact) 16.dp else 20.dp, vertical = if (compact) 12.dp else 16.dp)
-          .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
+          .padding(horizontal = if (compact) 16.dp else 20.dp, vertical = if (compact) 12.dp else 16.dp),
       verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
     ) {
       // Header row
@@ -1234,9 +1233,13 @@ fun LockNowScreen(
 
             if (useClockTimeMode) {
               val previewUntilMs =
-                LockEvaluator.computeTargetMillisForClockTime(untilHour, untilMinute)
+                remember(untilHour, untilMinute) {
+                  LockEvaluator.computeTargetMillisForClockTime(untilHour, untilMinute)
+                }
               val previewDurationMin =
-                ((previewUntilMs - System.currentTimeMillis()) / 60_000L).toInt().coerceAtLeast(1)
+                remember(previewUntilMs) {
+                  ((previewUntilMs - System.currentTimeMillis()) / 60_000L).toInt().coerceAtLeast(1)
+                }
               OutlinedButton(
                 onClick = { showUntilTimePicker = true },
                 shape = RoundedCornerShape(14.dp),
