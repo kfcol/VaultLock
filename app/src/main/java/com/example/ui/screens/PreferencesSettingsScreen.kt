@@ -2,8 +2,6 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -227,14 +225,9 @@ fun PreferencesSettingsScreen(
       // 1. Quick Lock Presets
       item(key = "quick_lock_presets", contentType = "quick_presets_card") {
         val isHighlighted = highlightedId == "quick_lock_presets"
-        val borderColor by
-          animateColorAsState(
-            targetValue =
-              if (isHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "prefs_presets_border",
-          )
+        val borderColor =
+          if (isHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -341,14 +334,9 @@ fun PreferencesSettingsScreen(
             highlightedId == "warn_zero_allowed" ||
             highlightedId == "extend_active_lock" ||
             highlightedId == "strict_no_cancel"
-        val borderColor by
-          animateColorAsState(
-            targetValue =
-              if (isHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "prefs_session_border",
-          )
+        val borderColor =
+          if (isHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -506,14 +494,9 @@ fun PreferencesSettingsScreen(
             highlightedId == "delay_schedule_lock_until_close" ||
             highlightedId == "daily_launch_limits" ||
             highlightedId == "auto_block_new_installs"
-        val borderColor by
-          animateColorAsState(
-            targetValue =
-              if (isHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "prefs_enforcement_border",
-          )
+        val borderColor =
+          if (isHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -699,14 +682,9 @@ fun PreferencesSettingsScreen(
       // 4. App-Open Privacy Lock (Biometrics / PIN)
       item(key = "security_and_privacy", contentType = "biometric_lock_card") {
         val isHighlighted = highlightedId == "app_open_biometric"
-        val borderColor by
-          animateColorAsState(
-            targetValue =
-              if (isHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "prefs_bio_border",
-          )
+        val borderColor =
+          if (isHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -817,14 +795,9 @@ fun PreferencesSettingsScreen(
       item(key = "feedback_and_logs", contentType = "feedback_logs_card") {
         val isHighlighted =
           highlightedId == "haptic_feedback" || highlightedId == "lock_event_log_limit"
-        val borderColor by
-          animateColorAsState(
-            targetValue =
-              if (isHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "prefs_feedback_border",
-          )
+        val borderColor =
+          if (isHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -965,14 +938,9 @@ fun PreferencesSettingsScreen(
       item(key = "time_format", contentType = "time_format_card") {
         val currentFormat = prefs.timeFormatPreference
         val isTimeHighlighted = highlightedId == "time_format"
-        val timeBorder by
-          animateColorAsState(
-            targetValue =
-              if (isTimeHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "prefs_time_format_border",
-          )
+        val timeBorder =
+          if (isTimeHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,

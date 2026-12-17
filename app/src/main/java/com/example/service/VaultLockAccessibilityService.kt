@@ -92,7 +92,10 @@ class VaultLockAccessibilityService : AccessibilityService() {
   @Volatile private var trackedSessionStartElapsedMs: Long = 0L
   @Volatile private var lastUsageFlushElapsedMs: Long = 0L
   @Volatile private var lastContentInspectElapsedMs: Long = 0L
+  @Volatile private var lastContextTriggerEvalElapsedMs: Long = 0L
 
+  private var cachedPowerManager: PowerManager? = null
+  private var cachedKeyguardManager: KeyguardManager? = null
   private var floatingButtonView: ImageView? = null
   private var floatingButtonParams: WindowManager.LayoutParams? = null
   private var dismissTargetView: ImageView? = null
@@ -182,6 +185,8 @@ class VaultLockAccessibilityService : AccessibilityService() {
     instance = this
     isRunning = true
 
+    cachedPowerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+    cachedKeyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
     cachedSettingsPackages = resolveSettingsPackages()
     cachedHomePackages = resolveHomeLauncherPackages()
     refreshAlwaysAllowedIfNeeded(force = true)
@@ -282,6 +287,18 @@ class VaultLockAccessibilityService : AccessibilityService() {
     }
   }
 
+  private fun isInteractiveAndUnlocked(): Boolean {
+    val pm =
+      cachedPowerManager
+        ?: (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.also { cachedPowerManager = it }
+    val km =
+      cachedKeyguardManager
+        ?: (getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.also {
+          cachedKeyguardManager = it
+        }
+    return pm?.isInteractive != false && km?.isKeyguardLocked != true
+  }
+
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     if (event == null) return
     val nowElapsed = SystemClock.elapsedRealtime()
@@ -289,21 +306,31 @@ class VaultLockAccessibilityService : AccessibilityService() {
       return
     }
     val type = event.eventType
+    val ownPkg = this.packageName
+    val hintPkg = event.packageName?.toString()
     if (
       type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
         type == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
         type == AccessibilityEvent.TYPE_VIEW_CLICKED ||
         type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
     ) {
-      if (cachedPrefs.settingsPageBlockerEnabled && cachedBlockedSettingsPages.any { it.enabled }) {
+      // Scrolling, tapping, or animating inside Allagí or system UI never triggers external blockers
+      if (hintPkg == ownPkg || (!hintPkg.isNullOrBlank() && isTransientSystemShell(hintPkg))) {
+        return
+      }
+      val hasSettingsRules =
+        cachedPrefs.settingsPageBlockerEnabled && cachedBlockedSettingsPages.any { it.enabled }
+      if (hasSettingsRules) {
         inspectSettingsPageBlockerFromEvent(
           event = event,
+          hintPkg = hintPkg,
           forceImmediate = type == AccessibilityEvent.TYPE_VIEW_CLICKED,
         )
       }
       if (cachedContentFilterRules.any { it.enabled }) {
         inspectContentFiltersFromEvent(
           event = event,
+          hintPkg = hintPkg,
           forceImmediate = type == AccessibilityEvent.TYPE_VIEW_CLICKED,
         )
       }
@@ -324,7 +351,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
       }
 
     enforceIfNeeded(
-      triggerPackageHint = event.packageName?.toString(),
+      triggerPackageHint = hintPkg,
       triggerClassHint = event.className?.toString(),
       sourceEvent = sourceEvent,
       bypassCooldown = false,
@@ -334,26 +361,34 @@ class VaultLockAccessibilityService : AccessibilityService() {
 
   private fun inspectContentFiltersFromEvent(
     event: AccessibilityEvent,
+    hintPkg: String?,
     forceImmediate: Boolean,
   ) {
     val nowElapsed = SystemClock.elapsedRealtime()
     if (!forceImmediate && nowElapsed - lastContentInspectElapsedMs < 280L) {
       return
     }
-    val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
-    val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-    if (powerManager?.isInteractive == false || keyguardManager?.isKeyguardLocked == true) {
-      return
+    if (!hintPkg.isNullOrBlank()) {
+      if (
+        hintPkg == this.packageName ||
+          isTransientSystemShell(hintPkg) ||
+          isGuardedExemptUtility(hintPkg)
+      ) {
+        return
+      }
     }
-    val hintPkg = event.packageName?.toString()
-    if (!hintPkg.isNullOrBlank() && isTransientSystemShell(hintPkg)) {
+    if (!isInteractiveAndUnlocked()) {
       return
     }
     val pkg =
-      resolveActiveAppPackage(
-        triggerPackageHint = hintPkg,
-        isWindowsChangedNoise = true,
-      ) ?: hintPkg ?: return
+      if (!hintPkg.isNullOrBlank() && !isTransientOverlayPackage(hintPkg)) {
+        hintPkg
+      } else {
+        resolveActiveAppPackage(
+          triggerPackageHint = hintPkg,
+          isWindowsChangedNoise = true,
+        ) ?: hintPkg ?: return
+      }
     if (pkg == this.packageName || isGuardedExemptUtility(pkg)) {
       return
     }
@@ -371,7 +406,6 @@ class VaultLockAccessibilityService : AccessibilityService() {
       return
     }
 
-    val app = application as VaultLockApp
     val nowMillis = System.currentTimeMillis()
     val sessionSnapshot = cachedSession
     val activeState =
@@ -401,6 +435,17 @@ class VaultLockAccessibilityService : AccessibilityService() {
       }
     }
 
+    if (
+      !ContentFilterInspector.mayApplyToPackage(
+        packageName = pkg,
+        rules = cachedContentFilterRules,
+        isLockActive = activeState.isAnyLockActive,
+        activeListId = activeState.activeListId,
+      )
+    ) {
+      return
+    }
+
     lastContentInspectElapsedMs = nowElapsed
     val root = findBestRootNodeForPackage(pkg) ?: runCatching { event.source }.getOrNull()
     val contentMatch =
@@ -424,26 +469,34 @@ class VaultLockAccessibilityService : AccessibilityService() {
 
   private fun inspectSettingsPageBlockerFromEvent(
     event: AccessibilityEvent,
+    hintPkg: String?,
     forceImmediate: Boolean,
   ) {
     val nowElapsed = SystemClock.elapsedRealtime()
     if (!forceImmediate && nowElapsed - lastSettingsInspectElapsedMs < 180L) {
       return
     }
-    val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
-    val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-    if (powerManager?.isInteractive == false || keyguardManager?.isKeyguardLocked == true) {
-      return
+    if (!hintPkg.isNullOrBlank()) {
+      if (hintPkg == this.packageName || isTransientSystemShell(hintPkg)) {
+        return
+      }
+      if (hintPkg !in cachedSettingsPackages && !isTransientOverlayPackage(hintPkg)) {
+        lastSettingsClassHint = null
+        return
+      }
     }
-    val hintPkg = event.packageName?.toString()
-    if (!hintPkg.isNullOrBlank() && isTransientSystemShell(hintPkg)) {
+    if (!isInteractiveAndUnlocked()) {
       return
     }
     val pkg =
-      resolveActiveAppPackage(
-        triggerPackageHint = hintPkg,
-        isWindowsChangedNoise = true,
-      ) ?: hintPkg ?: return
+      if (!hintPkg.isNullOrBlank() && hintPkg in cachedSettingsPackages) {
+        hintPkg
+      } else {
+        resolveActiveAppPackage(
+          triggerPackageHint = hintPkg,
+          isWindowsChangedNoise = true,
+        ) ?: hintPkg ?: return
+      }
     if (pkg !in cachedSettingsPackages) {
       if (pkg != this.packageName && !isTransientOverlayPackage(pkg)) {
         lastSettingsClassHint = null
@@ -541,14 +594,14 @@ class VaultLockAccessibilityService : AccessibilityService() {
     }
 
     NotificationMuteController.syncOnStateChange(this, activeState, cachedPrefs, nowMillis)
-    serviceScope?.launch {
-      ContextTriggerMonitor.evaluatePeriodicTriggersIfDue(this@VaultLockAccessibilityService)
+    if (nowElapsedCheck - lastContextTriggerEvalElapsedMs >= 10_000L) {
+      lastContextTriggerEvalElapsedMs = nowElapsedCheck
+      serviceScope?.launch {
+        ContextTriggerMonitor.evaluatePeriodicTriggersIfDue(this@VaultLockAccessibilityService)
+      }
     }
 
-    val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
-    val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-    val isInteractiveAndUnlocked =
-      powerManager?.isInteractive != false && keyguardManager?.isKeyguardLocked != true
+    val isInteractiveAndUnlockedLocal = isInteractiveAndUnlocked()
 
     if (!activeState.isAnyLockActive) {
       if (lastFaceRestrictState == true) {
@@ -562,7 +615,21 @@ class VaultLockAccessibilityService : AccessibilityService() {
       if (floatingButtonView != null) {
         postSyncFloatingButton()
       }
-      if (!isInteractiveAndUnlocked) return
+      if (!isInteractiveAndUnlockedLocal) return
+      // Fast-path when Allagí's MainActivity is already the tracked foreground window and idle:
+      // internal popups/menus/tooltips/dialogs should never trigger Binder window scans on main thread.
+      val ownPkg = this.packageName
+      if (
+        triggerPackageHint == ownPkg &&
+          trackedForegroundPackage == ownPkg &&
+          ScreenLockController.isMainActivityForeground &&
+          !AllowedLauncherActivity.isDrawerVisible &&
+          !BlockedAppActivity.isVisible &&
+          !QuickLockMenuActivity.isVisible &&
+          !PausePromptActivity.isVisible
+      ) {
+        return
+      }
       val idleCandidate =
         resolveActiveAppPackage(
           triggerPackageHint = triggerPackageHint,
@@ -571,7 +638,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
       updateForegroundUsageTracking(idleCandidate, nowMillis, nowElapsedCheck, activeState)
       if (
         ScreenLockController.isSelfPackageExemptFromEnforcement(
-          ownPackageName = this.packageName,
+          ownPackageName = ownPkg,
           candidatePackage = idleCandidate,
           isMainActivityForeground = ScreenLockController.isMainActivityForeground,
           isDrawerVisible = AllowedLauncherActivity.isDrawerVisible,
@@ -580,6 +647,9 @@ class VaultLockAccessibilityService : AccessibilityService() {
           triggerClassHint = triggerClassHint,
         )
       ) {
+        return
+      }
+      if (idleCandidate == ownPkg) {
         return
       }
       if (cachedSettingsPackages.contains(idleCandidate)) {
@@ -597,10 +667,10 @@ class VaultLockAccessibilityService : AccessibilityService() {
         }
         return
       }
-      if (idleCandidate != this.packageName && !isTransientOverlayPackage(idleCandidate)) {
+      if (!isTransientOverlayPackage(idleCandidate)) {
         lastSettingsClassHint = null
       }
-      if (idleCandidate != this.packageName && !isGuardedExemptUtility(idleCandidate)) {
+      if (!isGuardedExemptUtility(idleCandidate)) {
         if (
           cachedPrefs.autoBlockNewInstallsEnabled &&
             app.expansionStore.isPackageQuarantined(idleCandidate)
@@ -617,22 +687,31 @@ class VaultLockAccessibilityService : AccessibilityService() {
           )
           return
         }
-        val contentMatch =
-          ContentFilterInspector.inspectActiveWindow(
+        if (
+          ContentFilterInspector.mayApplyToPackage(
             packageName = idleCandidate,
-            rootNode = findBestRootNodeForPackage(idleCandidate),
             rules = cachedContentFilterRules,
             isLockActive = false,
             activeListId = null,
           )
-        if (contentMatch != null) {
-          enforceContentFilterMatch(
-            packageName = idleCandidate,
-            matchDetail = contentMatch.detail,
-            activeState = activeState,
-            session = sessionSnapshot,
-            nowMillis = nowMillis,
-          )
+        ) {
+          val contentMatch =
+            ContentFilterInspector.inspectActiveWindow(
+              packageName = idleCandidate,
+              rootNode = findBestRootNodeForPackage(idleCandidate),
+              rules = cachedContentFilterRules,
+              isLockActive = false,
+              activeListId = null,
+            )
+          if (contentMatch != null) {
+            enforceContentFilterMatch(
+              packageName = idleCandidate,
+              matchDetail = contentMatch.detail,
+              activeState = activeState,
+              session = sessionSnapshot,
+              nowMillis = nowMillis,
+            )
+          }
         }
       }
       return
@@ -667,7 +746,7 @@ class VaultLockAccessibilityService : AccessibilityService() {
     }
 
     // Never fire a lock or burn cooldown while screen is already off or keyguard is still locked
-    if (!isInteractiveAndUnlocked) {
+    if (!isInteractiveAndUnlockedLocal) {
       return
     }
 
@@ -806,25 +885,27 @@ class VaultLockAccessibilityService : AccessibilityService() {
       }
 
       val scopePackages = cachedAllowedByScope[activeState.effectiveAllowlistScopeKey].orEmpty()
-      val isShadeFocused = isNotificationShadeFocused(triggerPackageHint)
-      if (
-        ScreenLockController.shouldSuppressForNotificationShade(
-          isNotificationShadeFocused = isShadeFocused,
-          candidatePackage = candidatePackage,
-          homePackages = cachedHomePackages,
-          hasVisibleAllowedOrDrawerWindow =
-            hasAnyVisibleAllowedOrDrawerWindow(scopePackages, activeState.isBlocklistMode),
-        )
-      ) {
-        return
-      }
-
       val packageAllowedByList =
         if (activeState.isBlocklistMode) {
           !scopePackages.contains(candidatePackage)
         } else {
           scopePackages.contains(candidatePackage)
         }
+
+      if (!packageAllowedByList) {
+        val isShadeFocused = isNotificationShadeFocused(triggerPackageHint)
+        if (
+          ScreenLockController.shouldSuppressForNotificationShade(
+            isNotificationShadeFocused = isShadeFocused,
+            candidatePackage = candidatePackage,
+            homePackages = cachedHomePackages,
+            hasVisibleAllowedOrDrawerWindow =
+              hasAnyVisibleAllowedOrDrawerWindow(scopePackages, activeState.isBlocklistMode),
+          )
+        ) {
+          return
+        }
+      }
 
       if (packageAllowedByList) {
         val activeList = activeState.activeListId?.let { id -> cachedAppLists.firstOrNull { it.id == id } }
@@ -917,7 +998,16 @@ class VaultLockAccessibilityService : AccessibilityService() {
         }
 
         // Offline feed, domain & keyword blocking (#17 & #18) inside allowed apps
-        if (candidatePackage != this.packageName && !isGuardedExemptUtility(candidatePackage)) {
+        if (
+          candidatePackage != this.packageName &&
+            !isGuardedExemptUtility(candidatePackage) &&
+            ContentFilterInspector.mayApplyToPackage(
+              packageName = candidatePackage,
+              rules = cachedContentFilterRules,
+              isLockActive = true,
+              activeListId = activeState.activeListId,
+            )
+        ) {
           val contentMatch =
             ContentFilterInspector.inspectActiveWindow(
               packageName = candidatePackage,

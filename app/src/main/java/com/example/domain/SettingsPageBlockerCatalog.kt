@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.provider.Settings
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.runtime.Immutable
 import java.util.Locale
 
 enum class SettingsPageCategory(val label: String) {
@@ -18,6 +19,7 @@ enum class SettingsPageCategory(val label: String) {
   CUSTOM("Custom Pages"),
 }
 
+@Immutable
 data class BlockedSettingsPageRule(
   val id: String,
   val title: String,

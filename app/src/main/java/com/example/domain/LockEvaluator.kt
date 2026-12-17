@@ -1,5 +1,6 @@
 package com.example.domain
 
+import androidx.compose.runtime.Immutable
 import com.example.data.AllowlistEnforcementAction
 import com.example.data.AllowlistScope
 import com.example.data.AppFilterMode
@@ -13,6 +14,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
+@Immutable
 data class ActiveLockState(
   val isLockNowActive: Boolean = false,
   val lockNowEndTimeMillis: Long = 0L,

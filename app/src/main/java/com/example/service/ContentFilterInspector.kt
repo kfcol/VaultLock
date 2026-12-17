@@ -127,6 +127,57 @@ object ContentFilterInspector {
       else -> pattern
     }
 
+  fun mayApplyToPackage(
+    packageName: String,
+    rules: List<ContentFilterRuleEntity>,
+    isLockActive: Boolean,
+    activeListId: Long? = null,
+  ): Boolean {
+    if (rules.isEmpty() || packageName.isBlank()) return false
+    var cachedIsBrowser: Boolean? = null
+    for (rule in rules) {
+      if (!rule.enabled) continue
+      val inScope =
+        when (rule.scopeMode) {
+          ContentFilterScopeMode.ALWAYS -> true
+          ContentFilterScopeMode.DURING_LOCK -> isLockActive
+          ContentFilterScopeMode.LIST_ONLY ->
+            isLockActive && activeListId != null && rule.linkedListId == activeListId
+          else -> false
+        }
+      if (!inScope) continue
+      when (rule.ruleType) {
+        ContentFilterRuleType.KEYWORD_BLOCK -> {
+          if (rule.pattern.isNotBlank()) return true
+        }
+        ContentFilterRuleType.WEBSITE_BLOCK -> {
+          val browser =
+            cachedIsBrowser ?: BROWSER_PACKAGES.contains(packageName).also { cachedIsBrowser = it }
+          if (browser) return true
+        }
+        ContentFilterRuleType.FEED_BLOCK -> {
+          when (rule.pattern.trim().uppercase(Locale.US)) {
+            FEED_YOUTUBE_SHORTS ->
+              if (
+                packageName == "com.google.android.youtube" ||
+                  packageName == "app.revanced.android.youtube"
+              ) {
+                return true
+              }
+            FEED_INSTAGRAM_REELS -> if (packageName == "com.instagram.android") return true
+            FEED_TIKTOK -> if (TIKTOK_PACKAGES.contains(packageName)) return true
+            FEED_FACEBOOK_REELS ->
+              if (packageName == "com.facebook.katana" || packageName == "com.facebook.lite") {
+                return true
+              }
+            FEED_SNAPCHAT_SPOTLIGHT -> if (packageName == "com.snapchat.android") return true
+          }
+        }
+      }
+    }
+    return false
+  }
+
   fun inspectActiveWindow(
     packageName: String,
     rootNode: AccessibilityNodeInfo?,

@@ -5,10 +5,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -90,7 +87,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -534,21 +531,20 @@ fun LockNowScreen(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, glowColor.copy(alpha = 0.38f)),
-        modifier =
-          Modifier.fillMaxWidth()
-            .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
+        modifier = Modifier.fillMaxWidth(),
       ) {
         Box(
           modifier =
-            Modifier.fillMaxWidth().drawBehind {
-              drawRect(
-                brush =
-                  Brush.radialGradient(
-                    colors = listOf(glowColor.copy(alpha = 0.16f), Color.Transparent),
-                    center = Offset(size.width * 0.85f, size.height * 0.15f),
-                    radius = size.maxDimension * 0.9f,
-                  )
-              )
+            Modifier.fillMaxWidth().drawWithCache {
+              val glowBrush =
+                Brush.radialGradient(
+                  colors = listOf(glowColor.copy(alpha = 0.16f), Color.Transparent),
+                  center = Offset(size.width * 0.85f, size.height * 0.15f),
+                  radius = size.maxDimension * 0.9f,
+                )
+              onDrawBehind {
+                drawRect(brush = glowBrush)
+              }
             }
         ) {
           AnimatedContent(
@@ -2090,9 +2086,13 @@ private fun LockCountdownText(endTimeMillis: Long) {
       }
     }
 
+  val countdownStyle =
+    MaterialTheme.typography.displayLarge.let { base ->
+      remember(base) { base.copy(fontFeatureSettings = "tnum") }
+    }
   SingleLineFitText(
     text = formatted,
-    style = MaterialTheme.typography.displayLarge,
+    style = countdownStyle,
     color = MaterialTheme.colorScheme.onSurface,
     modifier = Modifier.testTag("active_countdown_text"),
   )

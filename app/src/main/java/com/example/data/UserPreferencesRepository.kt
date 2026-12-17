@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -87,6 +88,7 @@ private val Context.vaultLockDataStore: DataStore<Preferences> by
     },
   )
 
+@Immutable
 data class VaultLockPreferences(
   val separateAllowlists: Boolean = false,
   val preferDeviceAdminLock: Boolean = false,

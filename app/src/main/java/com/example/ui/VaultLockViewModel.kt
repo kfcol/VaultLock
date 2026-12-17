@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -49,6 +50,7 @@ import com.example.domain.PermissionStatusHelper
 import com.example.domain.STANDARD_MAX_DURATION_MINUTES
 import com.example.domain.SystemStatusSnapshot
 import com.example.domain.UsageComparisonReport
+import com.example.domain.UsageComparisonStatus
 import com.example.domain.UsageStatsTracker
 import com.example.domain.formatDurationCompact
 import com.example.service.LockSessionForegroundService
@@ -133,6 +135,8 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
   private val usageRangeDaysFlow = MutableStateFlow(7)
   private var preLockCountdownJob: Job? = null
   private var usageStatsJob: Job? = null
+  private var lastUsageRefreshElapsedMs: Long = 0L
+  private var lastUsageRefreshRangeDays: Int = -1
 
   private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
   val messages = _messages.asSharedFlow()
@@ -537,7 +541,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
       alwaysAllowedFlow.value = alwaysAllowed
       _activeLauncherIcon.value = currentIcon
       if (status.isUsageAccessGranted) {
-        refreshUsageStats(persistedUsageRange)
+        refreshUsageStats(persistedUsageRange, force = false)
       } else {
         usageReportFlow.value = UsageComparisonReport(selectedRangeDays = persistedUsageRange)
         appUsageMillisFlow.value = emptyMap()
@@ -551,7 +555,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     viewModelScope.launch {
       repo.setStatsUsageRangeDays(sanitized)
     }
-    refreshUsageStats(sanitized)
+    refreshUsageStats(sanitized, force = true)
   }
 
   fun setStatsChartDays(days: Int) {
@@ -561,9 +565,22 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     }
   }
 
-  fun refreshUsageStats(rangeDays: Int = usageRangeDaysFlow.value) {
+  fun refreshUsageStats(
+    rangeDays: Int = usageRangeDaysFlow.value,
+    force: Boolean = true,
+  ) {
     val sanitized = UserPreferencesRepository.sanitizeStatsUsageRangeDays(rangeDays)
     usageRangeDaysFlow.value = sanitized
+    val nowElapsed = SystemClock.elapsedRealtime()
+    if (
+      !force &&
+        lastUsageRefreshElapsedMs > 0L &&
+        sanitized == lastUsageRefreshRangeDays &&
+        usageReportFlow.value.status != UsageComparisonStatus.PERMISSION_REQUIRED &&
+        nowElapsed - lastUsageRefreshElapsedMs < 30_000L
+    ) {
+      return
+    }
     usageStatsJob?.cancel()
     usageStatsJob =
       viewModelScope.launch {
@@ -588,6 +605,8 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
             }
           usageReportFlow.value = report
           appUsageMillisFlow.value = packageUsage
+          lastUsageRefreshElapsedMs = SystemClock.elapsedRealtime()
+          lastUsageRefreshRangeDays = sanitized
         } finally {
           isLoadingUsageFlow.value = false
         }

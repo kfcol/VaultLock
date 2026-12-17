@@ -16,12 +16,14 @@ import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
+import androidx.compose.runtime.Immutable
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.receiver.VaultLockDeviceAdminReceiver
 import com.example.service.NotificationMuteService
 import com.example.service.VaultLockAccessibilityService
 
+@Immutable
 data class SystemStatusSnapshot(
   val isAccessibilityEnabled: Boolean = false,
   val isDeviceAdminEnabled: Boolean = false,

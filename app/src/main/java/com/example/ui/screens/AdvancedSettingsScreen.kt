@@ -4,8 +4,6 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -314,17 +312,12 @@ fun AdvancedSettingsScreen(
       // 0. Deactivation Password
       item(key = "deactivation_password", contentType = "deactivation_password_card") {
         val isHighlighted = highlightedId == "deactivation_password"
-        val cardBorder by
-          animateColorAsState(
-            targetValue =
-              when {
-                isHighlighted -> MaterialTheme.colorScheme.primary
-                hasPassword -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                else -> MaterialTheme.colorScheme.outlineVariant
-              },
-            animationSpec = tween(220),
-            label = "password_card_border",
-          )
+        val cardBorder =
+          when {
+            isHighlighted -> MaterialTheme.colorScheme.primary
+            hasPassword -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+            else -> MaterialTheme.colorScheme.outlineVariant
+          }
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -559,17 +552,12 @@ fun AdvancedSettingsScreen(
       // A. Extended Lock Duration
       item(key = "extended_duration", contentType = "extended_duration_card") {
         val isHighlighted = highlightedId == "extended_duration"
-        val borderColor by
-          animateColorAsState(
-            targetValue =
-              when {
-                isHighlighted -> MaterialTheme.colorScheme.primary
-                allowExtendedDuration -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
-                else -> MaterialTheme.colorScheme.outlineVariant
-              },
-            animationSpec = tween(220),
-            label = "extended_border_color",
-          )
+        val borderColor =
+          when {
+            isHighlighted -> MaterialTheme.colorScheme.primary
+            allowExtendedDuration -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+            else -> MaterialTheme.colorScheme.outlineVariant
+          }
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -657,14 +645,9 @@ fun AdvancedSettingsScreen(
       // B. Pre-Allowed Exemptions
       item(key = "pre_allowed_exemptions", contentType = "pre_allowed_card") {
         val isHighlighted = highlightedId == "pre_allowed_exemptions"
-        val exemptionsBorder by
-          animateColorAsState(
-            targetValue =
-              if (isHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "exemptions_card_border",
-          )
+        val exemptionsBorder =
+          if (isHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -800,14 +783,9 @@ fun AdvancedSettingsScreen(
           highlightedId == "face_unlock_guard" ||
             highlightedId == "guard_android_settings" ||
             highlightedId == "blocked_settings_pages"
-        val guardBorder by
-          animateColorAsState(
-            targetValue =
-              if (isCardHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "guard_card_border",
-          )
+        val guardBorder =
+          if (isCardHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1023,14 +1001,9 @@ fun AdvancedSettingsScreen(
         val isScheduleHighlighted =
           highlightedId == "schedule_auto_lock" ||
             highlightedId == "require_password_disable_active_schedule"
-        val scheduleBorder by
-          animateColorAsState(
-            targetValue =
-              if (isScheduleHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "schedule_card_border",
-          )
+        val scheduleBorder =
+          if (isScheduleHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1133,14 +1106,9 @@ fun AdvancedSettingsScreen(
         val isBlocklistHighlighted =
           highlightedId == "blocklist_block_action" ||
             highlightedId == "blocked_popup_early_deactivate"
-        val blocklistBorder by
-          animateColorAsState(
-            targetValue =
-              if (isBlocklistHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "blocklist_card_border",
-          )
+        val blocklistBorder =
+          if (isBlocklistHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1250,14 +1218,9 @@ fun AdvancedSettingsScreen(
       item(key = "notification_mute", contentType = "notification_mute_card") {
         val currentMuteMode = prefs.notificationMuteMode
         val isHighlighted = highlightedId == "notification_mute"
-        val muteBorder by
-          animateColorAsState(
-            targetValue =
-              if (isHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "notification_mute_border",
-          )
+        val muteBorder =
+          if (isHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1405,14 +1368,9 @@ fun AdvancedSettingsScreen(
       // G. Daily App Budget Reset Hour
       item(key = "daily_budget_reset", contentType = "daily_budget_reset_card") {
         val isHighlighted = highlightedId == "daily_budget_reset"
-        val resetBorder by
-          animateColorAsState(
-            targetValue =
-              if (isHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "budget_reset_border",
-          )
+        val resetBorder =
+          if (isHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1570,14 +1528,9 @@ fun AdvancedSettingsScreen(
       // H. Lock Engine & Timing
       item(key = "lock_engine", contentType = "lock_engine_card") {
         val isEngineHighlighted = highlightedId == "lock_engine"
-        val engineBorder by
-          animateColorAsState(
-            targetValue =
-              if (isEngineHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "lock_engine_card_border",
-          )
+        val engineBorder =
+          if (isEngineHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1664,14 +1617,9 @@ fun AdvancedSettingsScreen(
       // I. Tasker & External Intent Control
       item(key = "external_automation", contentType = "external_automation_card") {
         val isHighlighted = highlightedId == "external_automation"
-        val autoBorder by
-          animateColorAsState(
-            targetValue =
-              if (isHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "external_automation_border",
-          )
+        val autoBorder =
+          if (isHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1758,14 +1706,9 @@ fun AdvancedSettingsScreen(
       // J. Short-Form Feeds & Web Filters
       item(key = "content_filters", contentType = "content_filters_nav_card") {
         val isHighlighted = highlightedId == "content_filters"
-        val filterBorder by
-          animateColorAsState(
-            targetValue =
-              if (isHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "content_filters_border",
-          )
+        val filterBorder =
+          if (isHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           onClick = onOpenContentFilters,
           shape = MaterialTheme.shapes.large,
@@ -1818,14 +1761,9 @@ fun AdvancedSettingsScreen(
       // K. Automated Context Triggers
       item(key = "context_triggers", contentType = "context_triggers_nav_card") {
         val isHighlighted = highlightedId == "context_triggers"
-        val triggerBorder by
-          animateColorAsState(
-            targetValue =
-              if (isHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "context_triggers_border",
-          )
+        val triggerBorder =
+          if (isHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           onClick = onOpenContextTriggers,
           shape = MaterialTheme.shapes.large,
@@ -1878,14 +1816,9 @@ fun AdvancedSettingsScreen(
       // L. Security & Tamper Audit
       item(key = "security_audit", contentType = "security_audit_nav_card") {
         val isHighlighted = highlightedId == "security_audit"
-        val auditBorder by
-          animateColorAsState(
-            targetValue =
-              if (isHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "security_audit_border",
-          )
+        val auditBorder =
+          if (isHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           onClick = onOpenSecurityAudit,
           shape = MaterialTheme.shapes.large,
@@ -1940,14 +1873,9 @@ fun AdvancedSettingsScreen(
         val isLogHighlighted = highlightedId == "lock_event_log"
         val logCount = uiState.lockLogSessions.size
         val logLimit = prefs.lockEventLogLimit
-        val logBorder by
-          animateColorAsState(
-            targetValue =
-              if (isLogHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "lock_log_card_border",
-          )
+        val logBorder =
+          if (isLogHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           onClick = onOpenLockEventLog,
           shape = MaterialTheme.shapes.large,

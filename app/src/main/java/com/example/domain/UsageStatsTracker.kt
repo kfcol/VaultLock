@@ -10,11 +10,13 @@ import android.content.pm.PackageManager
 import android.os.Build
 import com.example.data.LockDayStatEntity
 import com.example.data.VaultLockPreferences
+import androidx.compose.runtime.Immutable
 import java.util.Calendar
 import java.util.TimeZone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+@Immutable
 data class AppUsageShare(
   val packageName: String,
   val label: String,
@@ -22,6 +24,7 @@ data class AppUsageShare(
   val percentage: Float,
 )
 
+@Immutable
 data class DailyScreenTimeBar(
   val dayKey: String,
   val shortLabel: String,
@@ -43,6 +46,7 @@ enum class UsageComparisonMode {
   ACTIVE_WINDOW_SUMMARY,
 }
 
+@Immutable
 data class UsageComparisonReport(
   val status: UsageComparisonStatus = UsageComparisonStatus.PERMISSION_REQUIRED,
   val comparisonMode: UsageComparisonMode = UsageComparisonMode.ACTIVE_WINDOW_SUMMARY,

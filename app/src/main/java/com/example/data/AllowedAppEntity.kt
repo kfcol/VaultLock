@@ -1,5 +1,6 @@
 package com.example.data
 
+import androidx.compose.runtime.Immutable
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -205,6 +206,7 @@ enum class CardTagIconOption(val storageKey: String, val label: String) {
   }
 }
 
+@Immutable
 @Entity(tableName = "app_lists")
 data class AppListEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
@@ -237,6 +239,7 @@ data class AppListEntity(
     BudgetExceededAction.fromStorageKey(budgetAction)
 }
 
+@Immutable
 @Entity(tableName = "allowed_apps", primaryKeys = ["packageName", "scope"])
 data class AllowedAppEntity(
   val packageName: String,

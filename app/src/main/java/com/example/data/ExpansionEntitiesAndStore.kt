@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import com.example.domain.AccountabilityPasswordHelper
 import com.example.domain.AccountabilitySessionPartner
 import com.example.domain.BlockedSettingsPageRule
@@ -9,10 +10,15 @@ import com.example.domain.QrCodeCodec
 import com.example.domain.SettingsPageBlockerCatalog
 import com.example.domain.SettingsPageCategory
 import com.example.domain.StoredSettingsPageOverride
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -38,6 +44,7 @@ object ContentFilterScopeMode {
   const val LIST_ONLY = "LIST_ONLY"
 }
 
+@Immutable
 data class ContentFilterRuleEntity(
   val id: Long = 0L,
   val ruleType: String,
@@ -67,6 +74,7 @@ object ContextTriggerExitBehavior {
   const val LOCK_UNTIL_EXIT = "LOCK_UNTIL_EXIT"
 }
 
+@Immutable
 data class ContextTriggerEntity(
   val id: Long = 0L,
   val label: String,
@@ -79,6 +87,7 @@ data class ContextTriggerEntity(
   val actionKind: String = ContextTriggerActionKind.START_LOCK,
 )
 
+@Immutable
 data class QuarantinedAppEntity(
   val packageName: String,
   val appLabel: String,
@@ -91,6 +100,7 @@ object SecurityAuditSeverity {
   const val ALERT = "ALERT"
 }
 
+@Immutable
 data class SecurityAuditEventEntity(
   val id: Long = 0L,
   val severity: String = SecurityAuditSeverity.INFO,
@@ -116,6 +126,9 @@ class ExpansionStore(
   private val appContext = context.applicationContext
   private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
   private val lock = Any()
+  private val persistLock = Any()
+  private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val dailyUsagePersistScheduled = AtomicBoolean(false)
 
   init {
     migrateLegacyNfcQrToSlot1Locked()
@@ -477,17 +490,9 @@ class ExpansionStore(
 
   fun upsertDailyAppUsage(entity: DailyAppUsageEntity) {
     synchronized(lock) {
-      val current =
-        _dailyAppUsageFlow.value
-          .filterNot { it.packageName == entity.packageName && it.dayKey == entity.dayKey }
-          .toMutableList()
-      current.add(entity)
-      // Keep at most the most recent 14 days of entries to stay lightweight
-      val recentDays = current.map { it.dayKey }.distinct().sortedDescending().take(14).toSet()
-      val pruned = current.filter { it.dayKey in recentDays }
-      persistDailyAppUsageLocked(pruned)
-      _dailyAppUsageFlow.value = pruned
+      upsertDailyAppUsageInMemoryLocked(entity)
     }
+    schedulePersistDailyAppUsageAsync()
   }
 
   fun incrementDailyAppUsedMillis(
@@ -500,8 +505,9 @@ class ExpansionStore(
       val existing =
         _dailyAppUsageFlow.value.firstOrNull { it.packageName == packageName && it.dayKey == dayKey }
           ?: DailyAppUsageEntity(packageName = packageName, dayKey = dayKey)
-      upsertDailyAppUsage(existing.copy(usedMillis = existing.usedMillis + deltaMillis))
+      upsertDailyAppUsageInMemoryLocked(existing.copy(usedMillis = existing.usedMillis + deltaMillis))
     }
+    schedulePersistDailyAppUsageAsync()
   }
 
   fun recordDailyAppLaunch(
@@ -514,12 +520,37 @@ class ExpansionStore(
       val existing =
         _dailyAppUsageFlow.value.firstOrNull { it.packageName == packageName && it.dayKey == dayKey }
           ?: DailyAppUsageEntity(packageName = packageName, dayKey = dayKey)
-      upsertDailyAppUsage(
+      upsertDailyAppUsageInMemoryLocked(
         existing.copy(
           launchCount = existing.launchCount + 1,
           lastLaunchEventMs = nowMillis,
         )
       )
+    }
+    schedulePersistDailyAppUsageAsync()
+  }
+
+  private fun upsertDailyAppUsageInMemoryLocked(entity: DailyAppUsageEntity) {
+    val current =
+      _dailyAppUsageFlow.value
+        .filterNot { it.packageName == entity.packageName && it.dayKey == entity.dayKey }
+        .toMutableList()
+    current.add(entity)
+    // Keep at most the most recent 14 days of entries to stay lightweight
+    val recentDays = current.map { it.dayKey }.distinct().sortedDescending().take(14).toSet()
+    val pruned = current.filter { it.dayKey in recentDays }
+    _dailyAppUsageFlow.value = pruned
+  }
+
+  private fun schedulePersistDailyAppUsageAsync() {
+    if (!dailyUsagePersistScheduled.compareAndSet(false, true)) return
+    ioScope.launch {
+      delay(300L)
+      dailyUsagePersistScheduled.set(false)
+      val snapshot = synchronized(lock) { _dailyAppUsageFlow.value }
+      synchronized(persistLock) {
+        persistDailyAppUsageSnapshot(snapshot)
+      }
     }
   }
 
@@ -1114,6 +1145,10 @@ class ExpansionStore(
   }
 
   private fun persistDailyAppUsageLocked(items: List<DailyAppUsageEntity>) {
+    persistDailyAppUsageSnapshot(items)
+  }
+
+  private fun persistDailyAppUsageSnapshot(items: List<DailyAppUsageEntity>) {
     val arr = JSONArray()
     for (item in items) {
       arr.put(

@@ -7,7 +7,6 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -269,14 +268,9 @@ fun CosmeticsSettingsScreen(
         val allowlistCount = uiState.appLists.count { !it.isBlocklistMode }
         val isDrawerHighlighted =
           highlightedId == "drawer_layout" || highlightedId == "drawer_header_options"
-        val drawerBorderColor by
-          animateColorAsState(
-            targetValue =
-              if (isDrawerHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "cosmetics_drawer_border",
-          )
+        val drawerBorderColor =
+          if (isDrawerHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -527,14 +521,9 @@ fun CosmeticsSettingsScreen(
       // 2. App Theme
       item(key = "app_theme", contentType = "app_theme_card") {
         val isThemeHighlighted = highlightedId == "app_theme" || highlightedId == "themed_app_icon"
-        val themeBorderColor by
-          animateColorAsState(
-            targetValue =
-              if (isThemeHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "cosmetics_theme_border",
-          )
+        val themeBorderColor =
+          if (isThemeHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         val themeIconRotation by
           animateFloatAsState(
             targetValue = if (themeSectionExpanded) 180f else 0f,
@@ -830,14 +819,9 @@ fun CosmeticsSettingsScreen(
       // 3. Quick Settings Tile & Home Screen Widgets
       item(key = "quick_tile_widgets", contentType = "shortcuts_widgets_card") {
         val isTilesHighlighted = highlightedId == "quick_tile_widgets"
-        val tilesBorderColor by
-          animateColorAsState(
-            targetValue =
-              if (isTilesHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "cosmetics_tiles_border",
-          )
+        val tilesBorderColor =
+          if (isTilesHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -991,14 +975,9 @@ fun CosmeticsSettingsScreen(
       // 4. Card Density
       item(key = "card_density", contentType = "card_density_card") {
         val isDensityHighlighted = highlightedId == "card_density"
-        val densityBorderColor by
-          animateColorAsState(
-            targetValue =
-              if (isDensityHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "cosmetics_density_border",
-          )
+        val densityBorderColor =
+          if (isDensityHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1055,14 +1034,9 @@ fun CosmeticsSettingsScreen(
       // 5. Blocked Screen Customization
       item(key = "blocked_popup_customization", contentType = "blocked_popup_card") {
         val isPopupHighlighted = highlightedId == "blocked_popup_customization"
-        val popupBorderColor by
-          animateColorAsState(
-            targetValue =
-              if (isPopupHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            animationSpec = tween(220),
-            label = "cosmetics_popup_border",
-          )
+        val popupBorderColor =
+          if (isPopupHighlighted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant
         Surface(
           shape = MaterialTheme.shapes.large,
           color = MaterialTheme.colorScheme.surfaceContainer,

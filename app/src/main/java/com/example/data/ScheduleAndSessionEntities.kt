@@ -1,8 +1,10 @@
 package com.example.data
 
+import androidx.compose.runtime.Immutable
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
+@Immutable
 @Entity(tableName = "schedules")
 data class ScheduleEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
@@ -42,6 +44,7 @@ data class ScheduleEntity(
     } ?: default
 }
 
+@Immutable
 @Entity(tableName = "lock_session")
 data class LockSessionEntity(
   @PrimaryKey val id: Int = SINGLETON_ID,
@@ -55,6 +58,7 @@ data class LockSessionEntity(
   }
 }
 
+@Immutable
 @Entity(tableName = "lock_day_stats")
 data class LockDayStatEntity(
   @PrimaryKey val dayKey: String, // YYYY-MM-DD in local timezone
@@ -64,6 +68,7 @@ data class LockDayStatEntity(
   val hadLockSuccess: Boolean = false,
 )
 
+@Immutable
 @Entity(tableName = "lock_log_sessions")
 data class LockLogSessionEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
@@ -95,6 +100,7 @@ data class LockLogSessionEntity(
   ],
   indices = [androidx.room.Index(value = ["sessionId"])],
 )
+@Immutable
 data class LockLogEventEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val sessionId: Long,
@@ -107,6 +113,7 @@ data class LockLogEventEntity(
   val detail: String = "",
 )
 
+@Immutable
 data class LockLogSessionWithEvents(
   @androidx.room.Embedded val session: LockLogSessionEntity,
   @androidx.room.Relation(

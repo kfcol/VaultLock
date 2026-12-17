@@ -17,10 +17,23 @@ object ChangelogCatalog {
   val entries: List<ChangelogEntry> =
     listOf(
       ChangelogEntry(
+        versionLabel = "v3.2.2-pre",
+        dateLabel = "Dec 17, 2026",
+        title = "Accessibility Fast-Path, Async I/O & UI Jitter Elimination",
+        isLatest = true,
+        highlights =
+          listOf(
+            "Eliminated main-thread lag inside the Accessibility Service by gating content-filter and settings-blocker inspection on target packages first, caching system services, throttling context-trigger scans, and adding a zero-IPC fast-path while browsing Allagí.",
+            "Moved 14-day daily app-usage JSON serialization off the main thread onto a coalesced background I/O dispatcher and eliminated redundant DND Binder IPC calls on window changes.",
+            "Isolated root layout width measurement and bottom navigation bar/rail updates from NavHost recompositions, switched screen transitions to crisp non-blended slides, and anchored navigation effects on settled tabs.",
+            "Removed hero card layout-size spring animations, cached radial glow brushes, added tabular numerals to live countdowns, removed idle per-card border color coroutines across settings screens, simplified SingleLineFitText layout measurement, and debounced redundant on-resume UsageStats scans.",
+          ),
+      ),
+      ChangelogEntry(
         versionLabel = "v3.2.1-pre",
         dateLabel = "Dec 16, 2026",
         title = "UI Smoothness, Scroll Responsiveness & Transition Performance Fix",
-        isLatest = true,
+        isLatest = false,
         highlights =
           listOf(
             "Fixed per-pixel scroll recompositions and removed outer container layout animations on the Lock Now and Settings screens so scrolling stays smooth.",

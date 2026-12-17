@@ -11,13 +11,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -28,6 +25,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -64,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,7 +74,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -847,28 +848,39 @@ fun VaultLockRoot(
     openCosmeticsScreen(targetScrollTo)
   }
 
-  BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-    val useNavRail = maxWidth >= 600.dp
-    val baseRoute = currentDestination?.route?.substringBefore("?")
-    val showTopLevelNav =
-      baseRoute !in
-        setOf(
-          ROUTE_SETUP,
-          ROUTE_DRAWER_ORGANIZER,
-          ROUTE_CHANGELOG,
-          ROUTE_WIKI,
-          ROUTE_PRIVACY_POLICY,
-          ROUTE_PREFERENCES_SETTINGS,
-          ROUTE_COSMETICS_SETTINGS,
-          ROUTE_ADVANCED_SETTINGS,
-          ROUTE_BLOCKED_SETTINGS_PAGES,
-          ROUTE_ACCOUNTABILITY_LOCK,
-          ROUTE_LOCK_EVENT_LOG,
-          ROUTE_SECURITY_AUDIT,
-          ROUTE_CONTENT_FILTERS,
-          ROUTE_CONTEXT_TRIGGERS,
-          ROUTE_STATS_APP_FILTER,
-        )
+  val density = LocalDensity.current
+  var rootWidthPx by remember { mutableIntStateOf(0) }
+  val useNavRail by remember(density) { derivedStateOf { with(density) { rootWidthPx.toDp() } >= 600.dp } }
+  val baseRoute = currentDestination?.route?.substringBefore("?")
+  val showTopLevelNav =
+    baseRoute !in
+      setOf(
+        ROUTE_SETUP,
+        ROUTE_DRAWER_ORGANIZER,
+        ROUTE_CHANGELOG,
+        ROUTE_WIKI,
+        ROUTE_PRIVACY_POLICY,
+        ROUTE_PREFERENCES_SETTINGS,
+        ROUTE_COSMETICS_SETTINGS,
+        ROUTE_ADVANCED_SETTINGS,
+        ROUTE_BLOCKED_SETTINGS_PAGES,
+        ROUTE_ACCOUNTABILITY_LOCK,
+        ROUTE_LOCK_EVENT_LOG,
+        ROUTE_SECURITY_AUDIT,
+        ROUTE_CONTENT_FILTERS,
+        ROUTE_CONTEXT_TRIGGERS,
+        ROUTE_STATS_APP_FILTER,
+      )
+  val showSetupBadge by remember { derivedStateOf { !uiState.systemStatus.canEnforceLock } }
+  val onSelectNavTab: (String) -> Unit =
+    remember(navigateToTab) {
+      { route: String ->
+        returnToWikiTabIndex = -1
+        navigateToTab(route)
+      }
+    }
+
+  Box(modifier = Modifier.fillMaxSize().onSizeChanged { rootWidthPx = it.width }) {
 
     Scaffold(
       containerColor = MaterialTheme.colorScheme.background,
@@ -935,124 +947,70 @@ fun VaultLockRoot(
       },
       bottomBar = {
         if (!useNavRail && showTopLevelNav) {
-          NavigationBar {
-            NAV_ITEMS.forEachIndexed { index, item ->
-              val selected = pagerState.currentPage == index
-              val showSetupBadge =
-                item.route == ROUTE_SETTINGS && !uiState.systemStatus.canEnforceLock
-              NavigationBarItem(
-                selected = selected,
-                onClick = {
-                  returnToWikiTabIndex = -1
-                  navigateToTab(item.route)
-                },
-                icon = {
-                  BadgedBox(
-                    badge = {
-                      if (showSetupBadge) {
-                        Badge(containerColor = MaterialTheme.colorScheme.error)
-                      }
-                    }
-                  ) {
-                    Icon(
-                      imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                      contentDescription = item.label,
-                    )
-                  }
-                },
-                label = {
-                  SingleLineFitText(text = item.label)
-                },
-                modifier = Modifier.testTag(item.testTag),
-              )
-            }
-          }
+          VaultLockNavigationBar(
+            pagerState = pagerState,
+            showSetupBadge = showSetupBadge,
+            onSelectTab = onSelectNavTab,
+          )
         }
       },
     ) { innerPadding ->
       Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
         if (useNavRail && showTopLevelNav) {
-          NavigationRail {
-            NAV_ITEMS.forEachIndexed { index, item ->
-              val selected = pagerState.currentPage == index
-              val showSetupBadge =
-                item.route == ROUTE_SETTINGS && !uiState.systemStatus.canEnforceLock
-              NavigationRailItem(
-                selected = selected,
-                onClick = {
-                  returnToWikiTabIndex = -1
-                  navigateToTab(item.route)
-                },
-                icon = {
-                  BadgedBox(
-                    badge = {
-                      if (showSetupBadge) {
-                        Badge(containerColor = MaterialTheme.colorScheme.error)
-                      }
-                    }
-                  ) {
-                    Icon(
-                      imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                      contentDescription = item.label,
-                    )
-                  }
-                },
-                label = { SingleLineFitText(text = item.label) },
-                modifier = Modifier.testTag(item.testTag),
-              )
-            }
-          }
+          VaultLockNavigationRail(
+            pagerState = pagerState,
+            showSetupBadge = showSetupBadge,
+            onSelectTab = onSelectNavTab,
+          )
         }
 
         NavHost(
           navController = navController,
           startDestination = ROUTE_MAIN_TABS,
           enterTransition = {
-            fadeIn(tween(240, easing = FastOutSlowInEasing)) +
-              slideIntoContainer(
-                towards = AnimatedContentTransitionScope.SlideDirection.Start,
-                animationSpec = tween(250, easing = FastOutSlowInEasing),
-                initialOffset = { it / 10 },
-              )
+            slideIntoContainer(
+              towards = AnimatedContentTransitionScope.SlideDirection.Start,
+              animationSpec = tween(200, easing = FastOutSlowInEasing),
+            )
           },
           exitTransition = {
-            fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-              slideOutOfContainer(
-                towards = AnimatedContentTransitionScope.SlideDirection.Start,
-                animationSpec = tween(220, easing = FastOutSlowInEasing),
-                targetOffset = { it / 14 },
-              )
+            slideOutOfContainer(
+              towards = AnimatedContentTransitionScope.SlideDirection.Start,
+              animationSpec = tween(200, easing = FastOutSlowInEasing),
+              targetOffset = { it / 4 },
+            )
           },
           popEnterTransition = {
-            fadeIn(tween(240, easing = FastOutSlowInEasing)) +
-              slideIntoContainer(
-                towards = AnimatedContentTransitionScope.SlideDirection.End,
-                animationSpec = tween(250, easing = FastOutSlowInEasing),
-                initialOffset = { it / 14 },
-              )
+            slideIntoContainer(
+              towards = AnimatedContentTransitionScope.SlideDirection.End,
+              animationSpec = tween(200, easing = FastOutSlowInEasing),
+              initialOffset = { it / 4 },
+            )
           },
           popExitTransition = {
-            fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-              slideOutOfContainer(
-                towards = AnimatedContentTransitionScope.SlideDirection.End,
-                animationSpec = tween(220, easing = FastOutSlowInEasing),
-                targetOffset = { it / 10 },
-              )
+            slideOutOfContainer(
+              towards = AnimatedContentTransitionScope.SlideDirection.End,
+              animationSpec = tween(200, easing = FastOutSlowInEasing),
+            )
           },
           modifier = Modifier.fillMaxSize(),
         ) {
           composable(ROUTE_MAIN_TABS) {
             var hasReachedWikiTab by remember(returnToWikiTabIndex) { mutableStateOf(false) }
-            LaunchedEffect(pagerState.currentPage, returnToWikiTabIndex) {
-              if (returnToWikiTabIndex >= 0) {
-                if (pagerState.currentPage == returnToWikiTabIndex) {
-                  hasReachedWikiTab = true
-                } else if (hasReachedWikiTab) {
-                  returnToWikiTabIndex = -1
+            LaunchedEffect(pagerState, returnToWikiTabIndex) {
+              snapshotFlow { pagerState.settledPage }
+                .collect { page ->
+                  if (returnToWikiTabIndex >= 0) {
+                    if (page == returnToWikiTabIndex) {
+                      hasReachedWikiTab = true
+                    } else if (hasReachedWikiTab) {
+                      returnToWikiTabIndex = -1
+                    }
+                  }
                 }
-              }
             }
-            BackHandler(enabled = returnToWikiTabIndex >= 0 || pagerState.currentPage != 0) {
+            val isNotHomeTab by remember(pagerState) { derivedStateOf { pagerState.settledPage != 0 } }
+            BackHandler(enabled = returnToWikiTabIndex >= 0 || isNotHomeTab) {
               if (returnToWikiTabIndex >= 0) {
                 openWikiScreen()
               } else {
@@ -2019,3 +1977,74 @@ fun VaultLockRoot(
     )
   }
 }
+
+@Composable
+private fun VaultLockNavigationBar(
+  pagerState: PagerState,
+  showSetupBadge: Boolean,
+  onSelectTab: (String) -> Unit,
+) {
+  val currentPage by remember(pagerState) { derivedStateOf { pagerState.currentPage } }
+  NavigationBar {
+    NAV_ITEMS.forEachIndexed { index, item ->
+      val selected = currentPage == index
+      val showBadgeForItem = item.route == ROUTE_SETTINGS && showSetupBadge
+      NavigationBarItem(
+        selected = selected,
+        onClick = { onSelectTab(item.route) },
+        icon = {
+          BadgedBox(
+            badge = {
+              if (showBadgeForItem) {
+                Badge(containerColor = MaterialTheme.colorScheme.error)
+              }
+            }
+          ) {
+            Icon(
+              imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+              contentDescription = item.label,
+            )
+          }
+        },
+        label = { SingleLineFitText(text = item.label) },
+        modifier = Modifier.testTag(item.testTag),
+      )
+    }
+  }
+}
+
+@Composable
+private fun VaultLockNavigationRail(
+  pagerState: PagerState,
+  showSetupBadge: Boolean,
+  onSelectTab: (String) -> Unit,
+) {
+  val currentPage by remember(pagerState) { derivedStateOf { pagerState.currentPage } }
+  NavigationRail {
+    NAV_ITEMS.forEachIndexed { index, item ->
+      val selected = currentPage == index
+      val showBadgeForItem = item.route == ROUTE_SETTINGS && showSetupBadge
+      NavigationRailItem(
+        selected = selected,
+        onClick = { onSelectTab(item.route) },
+        icon = {
+          BadgedBox(
+            badge = {
+              if (showBadgeForItem) {
+                Badge(containerColor = MaterialTheme.colorScheme.error)
+              }
+            }
+          ) {
+            Icon(
+              imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+              contentDescription = item.label,
+            )
+          }
+        },
+        label = { SingleLineFitText(text = item.label) },
+        modifier = Modifier.testTag(item.testTag),
+      )
+    }
+  }
+}
+

@@ -72,6 +72,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -92,10 +93,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
@@ -123,8 +122,13 @@ fun SingleLineFitText(
 ) {
   val baseFontSize =
     if (style.fontSize.isSpecified) style.fontSize else MaterialTheme.typography.labelLarge.fontSize
-  val textMeasurer = rememberTextMeasurer()
-  var multiplier by remember(text, baseFontSize, fontWeight) { mutableFloatStateOf(1f) }
+  var multiplier by remember(baseFontSize, fontWeight) { mutableFloatStateOf(1f) }
+  var lastTextLength by remember(baseFontSize, fontWeight) { mutableIntStateOf(text.length) }
+  if (multiplier < 1f && text.length + 2 < lastTextLength) {
+    multiplier = 1f
+  }
+  lastTextLength = text.length
+
   val resolvedStyle =
     remember(style, baseFontSize, fontWeight, multiplier) {
       style.copy(
@@ -143,21 +147,12 @@ fun SingleLineFitText(
     overflow = TextOverflow.Ellipsis,
     onTextLayout = { result ->
       if (result.didOverflowWidth && multiplier > minFontSizeRatio && result.size.width > 0) {
-        val baseStyle = style.copy(fontSize = baseFontSize, fontWeight = fontWeight ?: style.fontWeight)
-        val intrinsicWidth =
-          textMeasurer
-            .measure(
-              text = text,
-              style = baseStyle,
-              maxLines = 1,
-              softWrap = false,
-              constraints = Constraints(),
-            )
-            .size
-            .width
+        val scaledIntrinsic = result.multiParagraph.maxIntrinsicWidth
+        val unscaledIntrinsic =
+          if (multiplier > 0.1f) scaledIntrinsic / multiplier else scaledIntrinsic
         val nextMultiplier =
-          if (intrinsicWidth > result.size.width) {
-            ((result.size.width.toFloat() / intrinsicWidth.toFloat()) * 0.97f).coerceIn(
+          if (unscaledIntrinsic > result.size.width) {
+            ((result.size.width.toFloat() / unscaledIntrinsic) * 0.97f).coerceIn(
               minFontSizeRatio,
               1f,
             )

@@ -42,7 +42,9 @@ object NotificationMuteController {
     val wasMuting = isMutingActiveNow
     isMutingActiveNow = shouldMute
 
-    syncDndState(context, shouldDnd)
+    if (shouldDnd != isDndManagedByAllagi) {
+      syncDndState(context, shouldDnd)
+    }
 
     if (wasMuting && !shouldMute) {
       releaseHeldNotifications(context, prefs, nowMillis)
