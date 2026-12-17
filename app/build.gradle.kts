@@ -12,8 +12,8 @@ android {
     applicationId = "com.aistudio.vaultlock.kpxwrm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 16
-    versionName = "3.2.2-pre"
+    versionCode = 17
+    versionName = "3.2.3-pre"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

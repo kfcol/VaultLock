@@ -12,18 +12,21 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -52,6 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailDefaults
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -73,6 +77,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -688,14 +693,7 @@ fun VaultLockRoot(
           coroutineScope.launch { pagerState.scrollToPage(targetIndex) }
         } else if (pagerState.currentPage != targetIndex || pagerState.targetPage != targetIndex) {
           coroutineScope.launch {
-            if (kotlin.math.abs(pagerState.currentPage - targetIndex) <= 1) {
-              pagerState.animateScrollToPage(
-                page = targetIndex,
-                animationSpec = tween(240, easing = FastOutSlowInEasing),
-              )
-            } else {
-              pagerState.scrollToPage(targetIndex)
-            }
+            pagerState.scrollToPage(targetIndex)
           }
         }
       }
@@ -880,144 +878,86 @@ fun VaultLockRoot(
       }
     }
 
-  Box(modifier = Modifier.fillMaxSize().onSizeChanged { rootWidthPx = it.width }) {
-
-    Scaffold(
-      containerColor = MaterialTheme.colorScheme.background,
-      contentWindowInsets = WindowInsets.safeDrawing,
-      snackbarHost = {
-        SnackbarHost(hostState = snackbarHostState) { data ->
-          val isSavedConfirmation = data.visuals.message == "Settings saved"
-          Box(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            Surface(
-              shape = RoundedCornerShape(999.dp),
-              color =
-                if (isSavedConfirmation) {
-                  MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f)
-                } else {
-                  MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f)
-                },
-              contentColor =
-                if (isSavedConfirmation) {
-                  MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                  MaterialTheme.colorScheme.onSurface
-                },
-              border =
-                BorderStroke(
-                  width = 1.dp,
-                  color =
-                    if (isSavedConfirmation) {
-                      MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
-                    } else {
-                      MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
-                    },
-                ),
-              tonalElevation = 2.dp,
-              shadowElevation = 3.dp,
-              modifier = Modifier.testTag("snackbar_pill"),
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-              ) {
-                if (isSavedConfirmation) {
-                  Icon(
-                    imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(15.dp),
-                  )
+  Box(
+    modifier =
+      Modifier.fillMaxSize()
+        .background(MaterialTheme.colorScheme.background)
+        .onSizeChanged { rootWidthPx = it.width }
+  ) {
+    NavHost(
+      navController = navController,
+      startDestination = ROUTE_MAIN_TABS,
+      enterTransition = {
+        slideIntoContainer(
+          towards = AnimatedContentTransitionScope.SlideDirection.Start,
+          animationSpec = tween(200, easing = FastOutSlowInEasing),
+        )
+      },
+      exitTransition = {
+        slideOutOfContainer(
+          towards = AnimatedContentTransitionScope.SlideDirection.Start,
+          animationSpec = tween(200, easing = FastOutSlowInEasing),
+        )
+      },
+      popEnterTransition = {
+        slideIntoContainer(
+          towards = AnimatedContentTransitionScope.SlideDirection.End,
+          animationSpec = tween(200, easing = FastOutSlowInEasing),
+        )
+      },
+      popExitTransition = {
+        slideOutOfContainer(
+          towards = AnimatedContentTransitionScope.SlideDirection.End,
+          animationSpec = tween(200, easing = FastOutSlowInEasing),
+        )
+      },
+      modifier = Modifier.fillMaxSize().clipToBounds(),
+    ) {
+      composable(ROUTE_MAIN_TABS) {
+        var hasReachedWikiTab by remember(returnToWikiTabIndex) { mutableStateOf(false) }
+        LaunchedEffect(pagerState, returnToWikiTabIndex) {
+          snapshotFlow { pagerState.settledPage }
+            .collect { page ->
+              if (returnToWikiTabIndex >= 0) {
+                if (page == returnToWikiTabIndex) {
+                  hasReachedWikiTab = true
+                } else if (hasReachedWikiTab) {
+                  returnToWikiTabIndex = -1
                 }
-                Text(
-                  text = data.visuals.message,
-                  style = MaterialTheme.typography.labelLarge,
-                  fontWeight = FontWeight.Medium,
-                  maxLines = 2,
-                  overflow = TextOverflow.Ellipsis,
-                )
               }
             }
+        }
+        val isNotHomeTab by remember(pagerState) { derivedStateOf { pagerState.settledPage != 0 } }
+        BackHandler(enabled = returnToWikiTabIndex >= 0 || isNotHomeTab) {
+          if (returnToWikiTabIndex >= 0) {
+            openWikiScreen()
+          } else {
+            coroutineScope.launch { pagerState.scrollToPage(0) }
           }
         }
-      },
-      bottomBar = {
-        if (!useNavRail && showTopLevelNav) {
-          VaultLockNavigationBar(
-            pagerState = pagerState,
-            showSetupBadge = showSetupBadge,
-            onSelectTab = onSelectNavTab,
-          )
-        }
-      },
-    ) { innerPadding ->
-      Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-        if (useNavRail && showTopLevelNav) {
-          VaultLockNavigationRail(
-            pagerState = pagerState,
-            showSetupBadge = showSetupBadge,
-            onSelectTab = onSelectNavTab,
-          )
-        }
-
-        NavHost(
-          navController = navController,
-          startDestination = ROUTE_MAIN_TABS,
-          enterTransition = {
-            slideIntoContainer(
-              towards = AnimatedContentTransitionScope.SlideDirection.Start,
-              animationSpec = tween(200, easing = FastOutSlowInEasing),
-            )
-          },
-          exitTransition = {
-            slideOutOfContainer(
-              towards = AnimatedContentTransitionScope.SlideDirection.Start,
-              animationSpec = tween(200, easing = FastOutSlowInEasing),
-              targetOffset = { it / 4 },
-            )
-          },
-          popEnterTransition = {
-            slideIntoContainer(
-              towards = AnimatedContentTransitionScope.SlideDirection.End,
-              animationSpec = tween(200, easing = FastOutSlowInEasing),
-              initialOffset = { it / 4 },
-            )
-          },
-          popExitTransition = {
-            slideOutOfContainer(
-              towards = AnimatedContentTransitionScope.SlideDirection.End,
-              animationSpec = tween(200, easing = FastOutSlowInEasing),
-            )
-          },
-          modifier = Modifier.fillMaxSize(),
-        ) {
-          composable(ROUTE_MAIN_TABS) {
-            var hasReachedWikiTab by remember(returnToWikiTabIndex) { mutableStateOf(false) }
-            LaunchedEffect(pagerState, returnToWikiTabIndex) {
-              snapshotFlow { pagerState.settledPage }
-                .collect { page ->
-                  if (returnToWikiTabIndex >= 0) {
-                    if (page == returnToWikiTabIndex) {
-                      hasReachedWikiTab = true
-                    } else if (hasReachedWikiTab) {
-                      returnToWikiTabIndex = -1
-                    }
-                  }
-                }
+        Scaffold(
+          containerColor = MaterialTheme.colorScheme.background,
+          contentWindowInsets = WindowInsets.safeDrawing,
+          bottomBar = {
+            if (!useNavRail) {
+              VaultLockNavigationBar(
+                pagerState = pagerState,
+                showSetupBadge = showSetupBadge,
+                onSelectTab = onSelectNavTab,
+              )
             }
-            val isNotHomeTab by remember(pagerState) { derivedStateOf { pagerState.settledPage != 0 } }
-            BackHandler(enabled = returnToWikiTabIndex >= 0 || isNotHomeTab) {
-              if (returnToWikiTabIndex >= 0) {
-                openWikiScreen()
-              } else {
-                coroutineScope.launch { pagerState.scrollToPage(0) }
-              }
+          },
+        ) { mainTabPadding ->
+          Row(modifier = Modifier.fillMaxSize().padding(mainTabPadding)) {
+            if (useNavRail) {
+              VaultLockNavigationRail(
+                pagerState = pagerState,
+                showSetupBadge = showSetupBadge,
+                onSelectTab = onSelectNavTab,
+                windowInsets = WindowInsets(0),
+              )
             }
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
               if (returnToWikiTabIndex >= 0) {
                 Box(
                   modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
@@ -1342,36 +1282,40 @@ fun VaultLockRoot(
             }
             }
           }
+          }
+          }
           composable(ROUTE_SETUP) {
-            val requiresSetupGate =
-              AccountabilityLockPolicy.requiresAccountabilityForSetupScreen(uiState.preferences)
-            var setupUnlocked by remember { mutableStateOf(!requiresSetupGate) }
-            LaunchedEffect(requiresSetupGate) {
-              if (!requiresSetupGate) setupUnlocked = true
-            }
-            if (requiresSetupGate && !setupUnlocked) {
-              AccountabilityPasswordGateScreen(
-                title = "Device Setup Locked",
-                subtitle =
-                  "Accountability Lock is active. Verify your Accountability Password or partner key to open Device Setup & Permissions.",
-                confirmLabel = "Open Device Setup",
-                showBackButton = true,
-                onBack = { navController.popBackStack() },
-                onVerifyPassword = viewModel::verifyAccountabilityPassword,
-                onUnlocked = { setupUnlocked = true },
-                hasBoundNfc = uiState.preferences.hasAccountabilityNfcTag,
-                hasBoundQr = uiState.preferences.hasAccountabilityQrCode,
-                onVerifyPartnerToken = viewModel::authorizePartnerToken,
-                testTagPrefix = "setup_accountability_gate",
-              )
-            } else {
-              SetupScreen(
-                uiState = uiState,
-                onBack = { navController.popBackStack() },
-                onRefreshStatus = { viewModel.refreshSystemStatus(context) },
-                onVerifyPassword = viewModel::verifyPassword,
-                onOpenWiki = openWikiScreen,
-              )
+            NavSubScreenContainer {
+              val requiresSetupGate =
+                AccountabilityLockPolicy.requiresAccountabilityForSetupScreen(uiState.preferences)
+              var setupUnlocked by remember { mutableStateOf(!requiresSetupGate) }
+              LaunchedEffect(requiresSetupGate) {
+                if (!requiresSetupGate) setupUnlocked = true
+              }
+              if (requiresSetupGate && !setupUnlocked) {
+                AccountabilityPasswordGateScreen(
+                  title = "Device Setup Locked",
+                  subtitle =
+                    "Accountability Lock is active. Verify your Accountability Password or partner key to open Device Setup & Permissions.",
+                  confirmLabel = "Open Device Setup",
+                  showBackButton = true,
+                  onBack = { navController.popBackStack() },
+                  onVerifyPassword = viewModel::verifyAccountabilityPassword,
+                  onUnlocked = { setupUnlocked = true },
+                  hasBoundNfc = uiState.preferences.hasAccountabilityNfcTag,
+                  hasBoundQr = uiState.preferences.hasAccountabilityQrCode,
+                  onVerifyPartnerToken = viewModel::authorizePartnerToken,
+                  testTagPrefix = "setup_accountability_gate",
+                )
+              } else {
+                SetupScreen(
+                  uiState = uiState,
+                  onBack = { navController.popBackStack() },
+                  onRefreshStatus = { viewModel.refreshSystemStatus(context) },
+                  onVerifyPassword = viewModel::verifyPassword,
+                  onOpenWiki = openWikiScreen,
+                )
+              }
             }
           }
           composable(
@@ -1385,35 +1329,37 @@ fun VaultLockRoot(
                 }
               ),
           ) { backStackEntry ->
-            PreferencesSettingsScreen(
-              uiState = uiState,
-              onBack = { navController.popBackStack() },
-              onSetTimeFormatPreference = viewModel::setTimeFormatPreference,
-              onSetPreLockDelaySeconds = viewModel::setPreLockDelaySeconds,
-              onSetWarnZeroAllowedApps = viewModel::setWarnZeroAllowedApps,
-              onAddCustomDurationPreset = viewModel::addCustomDurationPreset,
-              onRemoveCustomDurationPreset = viewModel::removeCustomDurationPreset,
-              onResetCustomDurationPresets = viewModel::resetCustomDurationPresets,
-              onSetExtendActiveLockEnabled = viewModel.expansion::setExtendActiveLockEnabled,
-              onSetExtendActiveLockRequireUnlocked =
-                viewModel.expansion::setExtendActiveLockRequireUnlocked,
-              onSetStrictNoCancelFeatureEnabled =
-                viewModel.expansion::setStrictNoCancelFeatureEnabled,
-              onSetAllowlistEnforcementAction = viewModel.expansion::setAllowlistEnforcementAction,
-              onSetDailyLaunchLimitsFeatureEnabled =
-                viewModel.expansion::setDailyLaunchLimitsFeatureEnabled,
-              onSetAutoBlockNewInstalls = viewModel.expansion::setAutoBlockNewInstalls,
-              onSetDelayScheduleLockUntilAppCloses = viewModel::setDelayScheduleLockUntilAppCloses,
-              onSetAppOpenBiometricLock = viewModel.expansion::setAppOpenBiometricLock,
-              onSetHapticFeedbackMode = viewModel.expansion::setHapticFeedbackMode,
-              onSetFocusChimesEnabled = viewModel.expansion::setFocusChimesEnabled,
-              onSetLockEventLogLimit = viewModel.expansion::setLockEventLogLimit,
-              onVerifyAccountabilityPassword = viewModel::verifyAccountabilityPassword,
-              onVerifyAccountabilityToken = viewModel::authorizePartnerToken,
-              onOpenSetup = openSetupScreen,
-              scrollTo = backStackEntry.arguments?.getString("scrollTo"),
-              onNotifySettingsSaved = viewModel::notifySettingsSaved,
-            )
+            NavSubScreenContainer {
+              PreferencesSettingsScreen(
+                uiState = uiState,
+                onBack = { navController.popBackStack() },
+                onSetTimeFormatPreference = viewModel::setTimeFormatPreference,
+                onSetPreLockDelaySeconds = viewModel::setPreLockDelaySeconds,
+                onSetWarnZeroAllowedApps = viewModel::setWarnZeroAllowedApps,
+                onAddCustomDurationPreset = viewModel::addCustomDurationPreset,
+                onRemoveCustomDurationPreset = viewModel::removeCustomDurationPreset,
+                onResetCustomDurationPresets = viewModel::resetCustomDurationPresets,
+                onSetExtendActiveLockEnabled = viewModel.expansion::setExtendActiveLockEnabled,
+                onSetExtendActiveLockRequireUnlocked =
+                  viewModel.expansion::setExtendActiveLockRequireUnlocked,
+                onSetStrictNoCancelFeatureEnabled =
+                  viewModel.expansion::setStrictNoCancelFeatureEnabled,
+                onSetAllowlistEnforcementAction = viewModel.expansion::setAllowlistEnforcementAction,
+                onSetDailyLaunchLimitsFeatureEnabled =
+                  viewModel.expansion::setDailyLaunchLimitsFeatureEnabled,
+                onSetAutoBlockNewInstalls = viewModel.expansion::setAutoBlockNewInstalls,
+                onSetDelayScheduleLockUntilAppCloses = viewModel::setDelayScheduleLockUntilAppCloses,
+                onSetAppOpenBiometricLock = viewModel.expansion::setAppOpenBiometricLock,
+                onSetHapticFeedbackMode = viewModel.expansion::setHapticFeedbackMode,
+                onSetFocusChimesEnabled = viewModel.expansion::setFocusChimesEnabled,
+                onSetLockEventLogLimit = viewModel.expansion::setLockEventLogLimit,
+                onVerifyAccountabilityPassword = viewModel::verifyAccountabilityPassword,
+                onVerifyAccountabilityToken = viewModel::authorizePartnerToken,
+                onOpenSetup = openSetupScreen,
+                scrollTo = backStackEntry.arguments?.getString("scrollTo"),
+                onNotifySettingsSaved = viewModel::notifySettingsSaved,
+              )
+            }
           }
           composable(
             route = "$ROUTE_COSMETICS_SETTINGS?scrollTo={scrollTo}",
@@ -1426,36 +1372,38 @@ fun VaultLockRoot(
                 }
               ),
           ) { backStackEntry ->
-            CosmeticsSettingsScreen(
-              uiState = uiState,
-              onBack = { navController.popBackStack() },
-              onSetDrawerSortMode = viewModel::setDrawerSortMode,
-              onSetFloatingDrawerButtonEnabled = viewModel::setFloatingDrawerButtonEnabled,
-              onSetDrawerHeaderOptions = viewModel.expansion::setDrawerHeaderOptions,
-              onOpenDrawerOrganizer = { openDrawerOrganizerScreen(null, null) },
-              onSetAppTheme = { theme -> viewModel.setAppTheme(theme, systemInDark) },
-              onSetFollowSystemTheme = { enabled ->
-                viewModel.setFollowSystemTheme(enabled, systemInDark)
-              },
-              onSetCustomThemePalette = { palette ->
-                viewModel.setCustomThemePalette(palette, systemInDarkTheme = systemInDark)
-              },
-              onSetThemedAppIconEnabled = viewModel::setThemedAppIconEnabled,
-              onSetCustomAppIconKey = viewModel::setCustomAppIconKey,
-              appliedLauncherPreset = activeLauncherIcon,
-              onRestartToApplyIcon = {
-                val activity = context as? Activity
-                if (activity != null) {
-                  viewModel.applyPendingIconNowAndRestart(activity, systemInDark)
-                }
-              },
-              onSetBlockedPopupCustomization = viewModel.expansion::setBlockedPopupCustomization,
-              onSetCardDensityCompact = viewModel.expansion::setCardDensityCompact,
-              onShowMessage = showShortMessage,
-              onOpenSetup = openSetupScreen,
-              scrollTo = backStackEntry.arguments?.getString("scrollTo"),
-              onNotifySettingsSaved = viewModel::notifySettingsSaved,
-            )
+            NavSubScreenContainer {
+              CosmeticsSettingsScreen(
+                uiState = uiState,
+                onBack = { navController.popBackStack() },
+                onSetDrawerSortMode = viewModel::setDrawerSortMode,
+                onSetFloatingDrawerButtonEnabled = viewModel::setFloatingDrawerButtonEnabled,
+                onSetDrawerHeaderOptions = viewModel.expansion::setDrawerHeaderOptions,
+                onOpenDrawerOrganizer = { openDrawerOrganizerScreen(null, null) },
+                onSetAppTheme = { theme -> viewModel.setAppTheme(theme, systemInDark) },
+                onSetFollowSystemTheme = { enabled ->
+                  viewModel.setFollowSystemTheme(enabled, systemInDark)
+                },
+                onSetCustomThemePalette = { palette ->
+                  viewModel.setCustomThemePalette(palette, systemInDarkTheme = systemInDark)
+                },
+                onSetThemedAppIconEnabled = viewModel::setThemedAppIconEnabled,
+                onSetCustomAppIconKey = viewModel::setCustomAppIconKey,
+                appliedLauncherPreset = activeLauncherIcon,
+                onRestartToApplyIcon = {
+                  val activity = context as? Activity
+                  if (activity != null) {
+                    viewModel.applyPendingIconNowAndRestart(activity, systemInDark)
+                  }
+                },
+                onSetBlockedPopupCustomization = viewModel.expansion::setBlockedPopupCustomization,
+                onSetCardDensityCompact = viewModel.expansion::setCardDensityCompact,
+                onShowMessage = showShortMessage,
+                onOpenSetup = openSetupScreen,
+                scrollTo = backStackEntry.arguments?.getString("scrollTo"),
+                onNotifySettingsSaved = viewModel::notifySettingsSaved,
+              )
+            }
           }
           composable(
             route = "$ROUTE_ADVANCED_SETTINGS?scrollTo={scrollTo}",
@@ -1468,90 +1416,92 @@ fun VaultLockRoot(
                 }
               ),
           ) { backStackEntry ->
-            val requiresAdvancedGate =
-              AccountabilityLockPolicy.requiresAccountabilityForAdvancedSettings(
-                uiState.preferences
-              )
-            var advancedUnlocked by remember { mutableStateOf(!requiresAdvancedGate) }
-            var hadAdvancedGate by remember { mutableStateOf(requiresAdvancedGate) }
-            LaunchedEffect(requiresAdvancedGate) {
-              if (!requiresAdvancedGate) {
-                advancedUnlocked = true
-              } else if (!hadAdvancedGate) {
-                advancedUnlocked = true
+            NavSubScreenContainer {
+              val requiresAdvancedGate =
+                AccountabilityLockPolicy.requiresAccountabilityForAdvancedSettings(
+                  uiState.preferences
+                )
+              var advancedUnlocked by remember { mutableStateOf(!requiresAdvancedGate) }
+              var hadAdvancedGate by remember { mutableStateOf(requiresAdvancedGate) }
+              LaunchedEffect(requiresAdvancedGate) {
+                if (!requiresAdvancedGate) {
+                  advancedUnlocked = true
+                } else if (!hadAdvancedGate) {
+                  advancedUnlocked = true
+                }
+                hadAdvancedGate = requiresAdvancedGate
               }
-              hadAdvancedGate = requiresAdvancedGate
-            }
-            if (requiresAdvancedGate && !advancedUnlocked) {
-              AccountabilityPasswordGateScreen(
-                title = "Advanced Settings Locked",
-                subtitle =
-                  "App Accountability Lock is active. Enter an Accountability Password or partner key to view or edit Advanced Settings. It will re-lock as soon as you exit.",
-                confirmLabel = "Unlock Advanced Settings",
-                showBackButton = true,
-                onBack = { navController.popBackStack() },
-                onVerifyPassword = viewModel::verifyAccountabilityPassword,
-                onUnlocked = { advancedUnlocked = true },
-                hasBoundNfc = uiState.preferences.hasAccountabilityNfcTag,
-                hasBoundQr = uiState.preferences.hasAccountabilityQrCode,
-                onVerifyPartnerToken = viewModel::authorizePartnerToken,
-                onVerifyPasswordWithSession = viewModel::verifyAccountabilityPasswordWithSession,
-                onVerifyPartnerTokenWithSession = viewModel::authorizePartnerTokenWithSession,
-                onUnlockedWithSession = { partner -> viewModel.setAccountabilitySession(partner) },
-                testTagPrefix = "advanced_accountability_gate",
-              )
-            } else {
-              val unlockedViaAppGate = requiresAdvancedGate && advancedUnlocked
-              AdvancedSettingsScreen(
-                uiState = uiState,
-                onBack = { navController.popBackStack() },
-                onOpenSetup = openSetupScreen,
-                onSetAllowExtendedLockDuration = viewModel::setAllowExtendedLockDuration,
-                onVerifyAndDisableExtendedLockDuration =
-                  viewModel::verifyAndDisableExtendedLockDuration,
-                onSetAllowEmergencyAndKeyboards = viewModel::setAllowEmergencyAndKeyboards,
-                onVerifyAndEnableEmergencyAndKeyboards = { pwd, cb ->
-                  viewModel.verifyAndSetAllowEmergencyAndKeyboards(true, pwd, cb)
-                },
-                onSetDisableFaceUnlockWhileLocked = viewModel::setDisableFaceUnlockWhileLocked,
-                onSetGuardAndroidSettings = viewModel::setGuardAndroidSettings,
-                onSetLockAtScheduleStart = viewModel::setLockAtScheduleStart,
-                onSetRequirePasswordToDisableActiveSchedule =
-                  viewModel::setRequirePasswordToDisableActiveSchedule,
-                onVerifyAndDisableActiveSchedulePassword = { pwd, cb ->
-                  viewModel.verifyAndSetRequirePasswordToDisableActiveSchedule(false, pwd, cb)
-                },
-                onSetPreferDeviceAdminLock = viewModel::setPreferDeviceAdminLock,
-                onSetCooldownMillis = viewModel::setCooldownMillis,
-                onSetBlocklistBlockAction = viewModel::setBlocklistBlockAction,
-                onSetAllowUnprotectedBlockedPopupDeactivate =
-                  viewModel::setAllowUnprotectedBlockedPopupDeactivate,
-                onSetOrChangeDeactivationPassword = viewModel::setOrChangeDeactivationPassword,
-                onDisableDeactivationPassword = viewModel::disableDeactivationPassword,
-                onSetNotificationMuteMode = viewModel.expansion::setNotificationMuteMode,
-                onSetDailyBudgetResetHour = viewModel.expansion::setDailyBudgetResetHour,
-                onSetExternalAutomation = viewModel.expansion::setExternalAutomation,
-                onOpenContentFilters = openContentFiltersScreen,
-                onOpenContextTriggers = openContextTriggersScreen,
-                onOpenSecurityAudit = openSecurityAuditScreen,
-                blockedSettingsPagesCount = expansionState.blockedSettingsPages.count { it.enabled },
-                onOpenBlockedSettingsPages = openBlockedSettingsPagesScreen,
-                isAdvancedUnlockedViaAppLockGate = unlockedViaAppGate,
-                onOpenAccountabilitySettings = {
-                  openAccountabilitySettingsScreen(null, unlockedViaAppGate)
-                },
-                onSetAccountabilityLockEnabled = viewModel::setAccountabilityLockEnabled,
-                onVerifyAndDisableAccountabilityLock =
-                  viewModel::verifyAndDisableAccountabilityLock,
-                onVerifyAccountabilityPassword = viewModel::verifyAccountabilityPassword,
-                onVerifyAccountabilityToken = viewModel::authorizePartnerToken,
-                onShowMessage = showShortMessage,
-                scrollTo = backStackEntry.arguments?.getString("scrollTo"),
-                onNotifySettingsSaved = viewModel::notifySettingsSaved,
-                onOpenLockEventLog = {
-                  navController.navigate(ROUTE_LOCK_EVENT_LOG) { launchSingleTop = true }
-                },
-              )
+              if (requiresAdvancedGate && !advancedUnlocked) {
+                AccountabilityPasswordGateScreen(
+                  title = "Advanced Settings Locked",
+                  subtitle =
+                    "App Accountability Lock is active. Enter an Accountability Password or partner key to view or edit Advanced Settings. It will re-lock as soon as you exit.",
+                  confirmLabel = "Unlock Advanced Settings",
+                  showBackButton = true,
+                  onBack = { navController.popBackStack() },
+                  onVerifyPassword = viewModel::verifyAccountabilityPassword,
+                  onUnlocked = { advancedUnlocked = true },
+                  hasBoundNfc = uiState.preferences.hasAccountabilityNfcTag,
+                  hasBoundQr = uiState.preferences.hasAccountabilityQrCode,
+                  onVerifyPartnerToken = viewModel::authorizePartnerToken,
+                  onVerifyPasswordWithSession = viewModel::verifyAccountabilityPasswordWithSession,
+                  onVerifyPartnerTokenWithSession = viewModel::authorizePartnerTokenWithSession,
+                  onUnlockedWithSession = { partner -> viewModel.setAccountabilitySession(partner) },
+                  testTagPrefix = "advanced_accountability_gate",
+                )
+              } else {
+                val unlockedViaAppGate = requiresAdvancedGate && advancedUnlocked
+                AdvancedSettingsScreen(
+                  uiState = uiState,
+                  onBack = { navController.popBackStack() },
+                  onOpenSetup = openSetupScreen,
+                  onSetAllowExtendedLockDuration = viewModel::setAllowExtendedLockDuration,
+                  onVerifyAndDisableExtendedLockDuration =
+                    viewModel::verifyAndDisableExtendedLockDuration,
+                  onSetAllowEmergencyAndKeyboards = viewModel::setAllowEmergencyAndKeyboards,
+                  onVerifyAndEnableEmergencyAndKeyboards = { pwd, cb ->
+                    viewModel.verifyAndSetAllowEmergencyAndKeyboards(true, pwd, cb)
+                  },
+                  onSetDisableFaceUnlockWhileLocked = viewModel::setDisableFaceUnlockWhileLocked,
+                  onSetGuardAndroidSettings = viewModel::setGuardAndroidSettings,
+                  onSetLockAtScheduleStart = viewModel::setLockAtScheduleStart,
+                  onSetRequirePasswordToDisableActiveSchedule =
+                    viewModel::setRequirePasswordToDisableActiveSchedule,
+                  onVerifyAndDisableActiveSchedulePassword = { pwd, cb ->
+                    viewModel.verifyAndSetRequirePasswordToDisableActiveSchedule(false, pwd, cb)
+                  },
+                  onSetPreferDeviceAdminLock = viewModel::setPreferDeviceAdminLock,
+                  onSetCooldownMillis = viewModel::setCooldownMillis,
+                  onSetBlocklistBlockAction = viewModel::setBlocklistBlockAction,
+                  onSetAllowUnprotectedBlockedPopupDeactivate =
+                    viewModel::setAllowUnprotectedBlockedPopupDeactivate,
+                  onSetOrChangeDeactivationPassword = viewModel::setOrChangeDeactivationPassword,
+                  onDisableDeactivationPassword = viewModel::disableDeactivationPassword,
+                  onSetNotificationMuteMode = viewModel.expansion::setNotificationMuteMode,
+                  onSetDailyBudgetResetHour = viewModel.expansion::setDailyBudgetResetHour,
+                  onSetExternalAutomation = viewModel.expansion::setExternalAutomation,
+                  onOpenContentFilters = openContentFiltersScreen,
+                  onOpenContextTriggers = openContextTriggersScreen,
+                  onOpenSecurityAudit = openSecurityAuditScreen,
+                  blockedSettingsPagesCount = expansionState.blockedSettingsPages.count { it.enabled },
+                  onOpenBlockedSettingsPages = openBlockedSettingsPagesScreen,
+                  isAdvancedUnlockedViaAppLockGate = unlockedViaAppGate,
+                  onOpenAccountabilitySettings = {
+                    openAccountabilitySettingsScreen(null, unlockedViaAppGate)
+                  },
+                  onSetAccountabilityLockEnabled = viewModel::setAccountabilityLockEnabled,
+                  onVerifyAndDisableAccountabilityLock =
+                    viewModel::verifyAndDisableAccountabilityLock,
+                  onVerifyAccountabilityPassword = viewModel::verifyAccountabilityPassword,
+                  onVerifyAccountabilityToken = viewModel::authorizePartnerToken,
+                  onShowMessage = showShortMessage,
+                  scrollTo = backStackEntry.arguments?.getString("scrollTo"),
+                  onNotifySettingsSaved = viewModel::notifySettingsSaved,
+                  onOpenLockEventLog = {
+                    navController.navigate(ROUTE_LOCK_EVENT_LOG) { launchSingleTop = true }
+                  },
+                )
+              }
             }
           }
           composable(
@@ -1569,155 +1519,167 @@ fun VaultLockRoot(
                 },
               ),
           ) { backStackEntry ->
-            val preUnlocked = backStackEntry.arguments?.getBoolean("preUnlocked") ?: false
-            val requiresPageGate =
-              AccountabilityLockPolicy.requiresAccountabilityForAccountabilityPage(
-                uiState.preferences
-              )
-            val skipGateFromAppLockVisit =
-              preUnlocked && AccountabilityLockPolicy.isAppLockActive(uiState.preferences)
-            var pageUnlocked by remember {
-              mutableStateOf(!requiresPageGate || skipGateFromAppLockVisit)
-            }
-            var hadPageGate by remember { mutableStateOf(requiresPageGate) }
-            LaunchedEffect(requiresPageGate) {
-              if (!requiresPageGate) {
-                pageUnlocked = true
-              } else if (!hadPageGate) {
-                pageUnlocked = true
+            NavSubScreenContainer {
+              val preUnlocked = backStackEntry.arguments?.getBoolean("preUnlocked") ?: false
+              val requiresPageGate =
+                AccountabilityLockPolicy.requiresAccountabilityForAccountabilityPage(
+                  uiState.preferences
+                )
+              val skipGateFromAppLockVisit =
+                preUnlocked && AccountabilityLockPolicy.isAppLockActive(uiState.preferences)
+              var pageUnlocked by remember {
+                mutableStateOf(!requiresPageGate || skipGateFromAppLockVisit)
               }
-              hadPageGate = requiresPageGate
-            }
-            if (requiresPageGate && !pageUnlocked) {
-              AccountabilityPasswordGateScreen(
-                title = "Accountability Lock Settings",
-                subtitle =
-                  "Verify an Accountability Password or partner key to open Accountability Lock Settings. Admin (Slot 1) has full governance access; standard partners (#2–#5) can manage their own slot & keys.",
-                confirmLabel = "Unlock Settings",
-                showBackButton = true,
-                onBack = { navController.popBackStack() },
-                onVerifyPassword = viewModel::verifyAccountabilityPassword,
-                onUnlocked = { pageUnlocked = true },
-                hasBoundNfc = uiState.preferences.hasAccountabilityNfcTag,
-                hasBoundQr = uiState.preferences.hasAccountabilityQrCode,
-                onVerifyPartnerToken = viewModel::authorizePartnerToken,
-                onVerifyPasswordWithSession = viewModel::verifyAccountabilityPasswordWithSession,
-                onVerifyPartnerTokenWithSession = viewModel::authorizePartnerTokenWithSession,
-                onUnlockedWithSession = { partner -> viewModel.setAccountabilitySession(partner) },
-                testTagPrefix = "accountability_page_gate",
-              )
-            } else {
-              AccountabilityLockScreen(
-                preferences = uiState.preferences,
-                activeSession = activeAccountabilitySession,
-                onBack = {
-                  if (!isAppLockActive) {
-                    viewModel.clearAccountabilitySession()
-                  }
-                  navController.popBackStack()
-                },
-                onSetAccountabilityLockEnabled = viewModel::setAccountabilityLockEnabled,
-                onSetAppAccountabilityLockEnabled = viewModel::setAppAccountabilityLockEnabled,
-                onSetScheduleAccountabilityLockEnabled =
-                  viewModel::setScheduleAccountabilityLockEnabled,
-                onSetPauseDeactivationPasswordForAppLock =
-                  viewModel::setPauseDeactivationPasswordForAppLock,
-                onSetBlockDeactivationPasswordForSchedules =
-                  viewModel::setBlockDeactivationPasswordForSchedules,
-                onSetAccountabilityCooldownConfig = viewModel::setAccountabilityCooldownConfig,
-                onCheckMatchesDeactivationPassword = viewModel::checkMatchesDeactivationPassword,
-                onSetOrChangeAccountabilityPassword = viewModel::setOrChangeAccountabilityPassword,
-                onRemoveAccountabilityPassword = viewModel::removeAccountabilityPassword,
-                onSetMultiAccountabilityPasswordsEnabled =
-                  viewModel::setMultiAccountabilityPasswordsEnabled,
-                onAddAccountabilityPasswordSlot = viewModel::addAccountabilityPasswordSlot,
-                onUpdateAccountabilityPasswordSlot = viewModel::updateAccountabilityPasswordSlot,
-                onSetSlotEnabled = viewModel::setAccountabilityPasswordSlotEnabled,
-                onRemoveAccountabilityPasswordSlot = viewModel::removeAccountabilityPasswordSlot,
-                onVerifyAdminPassword = viewModel::verifyAdminPassword,
-                onRemoveAdminDeleteAll = viewModel::removeAdminDeleteAllPartners,
-                onRemoveAdminPromotePartner = viewModel::removeAdminPromotePartner,
-                onCheckDuplicateAccountabilityPassword =
-                  viewModel::checkDuplicateAccountabilityPassword,
-                hasNfcHardware = uiState.systemStatus.hasNfcHardware,
-                isNfcEnabled = uiState.systemStatus.isNfcEnabled,
-                onBindNfcTagForSlot = viewModel.expansion::bindAccountabilityNfcTagForSlot,
-                onUnbindNfcTagForSlot = viewModel.expansion::unbindAccountabilityNfcTagForSlot,
-                onGenerateQrTokenForSlot = viewModel.expansion::generateAccountabilityQrTokenForSlot,
-                onRevokeQrTokenForSlot = viewModel.expansion::revokeAccountabilityQrTokenForSlot,
-                onVerifyPartnerToken = viewModel::authorizePartnerToken,
-                scrollTo = backStackEntry.arguments?.getString("scrollTo"),
-                onNotifySettingsSaved = viewModel::notifySettingsSaved,
-              )
+              var hadPageGate by remember { mutableStateOf(requiresPageGate) }
+              LaunchedEffect(requiresPageGate) {
+                if (!requiresPageGate) {
+                  pageUnlocked = true
+                } else if (!hadPageGate) {
+                  pageUnlocked = true
+                }
+                hadPageGate = requiresPageGate
+              }
+              if (requiresPageGate && !pageUnlocked) {
+                AccountabilityPasswordGateScreen(
+                  title = "Accountability Lock Settings",
+                  subtitle =
+                    "Verify an Accountability Password or partner key to open Accountability Lock Settings. Admin (Slot 1) has full governance access; standard partners (#2–#5) can manage their own slot & keys.",
+                  confirmLabel = "Unlock Settings",
+                  showBackButton = true,
+                  onBack = { navController.popBackStack() },
+                  onVerifyPassword = viewModel::verifyAccountabilityPassword,
+                  onUnlocked = { pageUnlocked = true },
+                  hasBoundNfc = uiState.preferences.hasAccountabilityNfcTag,
+                  hasBoundQr = uiState.preferences.hasAccountabilityQrCode,
+                  onVerifyPartnerToken = viewModel::authorizePartnerToken,
+                  onVerifyPasswordWithSession = viewModel::verifyAccountabilityPasswordWithSession,
+                  onVerifyPartnerTokenWithSession = viewModel::authorizePartnerTokenWithSession,
+                  onUnlockedWithSession = { partner -> viewModel.setAccountabilitySession(partner) },
+                  testTagPrefix = "accountability_page_gate",
+                )
+              } else {
+                AccountabilityLockScreen(
+                  preferences = uiState.preferences,
+                  activeSession = activeAccountabilitySession,
+                  onBack = {
+                    if (!isAppLockActive) {
+                      viewModel.clearAccountabilitySession()
+                    }
+                    navController.popBackStack()
+                  },
+                  onSetAccountabilityLockEnabled = viewModel::setAccountabilityLockEnabled,
+                  onSetAppAccountabilityLockEnabled = viewModel::setAppAccountabilityLockEnabled,
+                  onSetScheduleAccountabilityLockEnabled =
+                    viewModel::setScheduleAccountabilityLockEnabled,
+                  onSetPauseDeactivationPasswordForAppLock =
+                    viewModel::setPauseDeactivationPasswordForAppLock,
+                  onSetBlockDeactivationPasswordForSchedules =
+                    viewModel::setBlockDeactivationPasswordForSchedules,
+                  onSetAccountabilityCooldownConfig = viewModel::setAccountabilityCooldownConfig,
+                  onCheckMatchesDeactivationPassword = viewModel::checkMatchesDeactivationPassword,
+                  onSetOrChangeAccountabilityPassword = viewModel::setOrChangeAccountabilityPassword,
+                  onRemoveAccountabilityPassword = viewModel::removeAccountabilityPassword,
+                  onSetMultiAccountabilityPasswordsEnabled =
+                    viewModel::setMultiAccountabilityPasswordsEnabled,
+                  onAddAccountabilityPasswordSlot = viewModel::addAccountabilityPasswordSlot,
+                  onUpdateAccountabilityPasswordSlot = viewModel::updateAccountabilityPasswordSlot,
+                  onSetSlotEnabled = viewModel::setAccountabilityPasswordSlotEnabled,
+                  onRemoveAccountabilityPasswordSlot = viewModel::removeAccountabilityPasswordSlot,
+                  onVerifyAdminPassword = viewModel::verifyAdminPassword,
+                  onRemoveAdminDeleteAll = viewModel::removeAdminDeleteAllPartners,
+                  onRemoveAdminPromotePartner = viewModel::removeAdminPromotePartner,
+                  onCheckDuplicateAccountabilityPassword =
+                    viewModel::checkDuplicateAccountabilityPassword,
+                  hasNfcHardware = uiState.systemStatus.hasNfcHardware,
+                  isNfcEnabled = uiState.systemStatus.isNfcEnabled,
+                  onBindNfcTagForSlot = viewModel.expansion::bindAccountabilityNfcTagForSlot,
+                  onUnbindNfcTagForSlot = viewModel.expansion::unbindAccountabilityNfcTagForSlot,
+                  onGenerateQrTokenForSlot = viewModel.expansion::generateAccountabilityQrTokenForSlot,
+                  onRevokeQrTokenForSlot = viewModel.expansion::revokeAccountabilityQrTokenForSlot,
+                  onVerifyPartnerToken = viewModel::authorizePartnerToken,
+                  scrollTo = backStackEntry.arguments?.getString("scrollTo"),
+                  onNotifySettingsSaved = viewModel::notifySettingsSaved,
+                )
+              }
             }
           }
           composable(ROUTE_LOCK_EVENT_LOG) {
-            LockEventLogScreen(
-              uiState = uiState,
-              onBack = { navController.popBackStack() },
-              onClearLog = viewModel::clearLockLog,
-              onExportCsvToUri = { uri, sessionsToExport ->
-                viewModel.expansion.exportLockLogsCsvToUri(context, uri, sessionsToExport)
-              },
-            )
+            NavSubScreenContainer {
+              LockEventLogScreen(
+                uiState = uiState,
+                onBack = { navController.popBackStack() },
+                onClearLog = viewModel::clearLockLog,
+                onExportCsvToUri = { uri, sessionsToExport ->
+                  viewModel.expansion.exportLockLogsCsvToUri(context, uri, sessionsToExport)
+                },
+              )
+            }
           }
           composable(ROUTE_SECURITY_AUDIT) {
-            SecurityAuditScreen(
-              uiState = uiState,
-              expansionState = expansionState,
-              onBack = { navController.popBackStack() },
-              onOpenSetup = openSetupScreen,
-              onReleaseQuarantinedApp = viewModel.expansion::removeQuarantinedApp,
-              onClearQuarantinedApps = viewModel.expansion::clearQuarantinedApps,
-              onClearAuditEvents = viewModel.expansion::clearSecurityAuditEvents,
-            )
+            NavSubScreenContainer {
+              SecurityAuditScreen(
+                uiState = uiState,
+                expansionState = expansionState,
+                onBack = { navController.popBackStack() },
+                onOpenSetup = openSetupScreen,
+                onReleaseQuarantinedApp = viewModel.expansion::removeQuarantinedApp,
+                onClearQuarantinedApps = viewModel.expansion::clearQuarantinedApps,
+                onClearAuditEvents = viewModel.expansion::clearSecurityAuditEvents,
+              )
+            }
           }
           composable(ROUTE_CONTENT_FILTERS) {
-            ContentFiltersScreen(
-              uiState = uiState,
-              expansionState = expansionState,
-              onBack = { navController.popBackStack() },
-              onOpenSetup = openSetupScreen,
-              onSaveRule = viewModel.expansion::saveContentFilterRule,
-              onToggleRule = viewModel.expansion::setContentFilterRuleEnabled,
-              onDeleteRule = viewModel.expansion::deleteContentFilterRule,
-            )
+            NavSubScreenContainer {
+              ContentFiltersScreen(
+                uiState = uiState,
+                expansionState = expansionState,
+                onBack = { navController.popBackStack() },
+                onOpenSetup = openSetupScreen,
+                onSaveRule = viewModel.expansion::saveContentFilterRule,
+                onToggleRule = viewModel.expansion::setContentFilterRuleEnabled,
+                onDeleteRule = viewModel.expansion::deleteContentFilterRule,
+              )
+            }
           }
           composable(ROUTE_CONTEXT_TRIGGERS) {
-            ContextTriggersScreen(
-              uiState = uiState,
-              expansionState = expansionState,
-              onBack = { navController.popBackStack() },
-              onSaveTrigger = viewModel.expansion::saveContextTrigger,
-              onToggleTrigger = viewModel.expansion::setContextTriggerEnabled,
-              onDeleteTrigger = viewModel.expansion::deleteContextTrigger,
-              onShowMessage = showShortMessage,
-            )
+            NavSubScreenContainer {
+              ContextTriggersScreen(
+                uiState = uiState,
+                expansionState = expansionState,
+                onBack = { navController.popBackStack() },
+                onSaveTrigger = viewModel.expansion::saveContextTrigger,
+                onToggleTrigger = viewModel.expansion::setContextTriggerEnabled,
+                onDeleteTrigger = viewModel.expansion::deleteContextTrigger,
+                onShowMessage = showShortMessage,
+              )
+            }
           }
           composable(ROUTE_BLOCKED_SETTINGS_PAGES) {
-            LaunchedEffect(Unit) {
-              delay(260L)
-              viewModel.expansion.refreshDiscoveredSettingsPages(showFeedback = false)
+            NavSubScreenContainer {
+              LaunchedEffect(Unit) {
+                delay(260L)
+                viewModel.expansion.refreshDiscoveredSettingsPages(showFeedback = false)
+              }
+              BlockedSettingsPagesScreen(
+                uiState = uiState,
+                expansionState = expansionState,
+                onBack = { navController.popBackStack() },
+                onOpenSetup = openSetupScreen,
+                onSetBlockerEnabled = viewModel::setSettingsPageBlockerEnabled,
+                onSetBlockerScope = viewModel::setSettingsPageBlockerScope,
+                onSetReturnToSettings = viewModel::setSettingsPageBlockerReturnToSettings,
+                onScanDeviceSettings = {
+                  viewModel.expansion.refreshDiscoveredSettingsPages(showFeedback = true)
+                },
+                onSetPageEnabled = viewModel.expansion::setBlockedSettingsPageEnabled,
+                onAddCustomPage = viewModel.expansion::addCustomBlockedSettingsPage,
+                onDeleteCustomPage = viewModel.expansion::deleteCustomBlockedSettingsPage,
+                onVerifyPassword = viewModel::verifyPassword,
+                onVerifyAccountabilityPassword = viewModel::verifyAccountabilityPassword,
+                onVerifyAccountabilityToken = viewModel::authorizePartnerToken,
+                onNotifySettingsSaved = viewModel::notifySettingsSaved,
+              )
             }
-            BlockedSettingsPagesScreen(
-              uiState = uiState,
-              expansionState = expansionState,
-              onBack = { navController.popBackStack() },
-              onOpenSetup = openSetupScreen,
-              onSetBlockerEnabled = viewModel::setSettingsPageBlockerEnabled,
-              onSetBlockerScope = viewModel::setSettingsPageBlockerScope,
-              onSetReturnToSettings = viewModel::setSettingsPageBlockerReturnToSettings,
-              onScanDeviceSettings = {
-                viewModel.expansion.refreshDiscoveredSettingsPages(showFeedback = true)
-              },
-              onSetPageEnabled = viewModel.expansion::setBlockedSettingsPageEnabled,
-              onAddCustomPage = viewModel.expansion::addCustomBlockedSettingsPage,
-              onDeleteCustomPage = viewModel.expansion::deleteCustomBlockedSettingsPage,
-              onVerifyPassword = viewModel::verifyPassword,
-              onVerifyAccountabilityPassword = viewModel::verifyAccountabilityPassword,
-              onVerifyAccountabilityToken = viewModel::authorizePartnerToken,
-              onNotifySettingsSaved = viewModel::notifySettingsSaved,
-            )
           }
           composable(
             route = "$ROUTE_DRAWER_ORGANIZER?listId={listId}&scrollTo={scrollTo}",
@@ -1734,84 +1696,159 @@ fun VaultLockRoot(
                 },
               ),
           ) { backStackEntry ->
-            DrawerOrganizerScreen(
-              uiState = uiState,
-              onBack = { navController.popBackStack() },
-              onOpenAllowlist = { navigateToTab(ROUTE_ALLOWLIST) },
-              onSetListSortMode = viewModel::setAppListDrawerSortMode,
-              onCreateFolder = viewModel::createDrawerFolder,
-              onRenameFolder = viewModel::renameDrawerFolder,
-              onSetFolderHidden = viewModel::setDrawerFolderHidden,
-              onDeleteFolder = viewModel::deleteDrawerFolder,
-              onMoveTopLevelItem = viewModel::moveTopLevelDrawerItem,
-              onSetAppHidden = viewModel::setDrawerAppHidden,
-              onSetAppFolder = viewModel::setDrawerAppFolder,
-              onMoveApp = viewModel::moveDrawerApp,
-              onVerifyAndUpdateAppList = viewModel::verifyAndUpdateAppList,
-              initialListId =
-                backStackEntry.arguments?.getLong("listId")?.takeIf { it > 0L },
-              scrollTo = backStackEntry.arguments?.getString("scrollTo"),
-              onNotifySettingsSaved = viewModel::notifySettingsSaved,
-            )
+            NavSubScreenContainer {
+              DrawerOrganizerScreen(
+                uiState = uiState,
+                onBack = { navController.popBackStack() },
+                onOpenAllowlist = { navigateToTab(ROUTE_ALLOWLIST) },
+                onSetListSortMode = viewModel::setAppListDrawerSortMode,
+                onCreateFolder = viewModel::createDrawerFolder,
+                onRenameFolder = viewModel::renameDrawerFolder,
+                onSetFolderHidden = viewModel::setDrawerFolderHidden,
+                onDeleteFolder = viewModel::deleteDrawerFolder,
+                onMoveTopLevelItem = viewModel::moveTopLevelDrawerItem,
+                onSetAppHidden = viewModel::setDrawerAppHidden,
+                onSetAppFolder = viewModel::setDrawerAppFolder,
+                onMoveApp = viewModel::moveDrawerApp,
+                onVerifyAndUpdateAppList = viewModel::verifyAndUpdateAppList,
+                initialListId =
+                  backStackEntry.arguments?.getLong("listId")?.takeIf { it > 0L },
+                scrollTo = backStackEntry.arguments?.getString("scrollTo"),
+                onNotifySettingsSaved = viewModel::notifySettingsSaved,
+              )
+            }
           }
           composable(ROUTE_CHANGELOG) {
-            ChangelogScreen(onBack = { navController.popBackStack() })
+            NavSubScreenContainer {
+              ChangelogScreen(onBack = { navController.popBackStack() })
+            }
           }
           composable(ROUTE_WIKI) {
-            WikiScreen(
-              onBack = { navController.popBackStack() },
-              onNavigateDestination = { destination ->
-                when (destination) {
-                  WikiDestination.Setup -> openSetupScreen()
-                  is WikiDestination.Preferences -> openPreferencesScreen(destination.scrollTo)
-                  is WikiDestination.Cosmetics -> openCosmeticsScreen(destination.scrollTo)
-                  is WikiDestination.DrawerOrganizer ->
-                    openDrawerOrganizerScreen(null, destination.scrollTo)
-                  is WikiDestination.AdvancedSettings ->
-                    openAdvancedSettingsScreen(destination.scrollTo)
-                  is WikiDestination.AccountabilityLock ->
-                    openAccountabilitySettingsScreen(destination.scrollTo, false)
-                  WikiDestination.ContentFilters -> openContentFiltersScreen()
-                  WikiDestination.ContextTriggers -> openContextTriggersScreen()
-                  WikiDestination.SecurityAudit -> openSecurityAuditScreen()
-                  WikiDestination.LockEventLog ->
-                    navController.navigate(ROUTE_LOCK_EVENT_LOG) { launchSingleTop = true }
-                  WikiDestination.StatsAppFilter ->
-                    navController.navigate(ROUTE_STATS_APP_FILTER) { launchSingleTop = true }
-                  WikiDestination.Changelog ->
-                    navController.navigate(ROUTE_CHANGELOG) { launchSingleTop = true }
-                  WikiDestination.PrivacyPolicy ->
-                    navController.navigate(ROUTE_PRIVACY_POLICY) { launchSingleTop = true }
-                  is WikiDestination.MainTab -> {
-                    val targetIdx =
-                      NAV_ITEMS.indexOfFirst { it.route == destination.routeKey }
-                        .takeIf { it >= 0 } ?: 0
-                    pendingSettingsHighlightKey =
-                      if (destination.routeKey == ROUTE_SETTINGS) destination.highlightCardKey
-                      else null
-                    returnToWikiTabIndex = targetIdx
-                    coroutineScope.launch { pagerState.scrollToPage(targetIdx) }
-                    navController.popBackStack(
-                      route = ROUTE_MAIN_TABS,
-                      inclusive = false,
-                      saveState = true,
-                    )
+            NavSubScreenContainer {
+              WikiScreen(
+                onBack = { navController.popBackStack() },
+                onNavigateDestination = { destination ->
+                  when (destination) {
+                    WikiDestination.Setup -> openSetupScreen()
+                    is WikiDestination.Preferences -> openPreferencesScreen(destination.scrollTo)
+                    is WikiDestination.Cosmetics -> openCosmeticsScreen(destination.scrollTo)
+                    is WikiDestination.DrawerOrganizer ->
+                      openDrawerOrganizerScreen(null, destination.scrollTo)
+                    is WikiDestination.AdvancedSettings ->
+                      openAdvancedSettingsScreen(destination.scrollTo)
+                    is WikiDestination.AccountabilityLock ->
+                      openAccountabilitySettingsScreen(destination.scrollTo, false)
+                    WikiDestination.ContentFilters -> openContentFiltersScreen()
+                    WikiDestination.ContextTriggers -> openContextTriggersScreen()
+                    WikiDestination.SecurityAudit -> openSecurityAuditScreen()
+                    WikiDestination.LockEventLog ->
+                      navController.navigate(ROUTE_LOCK_EVENT_LOG) { launchSingleTop = true }
+                    WikiDestination.StatsAppFilter ->
+                      navController.navigate(ROUTE_STATS_APP_FILTER) { launchSingleTop = true }
+                    WikiDestination.Changelog ->
+                      navController.navigate(ROUTE_CHANGELOG) { launchSingleTop = true }
+                    WikiDestination.PrivacyPolicy ->
+                      navController.navigate(ROUTE_PRIVACY_POLICY) { launchSingleTop = true }
+                    is WikiDestination.MainTab -> {
+                      val targetIdx =
+                        NAV_ITEMS.indexOfFirst { it.route == destination.routeKey }
+                          .takeIf { it >= 0 } ?: 0
+                      pendingSettingsHighlightKey =
+                        if (destination.routeKey == ROUTE_SETTINGS) destination.highlightCardKey
+                        else null
+                      returnToWikiTabIndex = targetIdx
+                      coroutineScope.launch { pagerState.scrollToPage(targetIdx) }
+                      navController.popBackStack(
+                        route = ROUTE_MAIN_TABS,
+                        inclusive = false,
+                        saveState = true,
+                      )
+                    }
                   }
-                }
-              },
-            )
+                },
+              )
+            }
           }
           composable(ROUTE_PRIVACY_POLICY) {
-            PrivacyPolicyScreen(onBack = { navController.popBackStack() })
+            NavSubScreenContainer {
+              PrivacyPolicyScreen(onBack = { navController.popBackStack() })
+            }
           }
           composable(ROUTE_STATS_APP_FILTER) {
-            StatsAppFilterScreen(
-              uiState = uiState,
-              onBack = { navController.popBackStack() },
-              onSetAppIncluded = viewModel::setStatsAppIncluded,
-              onResetAllIncluded = viewModel::resetStatsExcludedApps,
-              onNotifySettingsSaved = viewModel::notifySettingsSaved,
-            )
+            NavSubScreenContainer {
+              StatsAppFilterScreen(
+                uiState = uiState,
+                onBack = { navController.popBackStack() },
+                onSetAppIncluded = viewModel::setStatsAppIncluded,
+                onResetAllIncluded = viewModel::resetStatsExcludedApps,
+                onNotifySettingsSaved = viewModel::notifySettingsSaved,
+              )
+            }
+          }
+        }
+
+    Box(
+      modifier =
+        Modifier.align(Alignment.BottomCenter)
+          .fillMaxWidth()
+          .windowInsetsPadding(WindowInsets.safeDrawing)
+          .padding(bottom = if (!useNavRail && showTopLevelNav) 80.dp else 0.dp),
+    ) {
+      SnackbarHost(hostState = snackbarHostState) { data ->
+        val isSavedConfirmation = data.visuals.message == "Settings saved"
+        Box(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Surface(
+            shape = RoundedCornerShape(999.dp),
+            color =
+              if (isSavedConfirmation) {
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f)
+              } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f)
+              },
+            contentColor =
+              if (isSavedConfirmation) {
+                MaterialTheme.colorScheme.onSecondaryContainer
+              } else {
+                MaterialTheme.colorScheme.onSurface
+              },
+            border =
+              BorderStroke(
+                width = 1.dp,
+                color =
+                  if (isSavedConfirmation) {
+                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
+                  } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+                  },
+              ),
+            tonalElevation = 2.dp,
+            shadowElevation = 3.dp,
+            modifier = Modifier.testTag("snackbar_pill"),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            ) {
+              if (isSavedConfirmation) {
+                Icon(
+                  imageVector = Icons.Filled.CheckCircle,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.secondary,
+                  modifier = Modifier.size(15.dp),
+                )
+              }
+              Text(
+                text = data.visuals.message,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
           }
         }
       }
@@ -2014,13 +2051,26 @@ private fun VaultLockNavigationBar(
 }
 
 @Composable
+private fun NavSubScreenContainer(content: @Composable () -> Unit) {
+  Box(
+    modifier =
+      Modifier.fillMaxSize()
+        .background(MaterialTheme.colorScheme.background)
+        .windowInsetsPadding(WindowInsets.safeDrawing)
+  ) {
+    content()
+  }
+}
+
+@Composable
 private fun VaultLockNavigationRail(
   pagerState: PagerState,
   showSetupBadge: Boolean,
   onSelectTab: (String) -> Unit,
+  windowInsets: WindowInsets = NavigationRailDefaults.windowInsets,
 ) {
   val currentPage by remember(pagerState) { derivedStateOf { pagerState.currentPage } }
-  NavigationRail {
+  NavigationRail(windowInsets = windowInsets) {
     NAV_ITEMS.forEachIndexed { index, item ->
       val selected = currentPage == index
       val showBadgeForItem = item.route == ROUTE_SETTINGS && showSetupBadge

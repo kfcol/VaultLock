@@ -17,10 +17,21 @@ object ChangelogCatalog {
   val entries: List<ChangelogEntry> =
     listOf(
       ChangelogEntry(
+        versionLabel = "v3.2.3-pre",
+        dateLabel = "Dec 17, 2026",
+        title = "Instant Tab Jumps & Clean Sub-Screen Transitions",
+        isLatest = true,
+        highlights =
+          listOf(
+            "Made tapping tabs in the bottom navigation bar or side navigation rail jump directly to the selected section with zero slide animation, keeping sliding strictly for sideways swipes.",
+            "Fixed visual glitches and leftover screen fragments when opening or returning from Settings sub-screens by keeping the bottom bar scoped to the main tabs container, giving every sub-screen an opaque full-bleed background, and using clean full-width clipped transitions.",
+          ),
+      ),
+      ChangelogEntry(
         versionLabel = "v3.2.2-pre",
         dateLabel = "Dec 17, 2026",
         title = "Accessibility Fast-Path, Async I/O & UI Jitter Elimination",
-        isLatest = true,
+        isLatest = false,
         highlights =
           listOf(
             "Eliminated main-thread lag inside the Accessibility Service by gating content-filter and settings-blocker inspection on target packages first, caching system services, throttling context-trigger scans, and adding a zero-IPC fast-path while browsing Allagí.",
