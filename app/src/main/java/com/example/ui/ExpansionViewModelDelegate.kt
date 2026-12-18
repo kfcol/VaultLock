@@ -170,7 +170,7 @@ class ExpansionViewModelDelegate(
       val resolvedList = repo.resolveLockNowList(prefs, appLists)
       val isBlocklist =
         resolvedList?.isBlocklistMode ?: (prefs.lockNowFilterMode == AppFilterMode.BLOCKLIST)
-      val strictActive = strictNoCancel && prefs.strictNoCancelFeatureEnabled
+      val strictActive = false
 
       val startedSession =
         repo.startLockNowSession(

@@ -240,15 +240,6 @@ private val SETTINGS_SEARCH_INDEX =
       destination = SettingsSearchDestination.PREFERENCES,
     ),
     SettingsSearchEntry(
-      id = "strict_no_cancel",
-      title = "Strict No-Cancel Lock Option",
-      locationLabel = "Preferences",
-      description = "Show toggle on Lock Now so a session cannot be cancelled until finished",
-      keywords = "strict no cancel commitment lock timer irreversible",
-      icon = Icons.Filled.Tune,
-      destination = SettingsSearchDestination.PREFERENCES,
-    ),
-    SettingsSearchEntry(
       id = "allowlist_enforcement_action",
       title = "Default Action Outside Allowed Apps",
       locationLabel = "Preferences",

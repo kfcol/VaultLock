@@ -227,10 +227,11 @@ fun BlockedSettingsPagesScreen(
             )
           }
           Column(modifier = Modifier.weight(1f)) {
-            Text(
+            SingleLineFitText(
               text = "Settings Page Blocker",
-              style = MaterialTheme.typography.headlineMedium,
+              style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
               color = MaterialTheme.colorScheme.onBackground,
+              minFontSizeRatio = 0.65f,
             )
             Text(
               text = "Block specific screens inside Android Settings.",

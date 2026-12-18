@@ -116,10 +116,11 @@ fun SecurityAuditScreen(
             )
           }
           Column(modifier = Modifier.weight(1f)) {
-            Text(
+            SingleLineFitText(
               text = "Security & Tamper Audit",
-              style = MaterialTheme.typography.headlineMedium,
+              style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
               color = MaterialTheme.colorScheme.onBackground,
+              minFontSizeRatio = 0.65f,
             )
             Text(
               text = "Guard health, quarantined installs & tamper alerts.",

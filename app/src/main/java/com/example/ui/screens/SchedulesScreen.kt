@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -76,7 +77,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -101,6 +101,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -186,6 +188,16 @@ private sealed interface SchedulePasswordGate {
   ) : SchedulePasswordGate
 
   data class DeactivateAll(override val isAccountability: Boolean) : SchedulePasswordGate
+
+  data class VacationPause(
+    val hours: Int,
+    override val isAccountability: Boolean = true,
+  ) : SchedulePasswordGate
+
+  data class SkipNext(
+    val schedule: ScheduleEntity,
+    override val isAccountability: Boolean = true,
+  ) : SchedulePasswordGate
 }
 
 private enum class ScheduleFilterChip(val label: String) {
@@ -243,6 +255,7 @@ fun SchedulesScreen(
   onCreateAppListExtended: ((AppListEditorResult, (Long) -> Unit) -> Unit)? = null,
   onVerifyAndUpdateAppListExtended: ((Long, AppListEditorResult, String?, (String?) -> Unit) -> Unit)? = null,
   onVerifyPartnerToken: ((String, Boolean, (String?, String?) -> Unit) -> Unit)? = null,
+  onVerifyAccountabilityPassword: ((String, (String?) -> Unit) -> Unit)? = null,
   scrollResetToken: Int = 0,
   modifier: Modifier = Modifier,
 ) {
@@ -865,7 +878,17 @@ fun SchedulesScreen(
               canReorder = !isFiltered && uiState.schedules.size >= 2,
               shadowElevation = dragElevation,
               onDuplicate = { onDuplicateSchedule(schedule.id) },
-              onSkipNext = { onSkipNextOccurrence(schedule.id) },
+              onSkipNext = {
+                val requiresAccForSkip =
+                  AccountabilityLockPolicy.isAccountabilityActive(uiState.preferences) &&
+                    (uiState.preferences.appAccountabilityLockEnabled || isAccountabilityProtected)
+                if (requiresAccForSkip) {
+                  passwordError = null
+                  passwordGate = SchedulePasswordGate.SkipNext(schedule = schedule)
+                } else {
+                  onSkipNextOccurrence(schedule.id)
+                }
+              },
               onClearSkip = { onClearScheduleSkip(schedule.id) },
               onClick = {
                 if (selectionState.isSelectionMode) {
@@ -1342,13 +1365,19 @@ fun SchedulesScreen(
   }
 
   if (showVacationPauseDialog) {
+    val requiresAccForPause = AccountabilityLockPolicy.isAccountabilityActive(uiState.preferences)
     VacationPauseDialog(
       currentPauseUntilMillis = uiState.preferences.vacationPauseUntilMillis,
-      appAccountabilityActive = uiState.preferences.appAccountabilityLockEnabled,
+      requiresAccountabilityPassword = requiresAccForPause,
       is24Hour = is24Hour,
       onSelectHours = { hrs ->
         showVacationPauseDialog = false
-        onSetVacationPauseHours(hrs)
+        if (hrs > 0 && requiresAccForPause) {
+          passwordError = null
+          passwordGate = SchedulePasswordGate.VacationPause(hours = hrs)
+        } else {
+          onSetVacationPauseHours(hrs)
+        }
       },
       onDismiss = { showVacationPauseDialog = false },
     )
@@ -1419,6 +1448,18 @@ fun SchedulesScreen(
             "Enter your $pwdPhrase to stop the current Lock Now session and any currently active schedules. Upcoming schedules stay enabled.",
             "Deactivate Active",
           )
+        is SchedulePasswordGate.VacationPause ->
+          Triple(
+            "Pause All Schedules",
+            "Enter your Accountability Password to pause schedules for ${formatDurationHuman(gate.hours * 60)}.",
+            "Pause",
+          )
+        is SchedulePasswordGate.SkipNext ->
+          Triple(
+            "Skip Next Occurrence",
+            "Enter your Accountability Password to skip the next run of \"${gate.schedule.label.ifBlank { "Schedule" }}\".",
+            "Skip",
+          )
       }
 
     VerifyPasswordDialog(
@@ -1474,6 +1515,32 @@ fun SchedulesScreen(
               )
             }
           is SchedulePasswordGate.DeactivateAll -> onVerifyAndDeactivateAll(candidate, callback)
+          is SchedulePasswordGate.VacationPause -> {
+            val verify = onVerifyAccountabilityPassword
+            if (verify != null) {
+              verify(candidate.orEmpty()) { err ->
+                if (err == null) {
+                  onSetVacationPauseHours(gate.hours)
+                }
+                callback(err)
+              }
+            } else {
+              callback("Unable to verify Accountability Password.")
+            }
+          }
+          is SchedulePasswordGate.SkipNext -> {
+            val verify = onVerifyAccountabilityPassword
+            if (verify != null) {
+              verify(candidate.orEmpty()) { err ->
+                if (err == null) {
+                  onSkipNextOccurrence(gate.schedule.id)
+                }
+                callback(err)
+              }
+            } else {
+              callback("Unable to verify Accountability Password.")
+            }
+          }
         }
       },
     )
@@ -2151,26 +2218,27 @@ private fun ScheduleEditorDialog(
       allowedPackagesByScope[AllowlistScope.listScopeKey(list.id)]?.size ?: 0
     } ?: 0
 
-  val reminderPresets = listOf(0, 5, 10, 15, 30, 60)
+  var showCustomReminderDialog by remember { mutableStateOf(false) }
+  val reminderPresets = listOf(5, 10, 15, 30)
+  val isCustomReminder =
+    reminderMinutesBefore > 0 && reminderMinutesBefore !in reminderPresets
 
   AlertDialog(
     onDismissRequest = onDismiss,
     title = {
       Text(
-        text = if (initial.id == 0L) "New Lock Schedule" else "Edit Lock Schedule",
+        text = if (initial.id == 0L) "New Schedule" else "Edit Schedule",
         style = MaterialTheme.typography.titleLarge,
       )
     },
     text = {
       Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         if (requiresPasswordToSave) {
           Text(
-            text =
-              savePasswordNotice
-                ?: "This schedule is currently active — saving edits will require your deactivation password.",
+            text = savePasswordNotice ?: "Active — password required to save.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
           )
@@ -2179,103 +2247,87 @@ private fun ScheduleEditorDialog(
         OutlinedTextField(
           value = label,
           onValueChange = { label = it },
-          label = { Text("Schedule Name") },
+          label = { Text("Name") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("schedule_label_input"),
         )
 
+        // Compact Start / End time row
         Row(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           OutlinedButton(
             onClick = { pickingStart = true },
             modifier = Modifier.weight(1f),
-            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+            shape = RoundedCornerShape(10.dp),
           ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
               SingleLineFitText("Start", style = MaterialTheme.typography.labelSmall)
               SingleLineFitText(
                 formatMinutesAsTime(startMinutes, is24Hour),
                 style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
               )
             }
           }
           OutlinedButton(
             onClick = { pickingStart = false },
             modifier = Modifier.weight(1f),
-            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+            shape = RoundedCornerShape(10.dp),
           ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
               SingleLineFitText("End", style = MaterialTheme.typography.labelSmall)
               SingleLineFitText(
                 formatMinutesAsTime(endMinutes, is24Hour),
                 style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
               )
             }
           }
         }
 
+        val previewTotalMinutes =
+          extraDays * 1440 + LockEvaluator.baseWindowMinutes(startMinutes, endMinutes)
         if (startMinutes > endMinutes && extraDays == 0) {
           Text(
-            text =
-              "Crosses midnight: active until ${formatMinutesAsTime(endMinutes, is24Hour)} the following morning.",
-            style = MaterialTheme.typography.bodyMedium,
+            text = "Ends next day at ${formatMinutesAsTime(endMinutes, is24Hour)}",
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.primary,
           )
         }
 
-        val previewTotalMinutes =
-          extraDays * 1440 + LockEvaluator.baseWindowMinutes(startMinutes, endMinutes)
         if (allowExtendedLockDuration) {
           Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             border =
               BorderStroke(
                 1.dp,
                 if (extraDays > 0) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.6f)
-                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
               ),
             modifier = Modifier.fillMaxWidth(),
           ) {
-            Column(
-              modifier = Modifier.fillMaxWidth().padding(12.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
             ) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text("Multi-Day Window", style = MaterialTheme.typography.titleMedium)
-                  Text(
-                    text =
-                      if (extraDays > 0) {
-                        "Extends past the end time by +$extraDays day${if (extraDays == 1) "" else "s"}."
-                      } else {
-                        "Add extra days to span more than 24 hours."
-                      },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
+              Column(modifier = Modifier.weight(1f)) {
+                Text("Extra Days", style = MaterialTheme.typography.labelLarge)
                 Text(
-                  text = "Total: ${formatDurationHuman(previewTotalMinutes)}",
-                  style = MaterialTheme.typography.labelLarge,
+                  text = formatDurationHuman(previewTotalMinutes),
+                  style = MaterialTheme.typography.labelSmall,
                   color =
                     if (extraDays > 0) MaterialTheme.colorScheme.tertiary
-                    else MaterialTheme.colorScheme.primary,
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
                   modifier = Modifier.testTag("schedule_total_duration_text"),
                 )
               }
-
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
+              Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                   onClick = { extraDays = (extraDays - 1).coerceAtLeast(0) },
                   enabled = extraDays > 0,
@@ -2283,24 +2335,15 @@ private fun ScheduleEditorDialog(
                 ) {
                   Icon(Icons.Filled.Remove, contentDescription = "Decrease extra days")
                 }
-                Surface(
-                  shape = RoundedCornerShape(10.dp),
+                Text(
+                  text = "+${extraDays}d",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
                   color =
-                    if (extraDays > 0) MaterialTheme.colorScheme.tertiaryContainer
-                    else MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                  Text(
-                    text = "+${extraDays}d",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color =
-                      if (extraDays > 0) MaterialTheme.colorScheme.onTertiaryContainer
-                      else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier =
-                      Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
-                        .testTag("schedule_extra_days_value"),
-                  )
-                }
+                    if (extraDays > 0) MaterialTheme.colorScheme.tertiary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.testTag("schedule_extra_days_value"),
+                )
                 IconButton(
                   onClick = {
                     extraDays = (extraDays + 1).coerceAtMost(MAX_SCHEDULE_EXTRA_DAYS)
@@ -2313,39 +2356,10 @@ private fun ScheduleEditorDialog(
               }
             }
           }
-        } else {
-          Surface(
-            onClick = {
-              onDismiss()
-              onOpenSettings()
-            },
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier =
-              Modifier.fillMaxWidth().testTag("schedule_editor_enable_multiday_link"),
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Text(
-                text = "Multi-day schedules (over 24h) • Enable in Advanced Settings",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.weight(1f),
-              )
-              Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = "Open Advanced Settings",
-                tint = MaterialTheme.colorScheme.primary,
-              )
-            }
-          }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Schedule type + days
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2353,13 +2367,13 @@ private fun ScheduleEditorDialog(
             FilterChip(
               selected = !isOneTime,
               onClick = { isOneTime = false },
-              label = { SingleLineFitText("Recurring Weekly") },
+              label = { SingleLineFitText("Recurring") },
               modifier = Modifier.weight(1f).testTag("schedule_type_recurring_chip"),
             )
             FilterChip(
               selected = isOneTime,
               onClick = { isOneTime = true },
-              label = { SingleLineFitText("One-Time / Dates") },
+              label = { SingleLineFitText("One-Time") },
               modifier = Modifier.weight(1f).testTag("schedule_type_onetime_chip"),
             )
           }
@@ -2371,26 +2385,22 @@ private fun ScheduleEditorDialog(
               modifier = Modifier.fillMaxWidth(),
             ) {
               Column(
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
               ) {
-                Text(
-                  text = "Active Date Range",
-                  style = MaterialTheme.typography.titleSmall,
-                )
                 Row(
                   modifier = Modifier.fillMaxWidth(),
                   horizontalArrangement = Arrangement.SpaceBetween,
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Text("From", style = MaterialTheme.typography.bodyMedium)
+                  Text("From", style = MaterialTheme.typography.labelLarge)
                   Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { startDateEpochDay -= 1L }) {
                       Icon(Icons.Filled.Remove, contentDescription = "Previous start day")
                     }
                     Text(
                       text = LockEvaluator.formatEpochDay(startDateEpochDay),
-                      style = MaterialTheme.typography.labelLarge,
+                      style = MaterialTheme.typography.labelMedium,
                     )
                     IconButton(onClick = {
                       startDateEpochDay += 1L
@@ -2405,7 +2415,7 @@ private fun ScheduleEditorDialog(
                   horizontalArrangement = Arrangement.SpaceBetween,
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Text("Through", style = MaterialTheme.typography.bodyMedium)
+                  Text("To", style = MaterialTheme.typography.labelLarge)
                   Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
                       onClick = {
@@ -2417,48 +2427,63 @@ private fun ScheduleEditorDialog(
                     }
                     Text(
                       text = LockEvaluator.formatEpochDay(endDateEpochDay),
-                      style = MaterialTheme.typography.labelLarge,
+                      style = MaterialTheme.typography.labelMedium,
                     )
                     IconButton(onClick = { endDateEpochDay += 1L }) {
                       Icon(Icons.Filled.Add, contentDescription = "Next end day")
                     }
                   }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                  TextButton(onClick = {
-                    startDateEpochDay = todayEpoch
-                    endDateEpochDay = todayEpoch
-                  }) { Text("Today") }
-                  TextButton(onClick = {
-                    startDateEpochDay = todayEpoch + 1L
-                    endDateEpochDay = todayEpoch + 1L
-                  }) { Text("Tomorrow") }
-                  TextButton(onClick = {
-                    startDateEpochDay = todayEpoch
-                    endDateEpochDay = todayEpoch + 6L
-                  }) { Text("7-Day Sprint") }
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  TextButton(
+                    onClick = {
+                      startDateEpochDay = todayEpoch
+                      endDateEpochDay = todayEpoch
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                  ) { SingleLineFitText("Today") }
+                  TextButton(
+                    onClick = {
+                      startDateEpochDay = todayEpoch + 1L
+                      endDateEpochDay = todayEpoch + 1L
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                  ) { SingleLineFitText("Tomorrow") }
+                  TextButton(
+                    onClick = {
+                      startDateEpochDay = todayEpoch
+                      endDateEpochDay = todayEpoch + 6L
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                  ) { SingleLineFitText("7 Days") }
                 }
               }
             }
           } else {
-            FlowRow(
+            Row(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-              TextButton(onClick = { daysMask = Weekday.ALL_DAYS_MASK }) {
-                SingleLineFitText("Every day")
-              }
-              TextButton(onClick = { daysMask = Weekday.WEEKDAYS_MASK }) {
-                SingleLineFitText("Weekdays")
-              }
-              TextButton(onClick = { daysMask = Weekday.WEEKENDS_MASK }) {
-                SingleLineFitText("Weekends")
-              }
+              TextButton(
+                onClick = { daysMask = Weekday.ALL_DAYS_MASK },
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+              ) { SingleLineFitText("All", style = MaterialTheme.typography.labelMedium) }
+              TextButton(
+                onClick = { daysMask = Weekday.WEEKDAYS_MASK },
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+              ) { SingleLineFitText("Weekdays", style = MaterialTheme.typography.labelMedium) }
+              TextButton(
+                onClick = { daysMask = Weekday.WEEKENDS_MASK },
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+              ) { SingleLineFitText("Weekends", style = MaterialTheme.typography.labelMedium) }
             }
 
             FlowRow(
               horizontalArrangement = Arrangement.spacedBy(6.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
               for (day in Weekday.entries) {
                 val selected = Weekday.isDaySelected(daysMask, day)
@@ -2472,22 +2497,22 @@ private fun ScheduleEditorDialog(
           }
         }
 
-        // Allowlist / Blocklist Assignment Card
+        // Compact App List Card
         Surface(
           onClick = { showListPicker = true },
-          shape = RoundedCornerShape(14.dp),
+          shape = RoundedCornerShape(12.dp),
           color =
             when {
               resolvedList == null -> MaterialTheme.colorScheme.surfaceContainerHigh
               resolvedList.isBlocklistMode ->
-                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.42f)
-              else -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f)
+                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
+              else -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
             },
-          border = BorderStroke(1.5.dp, resolvedAccent.copy(alpha = 0.8f)),
+          border = BorderStroke(1.dp, resolvedAccent.copy(alpha = 0.75f)),
           modifier = Modifier.fillMaxWidth().testTag("schedule_select_list_card"),
         ) {
           Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
@@ -2501,55 +2526,25 @@ private fun ScheduleEditorDialog(
               contentDescription = null,
               tint =
                 if (resolvedList == null) MaterialTheme.colorScheme.primary else resolvedAccent,
+              modifier = Modifier.size(20.dp),
             )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
               Text(
-                text = "Allowlist / Blocklist",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-              Text(
-                text = resolvedList?.name ?: "Add Allowlist or Blocklist",
-                style = MaterialTheme.typography.titleMedium,
+                text = resolvedList?.name ?: "Choose App List",
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
               if (resolvedList != null) {
-                FlowRow(
-                  horizontalArrangement = Arrangement.spacedBy(6.dp),
-                  verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                  StatusPill(
-                    text = if (resolvedList.isBlocklistMode) "BLOCKLIST" else "ALLOWLIST",
-                    containerColor =
-                      if (resolvedList.isBlocklistMode) MaterialTheme.colorScheme.errorContainer
-                      else MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor =
-                      if (resolvedList.isBlocklistMode) MaterialTheme.colorScheme.onErrorContainer
-                      else MaterialTheme.colorScheme.onSecondaryContainer,
-                    dotColor = resolvedAccent,
-                  )
-                  if (isUsingDefault) {
-                    StatusPill(
-                      text = "DEFAULT",
-                      containerColor = MaterialTheme.colorScheme.primaryContainer,
-                      contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                  }
-                }
+                val modeTag = if (resolvedList.isBlocklistMode) "Blocklist" else "Allowlist"
+                val defaultTag = if (isUsingDefault) " • Default" else ""
                 Text(
-                  text =
-                    if (resolvedList.isBlocklistMode) "$resolvedCount blocked • Tap to switch or create"
-                    else "$resolvedCount allowed • Tap to switch or create",
-                  style = MaterialTheme.typography.bodySmall,
+                  text = "$modeTag • $resolvedCount apps$defaultTag",
+                  style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              } else {
-                Text(
-                  text = "Create a new allowlist/blocklist or choose an existing one.",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
                 )
               }
             }
@@ -2561,9 +2556,9 @@ private fun ScheduleEditorDialog(
           }
         }
 
-        // Pre-Lockdown Reminder configuration
+        // Pre-Lock Reminder (presets only: 5, 10, 15, 30, + Custom, plus Off)
         Surface(
-          shape = RoundedCornerShape(14.dp),
+          shape = RoundedCornerShape(12.dp),
           color = MaterialTheme.colorScheme.surfaceContainerHigh,
           modifier = Modifier.fillMaxWidth(),
         ) {
@@ -2584,14 +2579,14 @@ private fun ScheduleEditorDialog(
                   imageVector = Icons.Filled.NotificationsActive,
                   contentDescription = null,
                   tint = MaterialTheme.colorScheme.secondary,
-                  modifier = Modifier.size(18.dp),
+                  modifier = Modifier.size(16.dp),
                 )
-                Text("Pre-Lock Reminder", style = MaterialTheme.typography.titleMedium)
+                Text("Pre-Lock Reminder", style = MaterialTheme.typography.titleSmall)
               }
               Text(
                 text =
                   if (reminderMinutesBefore == 0) "Off"
-                  else "${formatReminderLabel(reminderMinutesBefore)} before",
+                  else formatReminderLabel(reminderMinutesBefore),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.testTag("reminder_value_text"),
@@ -2602,100 +2597,88 @@ private fun ScheduleEditorDialog(
               horizontalArrangement = Arrangement.spacedBy(6.dp),
               verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+              FilterChip(
+                selected = reminderMinutesBefore == 0,
+                onClick = { reminderMinutesBefore = 0 },
+                label = { SingleLineFitText("Off") },
+                modifier = Modifier.testTag("reminder_preset_0"),
+              )
               for (preset in reminderPresets) {
                 FilterChip(
                   selected = reminderMinutesBefore == preset,
                   onClick = { reminderMinutesBefore = preset },
-                  label = { Text(if (preset == 0) "Off" else formatReminderLabel(preset)) },
+                  label = { SingleLineFitText("${preset}m") },
                   modifier = Modifier.testTag("reminder_preset_$preset"),
                 )
               }
-            }
-
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              IconButton(
-                onClick = { reminderMinutesBefore = (reminderMinutesBefore - 1).coerceAtLeast(0) },
-                modifier = Modifier.testTag("reminder_decrease_button"),
-              ) {
-                Icon(Icons.Filled.Remove, contentDescription = "Decrease reminder by 1 minute")
-              }
-              Slider(
-                value = reminderMinutesBefore.toFloat(),
-                onValueChange = { reminderMinutesBefore = it.roundToInt().coerceIn(0, 120) },
-                valueRange = 0f..120f,
-                modifier = Modifier.weight(1f),
+              FilterChip(
+                selected = isCustomReminder,
+                onClick = { showCustomReminderDialog = true },
+                label = {
+                  SingleLineFitText(
+                    if (isCustomReminder) formatReminderLabel(reminderMinutesBefore)
+                    else "+ Custom"
+                  )
+                },
+                modifier = Modifier.testTag("reminder_preset_custom"),
               )
-              IconButton(
-                onClick = { reminderMinutesBefore = (reminderMinutesBefore + 1).coerceAtMost(120) },
-                modifier = Modifier.testTag("reminder_increase_button"),
-              ) {
-                Icon(Icons.Filled.Add, contentDescription = "Increase reminder by 1 minute")
-              }
             }
 
             if (reminderMinutesBefore > 0 && !notificationsGranted) {
               Text(
-                text = "Notifications are currently disabled — grant permission in Setup to receive alerts.",
-                style = MaterialTheme.typography.bodySmall,
+                text = "Notifications disabled — enable in Setup.",
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.error,
               )
             }
           }
         }
 
-        Row(
+        // Compact Toggle Row: Lock at start
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.surfaceContainerHigh,
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
         ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text("Lock right at start time", style = MaterialTheme.typography.bodyLarge)
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
             Text(
-              "Uses AlarmManager to lock immediately even if screen is already open.",
+              text = "Lock right at start time",
               style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.weight(1f).padding(end = 8.dp),
             )
+            Switch(checked = lockAtStart, onCheckedChange = { lockAtStart = it })
           }
-          Switch(checked = lockAtStart, onCheckedChange = { lockAtStart = it })
         }
 
         if (resolvedList?.resolvedListMode() != AppListMode.BLOCKLIST) {
           Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier.fillMaxWidth(),
           ) {
             Column(
               modifier = Modifier.fillMaxWidth().padding(12.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-              Text(
-                text = "When Blocked App or Home Opens",
-                style = MaterialTheme.typography.titleSmall,
-              )
-              Text(
-                text = "Override your global Preferences action for this schedule.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
+              Text("When Blocked App Opens", style = MaterialTheme.typography.titleSmall)
               FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
               ) {
                 FilterChip(
                   selected = allowlistActionOverride == null,
                   onClick = { allowlistActionOverride = null },
-                  label = { Text("Default (${defaultAllowlistAction.displayLabel})") },
+                  label = { SingleLineFitText("Default") },
                 )
                 for (action in AllowlistEnforcementAction.entries) {
                   FilterChip(
                     selected = allowlistActionOverride == action.storageKey,
                     onClick = { allowlistActionOverride = action.storageKey },
-                    label = { Text(action.displayLabel) },
+                    label = { SingleLineFitText(action.displayLabel) },
                   )
                 }
               }
@@ -2703,6 +2686,7 @@ private fun ScheduleEditorDialog(
           }
         }
 
+        // Collapsible Color & Icon Tag (icon-only picker)
         Surface(
           onClick = { showTagPicker = !showTagPicker },
           shape = RoundedCornerShape(12.dp),
@@ -2718,9 +2702,9 @@ private fun ScheduleEditorDialog(
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Text("Card Color & Icon Tag", style = MaterialTheme.typography.titleSmall)
+              Text("Color & Icon", style = MaterialTheme.typography.titleSmall)
               Text(
-                text = if (showTagPicker) "Hide" else "Customize",
+                text = if (showTagPicker) "Hide" else "Edit",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
               )
@@ -2757,19 +2741,15 @@ private fun ScheduleEditorDialog(
             modifier = Modifier.fillMaxWidth(),
           ) {
             Row(
-              modifier = Modifier.fillMaxWidth().padding(12.dp),
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                Text("Accountability Lock", style = MaterialTheme.typography.titleSmall)
                 Text(
-                  text = "Accountability Lock",
-                  style = MaterialTheme.typography.titleSmall,
-                )
-                Text(
-                  text =
-                    "Require your Accountability Password anytime to turn off, edit, or delete this schedule (and its linked app list).",
-                  style = MaterialTheme.typography.bodySmall,
+                  text = "Require partner password to change or pause.",
+                  style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
@@ -2826,6 +2806,47 @@ private fun ScheduleEditorDialog(
       TextButton(onClick = onDismiss) { Text("Cancel") }
     },
   )
+
+  if (showCustomReminderDialog) {
+    var customInput by remember(reminderMinutesBefore) {
+      mutableStateOf(if (reminderMinutesBefore > 0) reminderMinutesBefore.toString() else "20")
+    }
+    val parsed = customInput.toIntOrNull()
+    val isValid = parsed != null && parsed in 1..120
+    AlertDialog(
+      onDismissRequest = { showCustomReminderDialog = false },
+      title = { Text("Custom Reminder") },
+      text = {
+        OutlinedTextField(
+          value = customInput,
+          onValueChange = { raw -> customInput = raw.filter { it.isDigit() }.take(3) },
+          label = { Text("Minutes before (1–120)") },
+          singleLine = true,
+          isError = customInput.isNotEmpty() && !isValid,
+          keyboardOptions =
+            KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+          modifier = Modifier.fillMaxWidth().testTag("custom_reminder_input"),
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            if (isValid && parsed != null) {
+              reminderMinutesBefore = parsed
+              showCustomReminderDialog = false
+            }
+          },
+          enabled = isValid,
+          modifier = Modifier.testTag("custom_reminder_save_button"),
+        ) {
+          Text("Set")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showCustomReminderDialog = false }) { Text("Cancel") }
+      },
+    )
+  }
 
   if (showEnableScheduleAccWarning) {
     AccountabilityWarningDialog(
@@ -3119,7 +3140,7 @@ private fun WeeklyScheduleTimelineCard(
 @Composable
 private fun VacationPauseDialog(
   currentPauseUntilMillis: Long,
-  appAccountabilityActive: Boolean,
+  requiresAccountabilityPassword: Boolean,
   is24Hour: Boolean,
   onSelectHours: (Int) -> Unit,
   onDismiss: () -> Unit,
@@ -3135,32 +3156,31 @@ private fun VacationPauseDialog(
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
           text =
-            if (appAccountabilityActive) {
-              "Vacation Pause is blocked while App-Wide Accountability Lock is active."
-            } else if (isPaused) {
-              "All schedules are paused until ${fmt.format(Date(currentPauseUntilMillis))}."
-            } else {
-              "Temporarily suspend all recurring schedules for holidays or travel without editing each card."
+            when {
+              isPaused -> "Paused until ${fmt.format(Date(currentPauseUntilMillis))}."
+              requiresAccountabilityPassword ->
+                "Accountability password required to pause schedules."
+              else -> "Temporarily pause all recurring schedules."
             },
           style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          color =
+            if (requiresAccountabilityPassword && !isPaused) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (!appAccountabilityActive) {
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            for (hrs in listOf(1, 4, 12, 24, 72, 168)) {
-              OutlinedButton(onClick = { onSelectHours(hrs) }) {
-                Text(if (hrs >= 24) "${hrs / 24}d" else "${hrs}h")
-              }
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          for (hrs in listOf(1, 4, 12, 24, 72, 168)) {
+            OutlinedButton(onClick = { onSelectHours(hrs) }) {
+              Text(if (hrs >= 24) "${hrs / 24}d" else "${hrs}h")
             }
           }
         }
       }
     },
     confirmButton = {
-      if (isPaused && !appAccountabilityActive) {
+      if (isPaused) {
         Button(onClick = { onSelectHours(0) }) {
           Text("Resume Now")
         }
@@ -3169,7 +3189,7 @@ private fun VacationPauseDialog(
       }
     },
     dismissButton = {
-      if (isPaused && !appAccountabilityActive) {
+      if (isPaused) {
         TextButton(onClick = onDismiss) { Text("Close") }
       }
     },

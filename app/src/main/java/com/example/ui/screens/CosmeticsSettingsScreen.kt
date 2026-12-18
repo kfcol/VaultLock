@@ -249,10 +249,11 @@ fun CosmeticsSettingsScreen(
             )
           }
           Column(modifier = Modifier.weight(1f)) {
-            Text(
+            SingleLineFitText(
               text = "Cosmetics",
-              style = MaterialTheme.typography.headlineMedium,
+              style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
               color = MaterialTheme.colorScheme.onBackground,
+              minFontSizeRatio = 0.72f,
             )
             Text(
               text = "Customize themes, custom icons, drawer HUD, blocked screen style, Tile & 5 widgets.",

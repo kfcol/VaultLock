@@ -237,19 +237,12 @@ fun LockNowScreen(
   var showCreateListDialog by remember { mutableStateOf(false) }
   var editingList by remember { mutableStateOf<AppListEntity?>(null) }
 
-  var strictNoCancelSelected by rememberSaveable { mutableStateOf(false) }
   var useClockTimeMode by rememberSaveable { mutableStateOf(false) }
   val defaultTargetCal = remember(uiState.selectedDurationMinutes) {
     Calendar.getInstance().apply { add(Calendar.MINUTE, uiState.selectedDurationMinutes) }
   }
   var untilHour by rememberSaveable { mutableIntStateOf(defaultTargetCal.get(Calendar.HOUR_OF_DAY)) }
   var untilMinute by rememberSaveable { mutableIntStateOf(defaultTargetCal.get(Calendar.MINUTE)) }
-
-  LaunchedEffect(uiState.preferences.strictNoCancelFeatureEnabled) {
-    if (!uiState.preferences.strictNoCancelFeatureEnabled) {
-      strictNoCancelSelected = false
-    }
-  }
 
   LaunchedEffect(allowExtended, uiState.selectedDurationMinutes) {
     if (!allowExtended && uiState.selectedDurationMinutes > STANDARD_MAX_DURATION_MINUTES) {
@@ -259,9 +252,9 @@ fun LockNowScreen(
 
   val startLockSession: () -> Unit = {
     if (useClockTimeMode) {
-      onStartLockNowUntilClockTime(untilHour, untilMinute, strictNoCancelSelected)
+      onStartLockNowUntilClockTime(untilHour, untilMinute, false)
     } else {
-      onStartLockNow(strictNoCancelSelected)
+      onStartLockNow(false)
     }
   }
 
@@ -625,7 +618,7 @@ fun LockNowScreen(
                   },
                   second = { btnMod ->
                     Button(
-                      onClick = { onLockImmediatelySkipCountdown(strictNoCancelSelected) },
+                      onClick = { onLockImmediatelySkipCountdown(false) },
                       shape = RoundedCornerShape(14.dp),
                       modifier =
                         btnMod.height(48.dp).testTag("lock_immediately_countdown_button"),
@@ -671,16 +664,6 @@ fun LockNowScreen(
                       },
                     style = MaterialTheme.typography.labelLarge,
                     color = crimsonColor,
-                  )
-                }
-
-                if (activeState.isStrictNoCancel) {
-                  StatusPill(
-                    text = "STRICT NO-CANCEL ACTIVE",
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    dotColor = crimsonColor,
-                    modifier = Modifier.testTag("strict_no_cancel_active_pill"),
                   )
                 }
 
@@ -832,27 +815,7 @@ fun LockNowScreen(
                   }
                 }
 
-                if (activeState.isStrictNoCancel) {
-                  Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
-                    border = BorderStroke(1.dp, crimsonColor.copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth().testTag("strict_no_cancel_notice"),
-                  ) {
-                    Row(
-                      modifier = Modifier.fillMaxWidth().padding(12.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                      Icon(Icons.Filled.Security, contentDescription = null, tint = crimsonColor)
-                      Text(
-                        text = "Strict No-Cancel is ON — early unlocking is disabled until this timer finishes.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                      )
-                    }
-                  }
-                } else {
+                run {
                   val cancelLockKind =
                     AccountabilityLockPolicy.requiredPasswordForCancelLockNow(uiState.preferences)
                   if (cancelLockKind != RequiredPasswordKind.NONE) {
@@ -1303,51 +1266,6 @@ fun LockNowScreen(
               }
             }
 
-            // #7 Strict No-Cancel Option (when enabled in Preferences)
-            if (uiState.preferences.strictNoCancelFeatureEnabled) {
-              Surface(
-                shape = RoundedCornerShape(12.dp),
-                color =
-                  if (strictNoCancelSelected) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
-                  else MaterialTheme.colorScheme.surfaceContainerHigh,
-                border =
-                  BorderStroke(
-                    1.dp,
-                    if (strictNoCancelSelected) crimsonColor.copy(alpha = 0.6f)
-                    else MaterialTheme.colorScheme.outlineVariant,
-                  ),
-                modifier =
-                  Modifier.fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { strictNoCancelSelected = !strictNoCancelSelected }
-                    .testTag("strict_no_cancel_toggle_card"),
-              ) {
-                Row(
-                  modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                  horizontalArrangement = Arrangement.SpaceBetween,
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(
-                      text = "Strict No-Cancel Mode",
-                      style = MaterialTheme.typography.titleSmall,
-                      fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                      text = "Disables passwords & hold-to-cancel until timer ends.",
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                  }
-                  Switch(
-                    checked = strictNoCancelSelected,
-                    onCheckedChange = { strictNoCancelSelected = it },
-                    modifier = Modifier.testTag("strict_no_cancel_switch"),
-                  )
-                }
-              }
-            }
-
             if (needsRequiredSetup) {
               Button(
                 onClick = onOpenSetup,
@@ -1776,10 +1694,10 @@ fun LockNowScreen(
       onConfirmYes = {
         showFirstLockDialog = false
         if (useClockTimeMode) {
-          onConfirmFirstLockAndStart(strictNoCancelSelected)
-          onStartLockNowUntilClockTime(untilHour, untilMinute, strictNoCancelSelected)
+          onConfirmFirstLockAndStart(false)
+          onStartLockNowUntilClockTime(untilHour, untilMinute, false)
         } else {
-          onConfirmFirstLockAndStart(strictNoCancelSelected)
+          onConfirmFirstLockAndStart(false)
         }
       },
       onDismissNo = { showFirstLockDialog = false },

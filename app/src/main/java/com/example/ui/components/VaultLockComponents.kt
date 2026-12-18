@@ -118,7 +118,7 @@ fun SingleLineFitText(
   color: Color = Color.Unspecified,
   fontWeight: FontWeight? = null,
   textAlign: TextAlign? = null,
-  minFontSizeRatio: Float = 0.72f,
+  minFontSizeRatio: Float = 0.58f,
 ) {
   val baseFontSize =
     if (style.fontSize.isSpecified) style.fontSize else MaterialTheme.typography.labelLarge.fontSize
@@ -1131,13 +1131,13 @@ fun CardTagPickerSection(
     }
 
     Text(
-      text = "Icon Tag (optional)",
+      text = "Icon Tag",
       style = MaterialTheme.typography.labelLarge,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     FlowRow(
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       FilterChip(
         selected = selectedIconKey == null,
@@ -1147,21 +1147,36 @@ fun CardTagPickerSection(
       CardTagIconOption.entries.forEach { option ->
         val selected = selectedIconKey == option.storageKey
         val icon = resolveCardTagIcon(option.storageKey)
-        FilterChip(
-          selected = selected,
-          onClick = { onSelectIconKey(if (selected) null else option.storageKey) },
-          leadingIcon =
-            icon?.let {
-              {
-                Icon(
-                  imageVector = it,
-                  contentDescription = null,
-                  modifier = Modifier.size(16.dp),
-                )
-              }
-            },
-          label = { Text(option.label) },
-        )
+        if (icon != null) {
+          Surface(
+            onClick = { onSelectIconKey(if (selected) null else option.storageKey) },
+            shape = CircleShape,
+            color =
+              if (selected) MaterialTheme.colorScheme.primaryContainer
+              else MaterialTheme.colorScheme.surfaceContainer,
+            border =
+              BorderStroke(
+                width = if (selected) 2.dp else 1.dp,
+                color =
+                  if (selected) MaterialTheme.colorScheme.primary
+                  else MaterialTheme.colorScheme.outlineVariant,
+              ),
+            modifier =
+              Modifier.size(48.dp)
+                .testTag("card_tag_icon_${option.storageKey}"),
+          ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+              Icon(
+                imageVector = icon,
+                contentDescription = option.label,
+                tint =
+                  if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+          }
+        }
       }
     }
   }

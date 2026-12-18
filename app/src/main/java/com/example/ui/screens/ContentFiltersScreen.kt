@@ -58,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.AppListEntity
 import com.example.data.ContentFilterRuleEntity
@@ -150,10 +151,11 @@ fun ContentFiltersScreen(
             )
           }
           Column(modifier = Modifier.weight(1f)) {
-            Text(
+            SingleLineFitText(
               text = "Content & Feed Filters",
-              style = MaterialTheme.typography.headlineMedium,
+              style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
               color = MaterialTheme.colorScheme.onBackground,
+              minFontSizeRatio = 0.65f,
             )
             Text(
               text = "100% offline feed, domain & keyword blocking.",

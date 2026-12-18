@@ -157,7 +157,6 @@ fun PreferencesSettingsScreen(
         "pre_lock_delay" -> 2 to 0
         "warn_zero_allowed" -> 2 to 180
         "extend_active_lock" -> 2 to 320
-        "strict_no_cancel" -> 2 to 500
         "allowlist_enforcement_action" -> 3 to 0
         "delay_schedule_lock_until_close" -> 3 to 220
         "daily_launch_limits" -> 3 to 360
@@ -208,10 +207,11 @@ fun PreferencesSettingsScreen(
             )
           }
           Column(modifier = Modifier.weight(1f)) {
-            Text(
+            SingleLineFitText(
               text = "Preferences",
-              style = MaterialTheme.typography.headlineMedium,
+              style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
               color = MaterialTheme.colorScheme.onBackground,
+              minFontSizeRatio = 0.72f,
             )
             Text(
               text = "Everyday convenience, quick presets, drawer actions, chimes & lock history.",
@@ -332,8 +332,7 @@ fun PreferencesSettingsScreen(
         val isHighlighted =
           highlightedId == "pre_lock_delay" ||
             highlightedId == "warn_zero_allowed" ||
-            highlightedId == "extend_active_lock" ||
-            highlightedId == "strict_no_cancel"
+            highlightedId == "extend_active_lock"
         val borderColor =
           if (isHighlighted) MaterialTheme.colorScheme.primary
           else MaterialTheme.colorScheme.outlineVariant
@@ -467,22 +466,6 @@ fun PreferencesSettingsScreen(
               }
             }
 
-            HorizontalDivider(
-              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-            )
-
-            SettingsToggleRow(
-              title = "Strict No-Cancel lock toggle",
-              subtitle =
-                "Show a one-tap Strict No-Cancel option on Lock Now for commitment sessions that cannot be cancelled early until finished.",
-              checked = prefs.strictNoCancelFeatureEnabled,
-              testTag = "toggle_strict_no_cancel_feature",
-              highlight = highlightedId == "strict_no_cancel",
-              onCheckedChange = {
-                modifiedSettings = true
-                onSetStrictNoCancelFeatureEnabled(it)
-              },
-            )
           }
         }
       }

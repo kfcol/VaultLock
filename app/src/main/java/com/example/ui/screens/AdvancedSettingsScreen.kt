@@ -295,10 +295,11 @@ fun AdvancedSettingsScreen(
             )
           }
           Column(modifier = Modifier.weight(1f)) {
-            Text(
+            SingleLineFitText(
               text = "Advanced Settings",
-              style = MaterialTheme.typography.headlineMedium,
+              style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
               color = MaterialTheme.colorScheme.onBackground,
+              minFontSizeRatio = 0.72f,
             )
             Text(
               text = "Passwords, Accountability Lock, DND notification snoozing, web filters, triggers & audit.",

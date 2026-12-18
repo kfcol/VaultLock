@@ -117,7 +117,6 @@ class SearchAndWikiTest {
         "pre_lock_delay",
         "warn_zero_allowed",
         "extend_active_lock",
-        "strict_no_cancel",
         "allowlist_enforcement_action",
         "delay_schedule_lock_until_close",
         "daily_launch_limits",

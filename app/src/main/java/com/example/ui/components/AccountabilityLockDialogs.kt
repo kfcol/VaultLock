@@ -196,6 +196,7 @@ fun AccountabilityPasswordGateScreen(
           Icon(
             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
             contentDescription = "Back",
+            tint = MaterialTheme.colorScheme.onBackground,
           )
         }
       }
@@ -354,8 +355,7 @@ fun AccountabilityPasswordGateScreen(
         }
 
         Text(
-          text =
-            "Your regular Deactivation Password will not open this lock. There is no recovery code — only use Accountability Mode with a trusted friend or partner.",
+          text = "No recovery codes. Use only with a trusted partner.",
           style = MaterialTheme.typography.labelSmall,
           textAlign = TextAlign.Center,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -670,12 +670,9 @@ fun ConfigureAccountabilityPasswordDialog(
         Text(
           text =
             when {
-              isAddingSlot ->
-                "Give this standard partner a clear name and unique password. Standard partners can manage their own password, NFC/QR keys, and turn off schedules."
-              isEditingExisting ->
-                "Editing this password strictly requires the original password that was set up for this slot."
-              else ->
-                "The first partner you add is the Admin Accountability Partner (full governance control). Stored locally as a one-way salted PBKDF2 hash — never exported in backups."
+              isAddingSlot -> "Unique name & password for this partner."
+              isEditingExisting -> "Enter this partner's current password to edit."
+              else -> "Slot 1 is Admin. Stored locally as a hash."
             },
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -840,18 +837,13 @@ fun AccountabilityFeaturesHelpDialog(
   val items =
     remember {
       listOf(
-        "Admin & Partner Roles" to
-          "The first partner added (Slot 1) is the Admin and controls Accountability settings, pausing/deleting partners, and deleting other partners' NFC/QR keys. Standard partners (#2–#5) can manage their own password/NFC/QR and disable schedules.",
-        "App Lock" to
-          "Locks the entire Allagí app and all Advanced Settings behind your Accountability Password.",
-        "Schedule Lock" to
-          "Protects only the schedules you tag (plus their linked lists and bypassable toggles), leaving safe settings open.",
-        "Per-Partner NFC & QR Keys" to
-          "Each partner slot (1–5) can bind its own NFC chip and printable QR key using its own password. NFC/QR keys cannot be disabled—only deleted by the owner or Admin.",
-        "Repeating Cooldowns" to
-          "Slows wrong guesses using presets or custom typed delays (up to 24h) that repeat at your cap instead of growing forever.",
-        "Clean Backups" to
-          "Your Accountability Password and settings are never exported into JSON backup files.",
+        "Admin & Partners" to
+          "Slot 1 is Admin (all settings, pause/delete partners). Others manage only their own slot & disable schedules.",
+        "App Lock" to "Locks Allagí and Advanced Settings.",
+        "Schedule Lock" to "Locks only tagged schedules and linked lists.",
+        "NFC & QR Keys" to "Bound per partner. Delete-only (owner or Admin).",
+        "Cooldowns" to "Repeating wait delays for wrong guesses (up to 24h).",
+        "Backups" to "Never included in JSON backups.",
       )
     }
 
@@ -864,18 +856,12 @@ fun AccountabilityFeaturesHelpDialog(
         tint = MaterialTheme.colorScheme.primary,
       )
     },
-    title = { Text("How Accountability Lock Works") },
+    title = { Text("Accountability Lock") },
     text = {
       Column(
         modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        Text(
-          text =
-            "Designed for separate partner credentials when you want stricter locks. Choose one mode at a time:",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         items.forEach { (heading, summary) ->
           Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(

@@ -301,9 +301,10 @@ fun StatsScreen(
                   contentDescription = null,
                   tint = MaterialTheme.colorScheme.primary,
                 )
-                Text(
+                SingleLineFitText(
                   text = "Daily Locked Activity",
                   style = MaterialTheme.typography.titleMedium,
+                  minFontSizeRatio = 0.7f,
                 )
               }
               Row(
@@ -411,9 +412,10 @@ fun StatsScreen(
                   contentDescription = null,
                   tint = MaterialTheme.colorScheme.secondary,
                 )
-                Text(
+                SingleLineFitText(
                   text = "Schedule Consistency",
                   style = MaterialTheme.typography.titleMedium,
+                  minFontSizeRatio = 0.7f,
                 )
               }
               StatusPill(
@@ -902,9 +904,12 @@ private fun StatKpiCard(
       }
       SingleLineFitText(
         text = value,
-        style = MaterialTheme.typography.headlineMedium,
+        style =
+          if (value.length >= 9) MaterialTheme.typography.titleLarge
+          else MaterialTheme.typography.headlineSmall,
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurface,
+        minFontSizeRatio = 0.55f,
       )
     }
   }
@@ -1037,7 +1042,38 @@ private fun LockActivityBarChart(
             }
           }
 
-          SingleLineFitText(
+          if (bars.size <= 7) {
+            SingleLineFitText(
+              text = bar.shortLabel,
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+              color =
+                when {
+                  isSelected -> MaterialTheme.colorScheme.primary
+                  bar.hadLockSuccess -> MaterialTheme.colorScheme.secondary
+                  else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+          }
+        }
+      }
+    }
+
+    if (bars.size > 7) {
+      val labelIndices =
+        remember(bars.size) {
+          val last = bars.lastIndex
+          listOf(0, last / 3, (last * 2) / 3, last).distinct()
+        }
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        labelIndices.forEach { idx ->
+          val bar = bars[idx]
+          val isSelected = selectedIndex == idx
+          Text(
             text = bar.shortLabel,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
@@ -1047,6 +1083,7 @@ private fun LockActivityBarChart(
                 bar.hadLockSuccess -> MaterialTheme.colorScheme.secondary
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
               },
+            maxLines = 1,
           )
         }
       }
@@ -1144,12 +1181,12 @@ private fun PersonalRecordsCard(records: PersonalRecordsSummary) {
       modifier = Modifier.fillMaxWidth().padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Row(
+      Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         Row(
+          modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -1157,10 +1194,12 @@ private fun PersonalRecordsCard(records: PersonalRecordsSummary) {
             imageVector = Icons.Filled.MilitaryTech,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.tertiary,
+            modifier = Modifier.size(20.dp),
           )
-          Text(
+          SingleLineFitText(
             text = "Personal Records & Badges",
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            modifier = Modifier.weight(1f),
           )
         }
         StatusPill(
@@ -1263,15 +1302,13 @@ private fun MonthlyConsistencyHeatMap(weeks: List<List<HeatMapCell>>) {
     modifier = Modifier.fillMaxWidth().testTag("monthly_consistency_heatmap"),
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    Row(
+    Column(
       modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
+      verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-      Text(
+      SingleLineFitText(
         text = "12-Week Consistency Heat Map",
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
       )
       selectedCell?.let { cell ->
         StatusPill(
@@ -1279,7 +1316,7 @@ private fun MonthlyConsistencyHeatMap(weeks: List<List<HeatMapCell>>) {
           containerColor = MaterialTheme.colorScheme.primaryContainer,
           contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         )
-      } ?: Text(
+      } ?: SingleLineFitText(
         text = "Tap a square to inspect",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,

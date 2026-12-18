@@ -197,10 +197,11 @@ fun ContextTriggersScreen(
             )
           }
           Column(modifier = Modifier.weight(1f)) {
-            Text(
+            SingleLineFitText(
               text = "Context & NFC/QR Triggers",
-              style = MaterialTheme.typography.headlineMedium,
+              style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
               color = MaterialTheme.colorScheme.onBackground,
+              minFontSizeRatio = 0.65f,
             )
             Text(
               text = "Wi-Fi, Geofence, Bedtime Charging, NFC & QR automation.",

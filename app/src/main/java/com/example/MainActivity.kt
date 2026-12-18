@@ -1223,6 +1223,7 @@ fun VaultLockRoot(
                     onCreateAppListExtended = onCreateListExtendedNoAssign,
                     onVerifyAndUpdateAppListExtended = onVerifyUpdateListExtended,
                     onVerifyPartnerToken = viewModel::authorizePartnerToken,
+                    onVerifyAccountabilityPassword = viewModel::verifyAccountabilityPassword,
                     scrollResetToken = pageScrollResetTokens[page],
                   )
                 ROUTE_ALLOWLIST ->
@@ -2052,13 +2053,17 @@ private fun VaultLockNavigationBar(
 
 @Composable
 private fun NavSubScreenContainer(content: @Composable () -> Unit) {
-  Box(
-    modifier =
-      Modifier.fillMaxSize()
-        .background(MaterialTheme.colorScheme.background)
-        .windowInsetsPadding(WindowInsets.safeDrawing)
+  Surface(
+    color = MaterialTheme.colorScheme.background,
+    contentColor = MaterialTheme.colorScheme.onBackground,
+    modifier = Modifier.fillMaxSize(),
   ) {
-    content()
+    Box(
+      modifier =
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
+    ) {
+      content()
+    }
   }
 }
 

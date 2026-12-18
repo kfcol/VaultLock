@@ -667,7 +667,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
 
     viewModelScope.launch {
       val prefs = repo.getPreferences()
-      pendingStrictNoCancel = strictNoCancel && prefs.strictNoCancelFeatureEnabled
+      pendingStrictNoCancel = false
       val delaySeconds = prefs.preLockDelaySeconds.coerceIn(0, 60)
       if (delaySeconds <= 0) {
         activateLockNowImmediately(pendingStrictNoCancel)
@@ -704,9 +704,8 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     preLockCountdownJob?.cancel()
     preLockCountdownJob = null
     preLockCountdownFlow.value = null
-    val effectiveStrict = strictNoCancel || pendingStrictNoCancel
     pendingStrictNoCancel = false
-    viewModelScope.launch { activateLockNowImmediately(effectiveStrict) }
+    viewModelScope.launch { activateLockNowImmediately(false) }
   }
 
   fun clearLockLog() {
@@ -765,7 +764,7 @@ class VaultLockViewModel(application: Application) : AndroidViewModel(applicatio
     val resolvedList = repo.resolveLockNowList(prefs, appLists)
     val isBlocklist =
       resolvedList?.isBlocklistMode ?: (prefs.lockNowFilterMode == AppFilterMode.BLOCKLIST)
-    val isStrict = strictNoCancel && prefs.strictNoCancelFeatureEnabled
+    val isStrict = false
     pendingStrictNoCancel = false
     val maxMinutes =
       if (prefs.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES

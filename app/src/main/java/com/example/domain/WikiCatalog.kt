@@ -244,9 +244,9 @@ private fun coreWikiChapters(): List<WikiChapter> =
           ),
           WikiSection(
             id = "ql_active_controls",
-            heading = "Strict No-Cancel, Extending & Stopping Locks",
+            heading = "Extending & Stopping Locks",
             body =
-              "Toggle Strict No-Cancel on the Lock tab for an irreversible commitment session that cannot be cancelled early until its timer finishes. While unlocked, you can also extend active Lock Now timers (+15m / +30m / +1h — requiring your phone to be unlocked by default), add optional lock tags, or use Focus Presets (Deep Work, Study, Sleep, Social Detox).",
+              "While unlocked, you can extend active Lock Now timers (+15m / +30m / +1h — requiring your phone to be unlocked by default), add optional lock tags, or use Focus Presets (Deep Work, Study, Sleep, Social Detox).",
             links =
               listOf(
                 WikiActionLink("Extend & Strict Preferences", WikiDestination.Preferences("extend_active_lock")),

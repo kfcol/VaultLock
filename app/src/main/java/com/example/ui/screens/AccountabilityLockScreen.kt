@@ -25,17 +25,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Nfc
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.SupervisorAccount
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -212,6 +211,7 @@ fun AccountabilityLockScreen(
 
   var modifiedSettings by remember { mutableStateOf(false) }
   var highlightedId by remember { mutableStateOf<String?>(null) }
+  var selectedPartnerSlotIndex by remember { mutableStateOf<Int?>(null) }
 
   val listState = rememberLazyListState()
   val coroutineScope = rememberCoroutineScope()
@@ -222,12 +222,35 @@ fun AccountabilityLockScreen(
     }
   }
 
-  val handleBack = {
-    if (modifiedSettings) {
-      modifiedSettings = false
-      onNotifySettingsSaved()
+  val selectedSlotForDetail =
+    remember(selectedPartnerSlotIndex, slots, isStandardPartnerSession, activeSession, hasAccPassword, preferences) {
+      val idx = selectedPartnerSlotIndex ?: return@remember null
+      if (!hasAccPassword) return@remember null
+      if (isStandardPartnerSession && idx != activeSession?.slotIndex) return@remember null
+      slots.firstOrNull { it.slotIndex == idx }
+        ?: if (idx == 1) {
+          AccountabilityPasswordSlotSummary(
+            slotIndex = 1,
+            label = preferences.accountabilityPasswordPrimaryLabel,
+            isSet = hasAccPassword,
+            hasNfc = preferences.hasAccountabilityNfcTag,
+            hasQr = preferences.hasAccountabilityQrCode,
+          )
+        } else {
+          null
+        }
     }
-    onBack()
+
+  val handleBack = {
+    if (selectedSlotForDetail != null) {
+      selectedPartnerSlotIndex = null
+    } else {
+      if (modifiedSettings) {
+        modifiedSettings = false
+        onNotifySettingsSaved()
+      }
+      onBack()
+    }
   }
 
   BackHandler(onBack = handleBack)
@@ -305,761 +328,714 @@ fun AccountabilityLockScreen(
     }
   }
 
-  Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-    LazyColumn(
-      state = listState,
-      modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
-      contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      // 0. Top bar
-      item(key = "top_bar", contentType = "top_bar") {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          IconButton(
-            onClick = handleBack,
-            modifier = Modifier.testTag("accountability_back_button"),
-          ) {
-            Icon(
-              imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-              contentDescription = "Back to Advanced Settings",
-            )
-          }
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "Accountability Lock",
-              style = MaterialTheme.typography.headlineMedium,
-              color = MaterialTheme.colorScheme.onBackground,
-            )
-            Text(
-              text = "Admin & partner roles, per-partner NFC/QR keys & cooldowns.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          IconButton(
-            onClick = { showFeaturesHelpDialog = true },
-            modifier = Modifier.testTag("accountability_page_help_button"),
-          ) {
-            Icon(
-              imageVector = Icons.AutoMirrored.Filled.HelpOutline,
-              contentDescription = "How Accountability Lock works",
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          StatusPill(
-            text =
-              when {
-                isActive && isAppLockOn -> "APP"
-                isActive && isScheduleLockOn -> "SCHEDULE"
-                isActive -> "ARMED"
-                enabled -> "SETUP"
-                else -> "OFF"
-              },
-            containerColor =
-              when {
-                isActive -> MaterialTheme.colorScheme.errorContainer
-                enabled -> MaterialTheme.colorScheme.tertiaryContainer
-                else -> MaterialTheme.colorScheme.surfaceContainerHigh
-              },
-            contentColor =
-              when {
-                isActive -> MaterialTheme.colorScheme.onErrorContainer
-                enabled -> MaterialTheme.colorScheme.onTertiaryContainer
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-              },
-            dotColor =
-              when {
-                isActive -> MaterialTheme.colorScheme.error
-                enabled -> MaterialTheme.colorScheme.tertiary
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-              },
-          )
-        }
-      }
+  val detailSlot = selectedSlotForDetail
+  if (detailSlot != null) {
+    val isCurrentUserSlot = activeSession?.slotIndex == detailSlot.slotIndex
+    val canEditSlot =
+      if (detailSlot.isAdmin) isAdminSession
+      else (isAdminSession || isCurrentUserSlot) && (!detailSlot.disabledByAdmin || isAdminSession)
+    val canDeleteSlot =
+      if (detailSlot.isAdmin) isAdminSession
+      else isAdminSession || isCurrentUserSlot
+    val canToggleEnabled =
+      !detailSlot.isAdmin &&
+        (isAdminSession || (isCurrentUserSlot && !detailSlot.disabledByAdmin))
+    val canCreateOrReplaceCreds =
+      (!detailSlot.disabledByAdmin || isAdminSession) &&
+        (isAdminSession || isCurrentUserSlot)
+    val canDeleteCreds = isAdminSession || isCurrentUserSlot
 
-      // 1. Logged-In Partner Role Bubble
-      item(key = "role_bubble", contentType = "role_bubble") {
-        val bubbleContainer =
-          when {
-            !hasAccPassword -> MaterialTheme.colorScheme.surfaceContainerHigh
-            isStandardPartnerSession -> MaterialTheme.colorScheme.secondaryContainer
-            else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-          }
-        val bubbleBorder =
-          when {
-            !hasAccPassword -> MaterialTheme.colorScheme.outlineVariant
-            isStandardPartnerSession -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
-            else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-          }
-        val bubbleContent =
-          when {
-            !hasAccPassword -> MaterialTheme.colorScheme.onSurface
-            isStandardPartnerSession -> MaterialTheme.colorScheme.onSecondaryContainer
-            else -> MaterialTheme.colorScheme.onPrimaryContainer
-          }
-
-        Surface(
-          shape = RoundedCornerShape(18.dp),
-          color = bubbleContainer,
-          border = BorderStroke(1.dp, bubbleBorder),
-          modifier = Modifier.fillMaxWidth().testTag("accountability_logged_in_role_bubble"),
-        ) {
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+      LazyColumn(
+        modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        item(key = "detail_top_bar") {
           Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            Icon(
-              imageVector =
-                when {
-                  isStandardPartnerSession -> Icons.Filled.Person
-                  else -> Icons.Filled.SupervisorAccount
-                },
-              contentDescription = null,
-              tint = bubbleContent,
-              modifier = Modifier.size(26.dp),
-            )
-            Column(
-              modifier = Modifier.weight(1f),
-              verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                Text(
-                  text =
-                    when {
-                      !hasAccPassword -> "Admin Slot Ready"
-                      activeSession != null -> "Logged in as ${activeSession.label}"
-                      !isActive -> "Unlocked (Lock Inactive)"
-                      else -> "Logged in as ${preferences.accountabilityPasswordPrimaryLabel}"
-                    },
-                  style = MaterialTheme.typography.titleSmall,
-                  fontWeight = FontWeight.Bold,
-                  color = bubbleContent,
-                  modifier = Modifier.weight(1f, fill = false),
-                )
-                StatusPill(
-                  text =
-                    when {
-                      !hasAccPassword -> "ADMIN SETUP"
-                      isStandardPartnerSession -> "PARTNER #${activeSession?.slotIndex}"
-                      else -> "ADMIN"
-                    },
-                  containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                  contentColor = MaterialTheme.colorScheme.onSurface,
-                )
-              }
-              Text(
-                text =
-                  when {
-                    !hasAccPassword ->
-                      "The first partner password you create becomes the Admin Accountability Partner (Slot 1) with full governance access."
-                    isStandardPartnerSession ->
-                      "Standard Partner permissions: you can edit or delete your own slot, manage your own NFC/QR keys, and turn off schedules. Global settings and other partners are Admin-only."
-                    !isActive ->
-                      "Accountability Lock is currently turned off. Slot 1 (${preferences.accountabilityPasswordPrimaryLabel}) holds Admin authority when active."
-                    else ->
-                      "Full Admin permissions: change Accountability settings, add/pause/delete any partner, delete other partners' NFC/QR keys, and configure cooldowns."
-                  },
-                style = MaterialTheme.typography.bodySmall,
-                color = bubbleContent.copy(alpha = 0.9f),
-              )
-            }
-          }
-        }
-      }
-
-      // 2. Active Status & Master Toggle
-      item(key = "status_master", contentType = "status_master_card") {
-        val statusBorder =
-          when {
-            isActive -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
-            enabled -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
-            else -> MaterialTheme.colorScheme.outlineVariant
-          }
-        Surface(
-          shape = MaterialTheme.shapes.large,
-          color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(1.dp, statusBorder),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp).alpha(if (isAdminSession) 1f else 0.6f),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            SettingsToggleRow(
-              title = "Accountability Lock Active",
-              subtitle =
-                when {
-                  !isAdminSession ->
-                    "Admin only — only the Admin Accountability Partner can turn Accountability Lock off or change global controls."
-                  isActive && isAppLockOn ->
-                    "Full app lock is active. Opening Allagí and all of Advanced Settings require an Accountability Password or partner key."
-                  isActive && isScheduleLockOn ->
-                    "Per-schedule lock is active. Tagged schedules, linked lists, Device Setup, and bypassable settings require a partner password or key."
-                  isActive ->
-                    "Password saved. Pick App Accountability Lock or Schedule Accountability Lock below to enforce protection."
-                  enabled ->
-                    "Enabled — complete Step 1 below to create the Admin Accountability Password."
-                  else ->
-                    "Currently off. Turn on to activate Accountability Lock after acknowledging disclosures."
-                },
-              checked = enabled,
-              enabled = isAdminSession,
-              lockedByAccountability = !isAdminSession,
-              testTag = "accountability_page_master_switch",
-              onCheckedChange = { checked ->
-                if (checked) showEnableMasterWarning = true else showDisableMasterConfirm = true
-              },
-            )
-          }
-        }
-      }
-
-      // 3. Accountability Partners & Per-Partner NFC/QR Credentials
-      item(key = "password", contentType = "password_card") {
-        val isHighlighted = highlightedId == "password" || highlightedId == "partner_nfc_qr"
-        val primarySlot =
-          slots.firstOrNull { it.isAdmin }
-            ?: AccountabilityPasswordSlotSummary(
-              slotIndex = 1,
-              label = preferences.accountabilityPasswordPrimaryLabel,
-              isSet = hasAccPassword,
-              hasNfc = preferences.hasAccountabilityNfcTag,
-              hasQr = preferences.hasAccountabilityQrCode,
-            )
-        val visibleSlots =
-          when {
-            !hasAccPassword -> emptyList()
-            multiEnabled -> slots
-            else -> listOf(primarySlot)
-          }
-
-        Surface(
-          shape = MaterialTheme.shapes.large,
-          color =
-            if (hasAccPassword) MaterialTheme.colorScheme.surfaceContainer
-            else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
-          border =
-            BorderStroke(
-              if (isHighlighted) 2.dp else 1.dp,
-              when {
-                isHighlighted -> MaterialTheme.colorScheme.primary
-                hasAccPassword -> MaterialTheme.colorScheme.outlineVariant
-                else -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
-              },
-            ),
-          modifier = Modifier.fillMaxWidth().testTag("accountability_password_card"),
-        ) {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            IconButton(
+              onClick = { selectedPartnerSlotIndex = null },
+              modifier = Modifier.testTag("partner_detail_back_button"),
             ) {
               Icon(
-                imageVector = if (hasAccPassword) Icons.Filled.Lock else Icons.Filled.Warning,
-                contentDescription = null,
-                tint =
-                  if (hasAccPassword) MaterialTheme.colorScheme.primary
-                  else MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(22.dp),
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back to Accountability Lock",
+                tint = MaterialTheme.colorScheme.onBackground,
               )
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text =
-                    when {
-                      !hasAccPassword -> "Step 1: Set Admin Accountability Password"
-                      multiEnabled ->
-                        "Accountability Partners (${slots.size}/$MAX_ACCOUNTABILITY_PASSWORDS)"
-                      else -> "Admin Partner & Credentials"
-                    },
-                  style = MaterialTheme.typography.titleMedium,
-                  fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                  text =
-                    when {
-                      hasAccPassword && multiEnabled ->
-                        "Slot 1 is Admin. Each partner manages their own password, NFC chip, and QR key (creating/editing NFC & QR requires that partner's own password; Admin can pause or delete other partners' keys)."
-                      hasAccPassword && !enabled ->
-                        "Admin \"${preferences.accountabilityPasswordPrimaryLabel}\" is saved while Accountability Lock is off."
-                      hasAccPassword ->
-                        "Manage the Admin partner password and bind its personal NFC chip or QR key below."
-                      !enabled ->
-                        "Create the first partner password (Admin) now even while Accountability Lock is off."
-                      else ->
-                        "Lock modes and cooldowns below stay locked until you create the Admin Accountability Password."
-                    },
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
             }
-
-            if (hasAccPassword) {
-              Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                visibleSlots.forEach { slot ->
-                  val isCurrentUserSlot = activeSession?.slotIndex == slot.slotIndex
-                  val canEditSlot =
-                    if (slot.isAdmin) isAdminSession
-                    else (isAdminSession || isCurrentUserSlot) && (!slot.disabledByAdmin || isAdminSession)
-                  val canDeleteSlot =
-                    if (slot.isAdmin) isAdminSession
-                    else isAdminSession || isCurrentUserSlot
-                  val canToggleEnabled =
-                    !slot.isAdmin &&
-                      (isAdminSession || (isCurrentUserSlot && !slot.disabledByAdmin))
-                  val canCreateOrReplaceCreds =
-                    (!slot.disabledByAdmin || isAdminSession) &&
-                      (isAdminSession || isCurrentUserSlot)
-                  val canDeleteCreds = isAdminSession || isCurrentUserSlot
-
-                  PartnerSlotCredentialCard(
-                    slot = slot,
-                    isCurrentUserSlot = isCurrentUserSlot,
-                    isAdminSession = isAdminSession,
-                    canEditSlot = canEditSlot,
-                    canDeleteSlot = canDeleteSlot,
-                    canToggleEnabled = canToggleEnabled,
-                    canCreateOrReplaceCreds = canCreateOrReplaceCreds,
-                    canDeleteCreds = canDeleteCreds,
-                    hasNfcHardware = hasNfcHardware,
-                    isNfcEnabled = isNfcEnabled,
-                    onEdit = {
-                      configureError = null
-                      isAddingSlotDialog = false
-                      editingSlot = slot
-                      showConfigurePasswordDialog = true
-                    },
-                    onDelete = {
-                      if (slot.isAdmin) {
-                        adminRemoveError = null
-                        verifiedAdminPasswordForRemoval = null
-                        showAdminVerifyForRemoval = true
-                      } else {
-                        removeError = null
-                        removingStandardSlot = slot
-                      }
-                    },
-                    onToggleEnabled = { nextEnabled ->
-                      onSetSlotEnabled(slot.slotIndex, nextEnabled, null) { err ->
-                        if (err == null) {
-                          modifiedSettings = true
-                        }
-                      }
-                    },
-                    onBindOrReplaceNfc = { startNfcBindForSlot(slot) },
-                    onDeleteNfc = {
-                      credentialAuthError = null
-                      pendingCredentialAuth =
-                        PendingPartnerCredentialAuth(
-                          slot = slot,
-                          kind = PartnerCredentialKind.NFC_DELETE,
-                        )
-                    },
-                    onGenerateOrRotateQr = { startQrGenerateForSlot(slot) },
-                    onDeleteQr = {
-                      credentialAuthError = null
-                      pendingCredentialAuth =
-                        PendingPartnerCredentialAuth(
-                          slot = slot,
-                          kind = PartnerCredentialKind.QR_DELETE,
-                        )
-                    },
-                  )
-                }
-
-                if (multiEnabled && slots.size < MAX_ACCOUNTABILITY_PASSWORDS) {
-                  OutlinedButton(
-                    onClick = {
-                      configureError = null
-                      editingSlot = null
-                      isAddingSlotDialog = true
-                      showConfigurePasswordDialog = true
-                    },
-                    enabled = isAdminSession,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier =
-                      Modifier.fillMaxWidth().testTag("add_accountability_password_button"),
-                  ) {
-                    Icon(
-                      imageVector = Icons.Filled.GroupAdd,
-                      contentDescription = null,
-                      modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.size(8.dp))
-                    SingleLineFitText(
-                      text =
-                        if (isAdminSession) {
-                          "Add Partner (${slots.size}/$MAX_ACCOUNTABILITY_PASSWORDS)"
-                        } else {
-                          "Add Partner (Admin Only)"
-                        }
-                    )
-                  }
-                }
-              }
-            } else {
-              Button(
-                onClick = {
-                  configureError = null
-                  isAddingSlotDialog = false
-                  editingSlot = null
-                  showConfigurePasswordDialog = true
-                },
-                colors =
-                  ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                  ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().testTag("set_accountability_password_button"),
-              ) {
-                Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.size(8.dp))
-                SingleLineFitText(text = "Set Admin Accountability Password")
-              }
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-
-            SettingsToggleRow(
-              title = "Multiple Accountability Partners (Up to 5)",
-              subtitle =
-                when {
-                  !isAdminSession ->
-                    "Admin only — only the Admin partner can turn Multi-Partner mode on or off."
-                  multiEnabled ->
-                    "On — up to $MAX_ACCOUNTABILITY_PASSWORDS distinct partner passwords, each with their own NFC chip and QR key."
-                  else ->
-                    "Off by default. Turn on to allow up to $MAX_ACCOUNTABILITY_PASSWORDS accountability partners."
-                },
-              checked = multiEnabled,
-              enabled = isAdminSession,
-              lockedByAccountability = !isAdminSession,
-              testTag = "multi_accountability_passwords_switch",
-              onCheckedChange = { checked ->
-                if (checked) {
-                  modifiedSettings = true
-                  onSetMultiAccountabilityPasswordsEnabled(true, null) {}
-                } else if (isActive && slots.size > 1) {
-                  disableMultiError = null
-                  showVerifyDisableMultiDialog = true
-                } else {
-                  modifiedSettings = true
-                  onSetMultiAccountabilityPasswordsEnabled(false, null) {}
-                }
-              },
+            SingleLineFitText(
+              text = detailSlot.label,
+              style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+              color = MaterialTheme.colorScheme.onBackground,
+              modifier = Modifier.weight(1f),
+            )
+            StatusPill(
+              text = if (detailSlot.isAdmin) "ADMIN" else "#${detailSlot.slotIndex}",
+              containerColor =
+                if (detailSlot.isAdmin) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.secondaryContainer,
+              contentColor =
+                if (detailSlot.isAdmin) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSecondaryContainer,
             )
           }
         }
+        item(key = "detail_card") {
+          PartnerSlotCredentialCard(
+            slot = detailSlot,
+            isCurrentUserSlot = isCurrentUserSlot,
+            isAdminSession = isAdminSession,
+            canEditSlot = canEditSlot,
+            canDeleteSlot = canDeleteSlot,
+            canToggleEnabled = canToggleEnabled,
+            canCreateOrReplaceCreds = canCreateOrReplaceCreds,
+            canDeleteCreds = canDeleteCreds,
+            hasNfcHardware = hasNfcHardware,
+            isNfcEnabled = isNfcEnabled,
+            onEdit = {
+              configureError = null
+              isAddingSlotDialog = false
+              editingSlot = detailSlot
+              showConfigurePasswordDialog = true
+            },
+            onDelete = {
+              if (detailSlot.isAdmin) {
+                adminRemoveError = null
+                verifiedAdminPasswordForRemoval = null
+                showAdminVerifyForRemoval = true
+              } else {
+                removeError = null
+                removingStandardSlot = detailSlot
+              }
+            },
+            onToggleEnabled = { nextEnabled ->
+              onSetSlotEnabled(detailSlot.slotIndex, nextEnabled, null) { err ->
+                if (err == null) {
+                  modifiedSettings = true
+                }
+              }
+            },
+            onBindOrReplaceNfc = { startNfcBindForSlot(detailSlot) },
+            onDeleteNfc = {
+              credentialAuthError = null
+              pendingCredentialAuth =
+                PendingPartnerCredentialAuth(
+                  slot = detailSlot,
+                  kind = PartnerCredentialKind.NFC_DELETE,
+                )
+            },
+            onGenerateOrRotateQr = { startQrGenerateForSlot(detailSlot) },
+            onDeleteQr = {
+              credentialAuthError = null
+              pendingCredentialAuth =
+                PendingPartnerCredentialAuth(
+                  slot = detailSlot,
+                  kind = PartnerCredentialKind.QR_DELETE,
+                )
+            },
+          )
+        }
+        item(key = "detail_bottom_spacer") { Spacer(Modifier.height(36.dp)) }
       }
-
-      // 4. Lock Modes (Mutually Exclusive — Admin Only)
-      item(key = "modes", contentType = "modes_card") {
-        val isModesHighlighted = highlightedId == "app_lock" || highlightedId == "schedule_lock"
-        Surface(
-          shape = MaterialTheme.shapes.large,
-          color = MaterialTheme.colorScheme.surfaceContainer,
-          border =
-            BorderStroke(
-              if (isModesHighlighted) 2.dp else 1.dp,
-              if (isModesHighlighted) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outlineVariant,
-            ),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier =
-              Modifier.fillMaxWidth()
-                .padding(16.dp)
-                .alpha(if (adminSubControlsEnabled) 1f else 0.55f),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
+    }
+  } else {
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+      LazyColumn(
+        state = listState,
+        modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        // 0. Top bar + compact user pill
+        item(key = "top_bar", contentType = "top_bar") {
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
               modifier = Modifier.fillMaxWidth(),
               verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              IconButton(
+                onClick = handleBack,
+                modifier = Modifier.testTag("accountability_back_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                  contentDescription = "Back",
+                  tint = MaterialTheme.colorScheme.onBackground,
+                )
+              }
+              SingleLineFitText(
+                text = "Accountability Lock",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.weight(1f),
+              )
+              IconButton(
+                onClick = { showFeaturesHelpDialog = true },
+                modifier = Modifier.testTag("accountability_page_help_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                  contentDescription = "Help",
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              StatusPill(
+                text =
+                  when {
+                    isActive && isAppLockOn -> "APP"
+                    isActive && isScheduleLockOn -> "SCHEDULE"
+                    isActive -> "ARMED"
+                    enabled -> "SETUP"
+                    else -> "OFF"
+                  },
+                containerColor =
+                  when {
+                    isActive -> MaterialTheme.colorScheme.errorContainer
+                    enabled -> MaterialTheme.colorScheme.tertiaryContainer
+                    else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                  },
+                contentColor =
+                  when {
+                    isActive -> MaterialTheme.colorScheme.onErrorContainer
+                    enabled -> MaterialTheme.colorScheme.onTertiaryContainer
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                  },
+                dotColor =
+                  when {
+                    isActive -> MaterialTheme.colorScheme.error
+                    enabled -> MaterialTheme.colorScheme.tertiary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                  },
+              )
+            }
+
+            // Tiny compact user pill (same size as status pills)
+            if (hasAccPassword) {
+              val userName =
+                activeSession?.label?.takeIf { it.isNotBlank() }
+                  ?: preferences.accountabilityPasswordPrimaryLabel
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                StatusPill(
+                  text = userName,
+                  containerColor =
+                    if (isStandardPartnerSession) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.primaryContainer,
+                  contentColor =
+                    if (isStandardPartnerSession) MaterialTheme.colorScheme.onSecondaryContainer
+                    else MaterialTheme.colorScheme.onPrimaryContainer,
+                  dotColor =
+                    if (isStandardPartnerSession) MaterialTheme.colorScheme.secondary
+                    else MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.testTag("accountability_logged_in_role_bubble"),
+                )
+              }
+            }
+          }
+        }
+
+        // 1. Active Status & Master Toggle
+        item(key = "status_master", contentType = "status_master_card") {
+          val statusBorder =
+            when {
+              isActive -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+              enabled -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+              else -> MaterialTheme.colorScheme.outlineVariant
+            }
+          Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, statusBorder),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier =
+                Modifier.fillMaxWidth().padding(14.dp).alpha(if (isAdminSession) 1f else 0.6f),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              SettingsToggleRow(
+                title = "Accountability Lock",
+                subtitle =
+                  when {
+                    !isAdminSession -> "Admin only."
+                    isActive && isAppLockOn -> "Full app locked."
+                    isActive && isScheduleLockOn -> "Tagged schedules locked."
+                    isActive -> "Pick a lock mode below."
+                    enabled -> "Set Admin password below."
+                    else -> "Off."
+                  },
+                checked = enabled,
+                enabled = isAdminSession,
+                lockedByAccountability = !isAdminSession,
+                testTag = "accountability_page_master_switch",
+                onCheckedChange = { checked ->
+                  if (checked) showEnableMasterWarning = true else showDisableMasterConfirm = true
+                },
+              )
+            }
+          }
+        }
+
+        // 2. Accountability Partners (simple name list -> tap for detail)
+        item(key = "password", contentType = "password_card") {
+          val isHighlighted = highlightedId == "password" || highlightedId == "partner_nfc_qr"
+          val primarySlot =
+            slots.firstOrNull { it.isAdmin }
+              ?: AccountabilityPasswordSlotSummary(
+                slotIndex = 1,
+                label = preferences.accountabilityPasswordPrimaryLabel,
+                isSet = hasAccPassword,
+                hasNfc = preferences.hasAccountabilityNfcTag,
+                hasQr = preferences.hasAccountabilityQrCode,
+              )
+          val visibleSlots =
+            when {
+              !hasAccPassword -> emptyList()
+              isStandardPartnerSession -> {
+                slots.filter { it.slotIndex == activeSession?.slotIndex }
+              }
+              multiEnabled -> slots
+              else -> listOf(primarySlot)
+            }
+
+          Surface(
+            shape = MaterialTheme.shapes.large,
+            color =
+              if (hasAccPassword) MaterialTheme.colorScheme.surfaceContainer
+              else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+            border =
+              BorderStroke(
+                if (isHighlighted) 2.dp else 1.dp,
+                when {
+                  isHighlighted -> MaterialTheme.colorScheme.primary
+                  hasAccPassword -> MaterialTheme.colorScheme.outlineVariant
+                  else -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+                },
+              ),
+            modifier = Modifier.fillMaxWidth().testTag("accountability_password_card"),
+          ) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(14.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
               Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
                 Icon(
-                  imageVector = Icons.Filled.Shield,
+                  imageVector = if (hasAccPassword) Icons.Filled.Lock else Icons.Filled.Warning,
+                  contentDescription = null,
+                  tint =
+                    if (hasAccPassword) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.error,
+                  modifier = Modifier.size(20.dp),
+                )
+                Text(
+                  text =
+                    when {
+                      !hasAccPassword -> "Set Admin Password"
+                      isStandardPartnerSession -> "Your Partner Profile"
+                      multiEnabled -> "Partners (${slots.size}/$MAX_ACCOUNTABILITY_PASSWORDS)"
+                      else -> "Admin Partner"
+                    },
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  modifier = Modifier.weight(1f),
+                )
+              }
+
+              if (hasAccPassword) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                  visibleSlots.forEach { slot ->
+                    Surface(
+                      onClick = { selectedPartnerSlotIndex = slot.slotIndex },
+                      shape = RoundedCornerShape(12.dp),
+                      color = MaterialTheme.colorScheme.surfaceContainerLow,
+                      border =
+                        BorderStroke(
+                          1.dp,
+                          if (activeSession?.slotIndex == slot.slotIndex) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                          } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                          },
+                        ),
+                      modifier = Modifier.fillMaxWidth().testTag("acc_slot_card_${slot.slotIndex}"),
+                    ) {
+                      Row(
+                        modifier =
+                          Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      ) {
+                        Text(
+                          text = slot.label,
+                          style = MaterialTheme.typography.bodyLarge,
+                          fontWeight = FontWeight.SemiBold,
+                          color = MaterialTheme.colorScheme.onSurface,
+                          modifier = Modifier.weight(1f),
+                        )
+                        if (slot.isAdmin) {
+                          StatusPill(
+                            text = "ADMIN",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                          )
+                        } else if (!slot.enabled) {
+                          StatusPill(
+                            text = "PAUSED",
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                          )
+                        }
+                        Icon(
+                          imageVector = Icons.Filled.ChevronRight,
+                          contentDescription = "Open ${slot.label}",
+                          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                          modifier = Modifier.size(20.dp),
+                        )
+                      }
+                    }
+                  }
+
+                  if (isAdminSession && multiEnabled && slots.size < MAX_ACCOUNTABILITY_PASSWORDS) {
+                    OutlinedButton(
+                      onClick = {
+                        configureError = null
+                        editingSlot = null
+                        isAddingSlotDialog = true
+                        showConfigurePasswordDialog = true
+                      },
+                      shape = RoundedCornerShape(12.dp),
+                      modifier =
+                        Modifier.fillMaxWidth().testTag("add_accountability_password_button"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Filled.GroupAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                      )
+                      Spacer(Modifier.size(8.dp))
+                      SingleLineFitText(
+                        text = "Add Partner (${slots.size}/$MAX_ACCOUNTABILITY_PASSWORDS)"
+                      )
+                    }
+                  }
+                }
+              } else {
+                Button(
+                  onClick = {
+                    configureError = null
+                    isAddingSlotDialog = false
+                    editingSlot = null
+                    showConfigurePasswordDialog = true
+                  },
+                  colors =
+                    ButtonDefaults.buttonColors(
+                      containerColor = MaterialTheme.colorScheme.error,
+                      contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                  shape = RoundedCornerShape(12.dp),
+                  modifier =
+                    Modifier.fillMaxWidth().testTag("set_accountability_password_button"),
+                ) {
+                  Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(Modifier.size(8.dp))
+                  SingleLineFitText(text = "Set Admin Password")
+                }
+              }
+
+              if (isAdminSession) {
+                HorizontalDivider(
+                  color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                )
+
+                SettingsToggleRow(
+                  title = "Multiple Partners (Up to $MAX_ACCOUNTABILITY_PASSWORDS)",
+                  subtitle = if (multiEnabled) "Each has their own NFC/QR keys." else "Single admin partner.",
+                  checked = multiEnabled,
+                  enabled = true,
+                  lockedByAccountability = false,
+                  testTag = "multi_accountability_passwords_switch",
+                  onCheckedChange = { checked ->
+                    if (checked) {
+                      modifiedSettings = true
+                      onSetMultiAccountabilityPasswordsEnabled(true, null) {}
+                    } else if (isActive && slots.size > 1) {
+                      disableMultiError = null
+                      showVerifyDisableMultiDialog = true
+                    } else {
+                      modifiedSettings = true
+                      onSetMultiAccountabilityPasswordsEnabled(false, null) {}
+                    }
+                  },
+                )
+              }
+            }
+          }
+        }
+
+        // 3. Lock Modes (Mutually Exclusive — Admin Only)
+        item(key = "modes", contentType = "modes_card") {
+          val isModesHighlighted = highlightedId == "app_lock" || highlightedId == "schedule_lock"
+          Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border =
+              BorderStroke(
+                if (isModesHighlighted) 2.dp else 1.dp,
+                if (isModesHighlighted) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outlineVariant,
+              ),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .padding(14.dp)
+                  .alpha(if (adminSubControlsEnabled) 1f else 0.55f),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.Shield,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Text(
+                    text = "Lock Mode",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                  )
+                }
+                if (isStandardPartnerSession) {
+                  StatusPill(
+                    text = "ADMIN",
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+
+              // Mode 1: App Accountability Lock
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border =
+                  BorderStroke(
+                    1.dp,
+                    when {
+                      highlightedId == "app_lock" -> MaterialTheme.colorScheme.primary
+                      isAppLockOn && adminSubControlsEnabled ->
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                      else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    },
+                  ),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Column(
+                  modifier = Modifier.fillMaxWidth().padding(12.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  SettingsToggleRow(
+                    title = "App Lock",
+                    subtitle = "Locks the whole app & Advanced Settings.",
+                    checked = isAppLockOn,
+                    enabled = adminSubControlsEnabled,
+                    lockedByAccountability = isStandardPartnerSession,
+                    testTag = "app_accountability_lock_switch",
+                    onCheckedChange = { checked ->
+                      if (checked) {
+                        showEnableAppLockWarning = true
+                      } else {
+                        modifiedSettings = true
+                        onSetAppAccountabilityLockEnabled(false)
+                      }
+                    },
+                  )
+
+                  Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                  ) {
+                    Row(
+                      modifier =
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                          text = "Pause regular password",
+                          style = MaterialTheme.typography.titleSmall,
+                        )
+                      }
+                      Switch(
+                        checked = preferences.pauseDeactivationPasswordForAppLock,
+                        enabled = adminSubControlsEnabled,
+                        onCheckedChange = { checked ->
+                          modifiedSettings = true
+                          onSetPauseDeactivationPasswordForAppLock(checked)
+                        },
+                        modifier = Modifier.testTag("pause_deactivation_for_app_lock_switch"),
+                      )
+                    }
+                  }
+                }
+              }
+
+              // Mode 2: Schedule Accountability Lock
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border =
+                  BorderStroke(
+                    1.dp,
+                    when {
+                      highlightedId == "schedule_lock" -> MaterialTheme.colorScheme.primary
+                      isScheduleLockOn && adminSubControlsEnabled ->
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                      else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    },
+                  ),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Column(
+                  modifier = Modifier.fillMaxWidth().padding(12.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  SettingsToggleRow(
+                    title = "Schedule Lock",
+                    subtitle = "Protects tagged schedules & linked lists.",
+                    checked = isScheduleLockOn,
+                    enabled = adminSubControlsEnabled,
+                    lockedByAccountability = isStandardPartnerSession,
+                    testTag = "schedule_accountability_lock_switch",
+                    onCheckedChange = { checked ->
+                      if (checked) {
+                        showEnableScheduleLockWarning = true
+                      } else {
+                        modifiedSettings = true
+                        onSetScheduleAccountabilityLockEnabled(false)
+                      }
+                    },
+                  )
+
+                  Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                  ) {
+                    Row(
+                      modifier =
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                          text = "Block regular password on schedules",
+                          style = MaterialTheme.typography.titleSmall,
+                        )
+                      }
+                      Switch(
+                        checked = preferences.blockDeactivationPasswordForSchedules,
+                        enabled = adminSubControlsEnabled,
+                        onCheckedChange = { checked ->
+                          modifiedSettings = true
+                          onSetBlockDeactivationPasswordForSchedules(checked)
+                        },
+                        modifier = Modifier.testTag("block_deactivation_for_schedules_switch"),
+                      )
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // 4. Customizable Wrong-Attempt Cooldown (Admin Only)
+        item(key = "cooldown", contentType = "cooldown_card") {
+          AccountabilityCooldownCard(
+            config = preferences.accountabilityCooldownConfig,
+            controlsEnabled = adminSubControlsEnabled,
+            isHighlighted = highlightedId == "cooldown",
+            onUpdateConfig = { updated ->
+              modifiedSettings = true
+              onSetAccountabilityCooldownConfig(updated)
+            },
+          )
+        }
+
+        // 5. Compact disclosures footer
+        item(key = "disclosures", contentType = "disclosures_card") {
+          Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(14.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Info,
                   contentDescription = null,
                   tint = MaterialTheme.colorScheme.primary,
                   modifier = Modifier.size(18.dp),
                 )
                 Text(
-                  text = "Lock Mode (Choose One)",
-                  style = MaterialTheme.typography.titleSmall,
-                  color = MaterialTheme.colorScheme.primary,
+                  text = "No recovery codes. Excluded from backups.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.weight(1f),
                 )
               }
-              if (isStandardPartnerSession) {
-                StatusPill(
-                  text = "ADMIN ONLY",
-                  containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                  contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-            }
-
-            Text(
-              text =
-                if (isStandardPartnerSession) {
-                  "Only the Admin Accountability Partner can switch lock modes or pause rules."
-                } else {
-                  "App Accountability Lock and Schedule Accountability Lock are mutually exclusive — turning one on automatically switches the other off."
-                },
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            // Mode 1: App Accountability Lock
-            Surface(
-              shape = RoundedCornerShape(12.dp),
-              color = MaterialTheme.colorScheme.surfaceContainerLow,
-              border =
-                BorderStroke(
-                  1.dp,
-                  when {
-                    highlightedId == "app_lock" -> MaterialTheme.colorScheme.primary
-                    isAppLockOn && adminSubControlsEnabled ->
-                      MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
-                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                  },
-                ),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Column(
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+              OutlinedButton(
+                onClick = { showDisclosuresDialog = true },
+                shape = RoundedCornerShape(10.dp),
+                modifier =
+                  Modifier.fillMaxWidth().testTag("review_accountability_disclosures_button"),
               ) {
-                SettingsToggleRow(
-                  title = "App Accountability Lock",
-                  subtitle =
-                    "Locks the entire Allagí app whenever opened and places a full password bar over all of Advanced Settings and Device Setup.",
-                  checked = isAppLockOn,
-                  enabled = adminSubControlsEnabled,
-                  lockedByAccountability = isStandardPartnerSession,
-                  testTag = "app_accountability_lock_switch",
-                  onCheckedChange = { checked ->
-                    if (checked) {
-                      showEnableAppLockWarning = true
-                    } else {
-                      modifiedSettings = true
-                      onSetAppAccountabilityLockEnabled(false)
-                    }
-                  },
-                )
-
-                Surface(
-                  shape = RoundedCornerShape(10.dp),
-                  color = MaterialTheme.colorScheme.surfaceContainer,
-                  modifier = Modifier.fillMaxWidth(),
-                ) {
-                  Row(
-                    modifier =
-                      Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                      Text(
-                        text = "Pause Deactivation Password",
-                        style = MaterialTheme.typography.titleSmall,
-                      )
-                      Text(
-                        text =
-                          "On by default. While App Accountability Lock is active, your regular Deactivation Password is temporarily paused (not erased).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                      )
-                    }
-                    Switch(
-                      checked = preferences.pauseDeactivationPasswordForAppLock,
-                      enabled = adminSubControlsEnabled,
-                      onCheckedChange = { checked ->
-                        modifiedSettings = true
-                        onSetPauseDeactivationPasswordForAppLock(checked)
-                      },
-                      modifier = Modifier.testTag("pause_deactivation_for_app_lock_switch"),
-                    )
-                  }
-                }
-              }
-            }
-
-            // Mode 2: Schedule Accountability Lock
-            Surface(
-              shape = RoundedCornerShape(12.dp),
-              color = MaterialTheme.colorScheme.surfaceContainerLow,
-              border =
-                BorderStroke(
-                  1.dp,
-                  when {
-                    highlightedId == "schedule_lock" -> MaterialTheme.colorScheme.primary
-                    isScheduleLockOn && adminSubControlsEnabled ->
-                      MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
-                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                  },
-                ),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Column(
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-              ) {
-                SettingsToggleRow(
-                  title = "Schedule Accountability Lock",
-                  subtitle =
-                    "Adds a per-schedule Accountability Lock switch. Keeps Advanced Settings open for safe options while requiring a partner password or key for tagged schedules and bypassable toggles.",
-                  checked = isScheduleLockOn,
-                  enabled = adminSubControlsEnabled,
-                  lockedByAccountability = isStandardPartnerSession,
-                  testTag = "schedule_accountability_lock_switch",
-                  onCheckedChange = { checked ->
-                    if (checked) {
-                      showEnableScheduleLockWarning = true
-                    } else {
-                      modifiedSettings = true
-                      onSetScheduleAccountabilityLockEnabled(false)
-                    }
-                  },
-                )
-
-                Surface(
-                  shape = RoundedCornerShape(10.dp),
-                  color = MaterialTheme.colorScheme.surfaceContainer,
-                  modifier = Modifier.fillMaxWidth(),
-                ) {
-                  Row(
-                    modifier =
-                      Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                      Text(
-                        text = "Block Deactivation Password on protected schedules",
-                        style = MaterialTheme.typography.titleSmall,
-                      )
-                      Text(
-                        text =
-                          "On by default. While a protected schedule is running, your regular Deactivation Password will not stop it.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                      )
-                    }
-                    Switch(
-                      checked = preferences.blockDeactivationPasswordForSchedules,
-                      enabled = adminSubControlsEnabled,
-                      onCheckedChange = { checked ->
-                        modifiedSettings = true
-                        onSetBlockDeactivationPasswordForSchedules(checked)
-                      },
-                      modifier = Modifier.testTag("block_deactivation_for_schedules_switch"),
-                    )
-                  }
-                }
+                SingleLineFitText(text = "View Disclosures")
               }
             }
           }
         }
+
+        item(key = "bottom_spacer", contentType = "bottom_spacer") { Spacer(Modifier.height(48.dp)) }
       }
 
-      // 5. Customizable Wrong-Attempt Cooldown (Admin Only)
-      item(key = "cooldown", contentType = "cooldown_card") {
-        AccountabilityCooldownCard(
-          config = preferences.accountabilityCooldownConfig,
-          controlsEnabled = adminSubControlsEnabled,
-          isHighlighted = highlightedId == "cooldown",
-          onUpdateConfig = { updated ->
-            modifiedSettings = true
-            onSetAccountabilityCooldownConfig(updated)
-          },
-        )
-      }
-
-      // 6. Backup rules & Disclosures
-      item(key = "disclosures", contentType = "disclosures_card") {
-        Surface(
-          shape = MaterialTheme.shapes.large,
-          color = MaterialTheme.colorScheme.surfaceContainer,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Filled.Info,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp),
-              )
-              Text(
-                text = "Partner Trust Policy & Disclosures",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-              )
-            }
-            Surface(
-              shape = RoundedCornerShape(10.dp),
-              color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Text(
-                text =
-                  "No Offline Recovery Codes: Do not enable Accountability Mode unless you can reliably reach your accountability partner and trust them to hold your password, NFC chip, or QR key. There is intentionally no master reset or emergency bypass code.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(10.dp),
-              )
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-            Text(
-              text =
-                "Exported JSON backups never include your Accountability Password, partner NFC/QR hashes, or accountability settings. Importing a backup requires an Accountability Password or partner key while active.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            OutlinedButton(
-              onClick = { showDisclosuresDialog = true },
-              shape = RoundedCornerShape(12.dp),
-              modifier = Modifier.fillMaxWidth().testTag("review_accountability_disclosures_button"),
-            ) {
-              SingleLineFitText(text = "Review Full Disclosures")
-            }
-          }
-        }
-      }
-
-      item(key = "bottom_spacer", contentType = "bottom_spacer") { Spacer(Modifier.height(52.dp)) }
+      BackToTopButton(
+        visible = showBackToTop,
+        onClick = { coroutineScope.launch { listState.animateScrollToItem(0) } },
+        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
+      )
     }
-
-    BackToTopButton(
-      visible = showBackToTop,
-      onClick = { coroutineScope.launch { listState.animateScrollToItem(0) } },
-      modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
-    )
   }
 
   // --- Dialogs ---
@@ -1779,19 +1755,9 @@ private fun PartnerSlotCredentialCard(
           }
           if (!slot.enabled) {
             Text(
-              text =
-                if (slot.disabledByAdmin) "Disabled by Admin — only Admin can re-enable"
-                else "Paused — password, NFC, and QR won't unlock locks",
+              text = if (slot.disabledByAdmin) "Disabled by Admin" else "Paused",
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.error,
-            )
-          } else {
-            Text(
-              text =
-                if (slot.isAdmin) "Full Admin • Editing or removing requires Admin password."
-                else "Editing or binding NFC/QR requires ${slot.label}'s own password.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
         }
@@ -1835,23 +1801,11 @@ private fun PartnerSlotCredentialCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-              Text(
-                text = if (slot.enabled) "Partner Password Enabled" else "Partner Password Paused",
-                style = MaterialTheme.typography.labelLarge,
-              )
-              Text(
-                text =
-                  when {
-                    slot.disabledByAdmin && !isAdminSession ->
-                      "Locked by Admin — only Admin can re-enable."
-                    !canToggleEnabled -> "Locked — only this partner or Admin can pause."
-                    else -> "Pause temporarily without deleting this partner."
-                  },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
+            Text(
+              text = if (slot.enabled) "Enabled" else "Paused",
+              style = MaterialTheme.typography.labelLarge,
+              modifier = Modifier.weight(1f).padding(end = 8.dp),
+            )
             Switch(
               checked = slot.enabled,
               enabled = canToggleEnabled,

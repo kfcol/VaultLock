@@ -187,7 +187,7 @@ internal fun securityAndReferenceWikiChapters(): List<WikiChapter> =
             id = "ar_preferences",
             heading = "Preferences (Everyday Convenience Settings)",
             body =
-              "Settings are split cleanly into Preferences (presets, time format, Strict No-Cancel, Extend Active Lock, app-open biometrics, haptics/chimes, new-install quarantine, and rolling Lock Event Log cap), Cosmetics, and Advanced Settings.",
+              "Settings are split cleanly into Preferences (presets, time format, Extend Active Lock, app-open biometrics, haptics/chimes, new-install quarantine, and rolling Lock Event Log cap), Cosmetics, and Advanced Settings.",
             links =
               listOf(
                 WikiActionLink("Open Preferences", WikiDestination.Preferences()),

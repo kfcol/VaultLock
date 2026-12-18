@@ -142,9 +142,8 @@ fun AccountabilityCooldownCard(
       }
 
       SettingsToggleRow(
-        title = "Enable repeating cooldown delays",
-        subtitle =
-          "Slows down rapid wrong password guesses and saves progress across app restarts. Once your longest delay is reached, it repeats instead of growing forever.",
+        title = "Repeating cooldowns",
+        subtitle = "Delays repeated wrong guesses (up to 24h cap).",
         checked = safe.enabled,
         enabled = controlsEnabled,
         testTag = "toggle_accountability_cooldown",
@@ -175,14 +174,9 @@ fun AccountabilityCooldownCard(
           // Free attempts before delay starts
           Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-              text = "Free attempts before delay starts",
+              text = "Free attempts",
               style = MaterialTheme.typography.titleSmall,
               fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-              text = "Allows simple typos with no wait time before Tier 1 delay kicks in.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             FlowRow(
               horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -210,7 +204,7 @@ fun AccountabilityCooldownCard(
           // Escalation Presets + Custom
           Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-              text = "Delay progression preset",
+              text = "Delay preset",
               style = MaterialTheme.typography.titleSmall,
               fontWeight = FontWeight.SemiBold,
             )
@@ -283,7 +277,7 @@ fun AccountabilityCooldownCard(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
               ) {
                 Text(
-                  text = "Type a delay for each tier (1s up to 24h max). Lower tiers stay ≤ higher tiers automatically.",
+                  text = "1s – 24h per tier.",
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -394,8 +388,7 @@ fun AccountabilityCooldownCard(
             if (safe.enabled) {
               val capLabel = AccountabilityCooldownConfig.formatCooldownDuration(safe.maxSeconds)
               Text(
-                text =
-                  "Safety cap active: delays stop escalating at $capLabel and simply repeat (hard ceiling: 24h). Entering the correct password resets the counter to 0 immediately.",
+                text = "Repeats at $capLabel max. Correct password resets.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )

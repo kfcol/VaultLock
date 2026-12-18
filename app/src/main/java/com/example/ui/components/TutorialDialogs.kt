@@ -105,10 +105,10 @@ private val TUTORIAL_STEPS =
     TutorialStep(
       icon = Icons.Filled.Lock,
       title = "Quick Lock, Presets & Widgets",
-      summary = "Start instant focus locks with Focus Presets, Strict No-Cancel & 5 widgets.",
+      summary = "Start instant focus locks with Focus Presets & 5 widgets.",
       points =
         listOf(
-          TutorialPoint("Strict No-Cancel & Extend", "Enable Strict No-Cancel for unbreakable commitment locks, or extend normal sessions while unlocked."),
+          TutorialPoint("Extend Active Locks", "Add extra time to normal lock sessions while your phone is unlocked."),
           TutorialPoint("Swipe or Jump", "Swipe sideways between the 5 main tabs, or tap any bottom bar button to jump immediately."),
           TutorialPoint("Widgets & Quick Tile", "Launch locks from 5 configurable home screen widgets or the Android Quick Settings tile."),
         ),

@@ -17,10 +17,25 @@ object ChangelogCatalog {
   val entries: List<ChangelogEntry> =
     listOf(
       ChangelogEntry(
+        versionLabel = "v3.3.0-pre",
+        dateLabel = "Dec 18, 2026",
+        title = "UI/UX Overhaul, Compact Editors & Stats Clarity",
+        isLatest = true,
+        highlights =
+          listOf(
+            "Fixed invisible back arrows across Accountability Lock and every settings sub-screen by restoring proper surface content colors.",
+            "Streamlined Accountability Lock with a compact logged-in user pill, single-line header, concise copy, admin-only Multiple Partners visibility, and a clean partner list opening dedicated detail pages.",
+            "Required Accountability password verification to pause or skip schedules when locked, and redesigned the Edit Schedule sheet with compact spacing, icon-only tag buttons, and preset reminder chips (Off, 5m, 10m, 15m, 30m, + Custom).",
+            "Removed Strict No-Cancel Mode from Lock Now, settings, search, and documentation.",
+            "Compacted the Test Drawer with a collapsible Quick Controls section so allowed apps appear right at the top.",
+            "Fixed Stats truncation and wrapping across the 14-day chart date axis, 12-week heat map helper line, Personal Records header, and Locked Time KPI card.",
+          ),
+      ),
+      ChangelogEntry(
         versionLabel = "v3.2.3-pre",
         dateLabel = "Dec 17, 2026",
         title = "Instant Tab Jumps & Clean Sub-Screen Transitions",
-        isLatest = true,
+        isLatest = false,
         highlights =
           listOf(
             "Made tapping tabs in the bottom navigation bar or side navigation rail jump directly to the selected section with zero slide animation, keeping sliding strictly for sideways swipes.",

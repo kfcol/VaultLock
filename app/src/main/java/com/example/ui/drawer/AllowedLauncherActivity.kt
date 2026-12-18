@@ -61,6 +61,8 @@ import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Security
@@ -603,17 +605,9 @@ private fun AllowedDrawerContent(
     autoOpenDeactivateDialog,
     canPasswordDeactivate,
     activeState.isAnyLockActive,
-    activeState.isStrictNoCancel,
   ) {
     if (autoOpenDeactivateDialog) {
-      if (activeState.isStrictNoCancel) {
-        Toast.makeText(
-          app,
-          "Strict No-Cancel is active until this lock finishes.",
-          Toast.LENGTH_LONG,
-        ).show()
-        onConsumedAutoDeactivate()
-      } else if (canPasswordDeactivate && activeState.isAnyLockActive) {
+      if (canPasswordDeactivate && activeState.isAnyLockActive) {
         deactivateError = null
         showDeactivateDialog = true
         onConsumedAutoDeactivate()
@@ -879,9 +873,9 @@ private fun AllowedDrawerContent(
         modifier =
           Modifier.widthIn(max = 600.dp)
             .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 14.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
             .animateContentSize(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -890,20 +884,21 @@ private fun AllowedDrawerContent(
         ) {
           Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.weight(1f),
           ) {
             Icon(
               imageVector = if (activeState.isBlocklistMode) Icons.Filled.Block else Icons.Filled.Lock,
               contentDescription = null,
               tint = MaterialTheme.colorScheme.error,
+              modifier = Modifier.size(20.dp),
             )
             Column(modifier = Modifier.weight(1f)) {
               SingleLineFitText(
                 text =
-                  if (activeState.isBlocklistMode) "Allagí • Specific Blocking"
-                  else "Allagí • Allowed Apps",
-                style = MaterialTheme.typography.titleLarge,
+                  if (activeState.isBlocklistMode) "Specific Blocking"
+                  else "Allowed Apps",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
               )
               DrawerStatusSubtitle(activeState = activeState, isPreviewMode = isPreviewMode)
             }
@@ -936,6 +931,7 @@ private fun AllowedDrawerContent(
           )
         }
 
+        var controlsExpanded by remember(isPreviewMode) { mutableStateOf(false) }
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
           LazyVerticalGrid(
             state = gridState,
@@ -945,227 +941,213 @@ private fun AllowedDrawerContent(
             contentPadding = PaddingValues(bottom = 20.dp),
             modifier = Modifier.fillMaxSize(),
           ) {
-          // Quick Extend Lock actions while Lock Now is active (#5)
-          if (canShowExtendButtons) {
-            item(
-              span = { GridItemSpan(maxLineSpan) },
-              key = "drawer_extend_controls",
-              contentType = "drawer_control_block",
-            ) {
-              AdaptiveButtonRow(
-                first = { btnMod ->
-                  FilledTonalButton(
-                    onClick = {
-                      val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-                      if (preferences.extendActiveLockRequireUnlocked && km?.isKeyguardLocked == true) {
-                        Toast.makeText(
-                          app,
-                          "Unlock your phone first before extending an active lock.",
-                          Toast.LENGTH_SHORT,
-                        ).show()
-                        return@FilledTonalButton
-                      }
-                      scope.launch {
-                        val maxCap =
-                          if (preferences.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
-                          else STANDARD_MAX_DURATION_MINUTES
-                        val prevEnd = activeState.lockNowEndTimeMillis
-                        val updated =
-                          app.repository.extendLockNowSession(
-                            additionalMinutes = 15,
-                            maxDurationMinutes = maxCap,
-                          )
-                        refreshTrigger++
-                        VaultLockWidgetUpdater.refreshAllAsync(app)
-                        val msg =
-                          if (updated != null && updated.endTimeMillis > prevEnd) {
-                            "Extended active lock by +15m"
-                          } else {
-                            "Already at maximum lock duration"
-                          }
-                        Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
-                      }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = btnMod.height(48.dp).testTag("drawer_extend_15m"),
-                  ) {
-                    Icon(Icons.Filled.AddAlert, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.size(6.dp))
-                    SingleLineFitText("Extend +15m")
-                  }
-                },
-                second = { btnMod ->
-                  FilledTonalButton(
-                    onClick = {
-                      val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-                      if (preferences.extendActiveLockRequireUnlocked && km?.isKeyguardLocked == true) {
-                        Toast.makeText(
-                          app,
-                          "Unlock your phone first before extending an active lock.",
-                          Toast.LENGTH_SHORT,
-                        ).show()
-                        return@FilledTonalButton
-                      }
-                      scope.launch {
-                        val maxCap =
-                          if (preferences.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
-                          else STANDARD_MAX_DURATION_MINUTES
-                        val prevEnd = activeState.lockNowEndTimeMillis
-                        val updated =
-                          app.repository.extendLockNowSession(
-                            additionalMinutes = 60,
-                            maxDurationMinutes = maxCap,
-                          )
-                        refreshTrigger++
-                        VaultLockWidgetUpdater.refreshAllAsync(app)
-                        val msg =
-                          if (updated != null && updated.endTimeMillis > prevEnd) {
-                            "Extended active lock by +1h"
-                          } else {
-                            "Already at maximum lock duration"
-                          }
-                        Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
-                      }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = btnMod.height(48.dp).testTag("drawer_extend_60m"),
-                  ) {
-                    Icon(Icons.Filled.AddAlert, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.size(6.dp))
-                    SingleLineFitText("Extend +1h")
-                  }
-                },
-              )
-            }
-          }
-
-          // Optional Emergency / Dialer quick action (only when enabled in Settings)
-          if (allowEmergencyAndKeyboards) {
-            item(
-              span = { GridItemSpan(maxLineSpan) },
-              key = "drawer_emergency_dialer",
-              contentType = "drawer_control_block",
-            ) {
-              FilledTonalButton(
-                onClick = onLaunchDialer,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(14.dp),
-              ) {
-                Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.size(8.dp))
-                SingleLineFitText("Phone / Emergency")
-              }
-            }
-          }
-
-          if (activeState.isAnyLockActive && activeState.isStrictNoCancel) {
-            item(
-              span = { GridItemSpan(maxLineSpan) },
-              key = "drawer_strict_no_cancel",
-              contentType = "drawer_control_block",
-            ) {
-              Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                modifier = Modifier.fillMaxWidth().testTag("drawer_strict_no_cancel_notice"),
-              ) {
-                Row(
-                  modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                  Icon(
-                    Icons.Filled.Security,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(18.dp),
-                  )
-                  Text(
-                    text = "Strict No-Cancel is active until this lock finishes.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                  )
-                }
-              }
-            }
-          } else if (activeState.isAnyLockActive && canPasswordDeactivate) {
-            item(
-              span = { GridItemSpan(maxLineSpan) },
-              key = "drawer_deactivate_all",
-              contentType = "drawer_control_block",
-            ) {
-              OutlinedButton(
-                onClick = {
-                  deactivateError = null
-                  showDeactivateDialog = true
-                },
-                colors =
-                  ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error
-                  ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
-                modifier =
-                  Modifier.fillMaxWidth().height(48.dp).testTag("drawer_deactivate_all_button"),
-                shape = RoundedCornerShape(14.dp),
-              ) {
-                Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.size(8.dp))
-                SingleLineFitText(
-                  if (requiredDeactivateKind == RequiredPasswordKind.ACCOUNTABILITY) {
-                    "Deactivate Active Locks (Accountability)"
-                  } else {
-                    "Deactivate Active Locks"
-                  }
-                )
-              }
-            }
-          }
-
-          if (
+          val hasFloatingToggle =
             preferences.floatingDrawerButtonEnabled &&
               !activeState.isBlocklistMode &&
               !isPreviewMode
-          ) {
+          val hasDeactivateAction = activeState.isAnyLockActive && canPasswordDeactivate
+          val hasAnyQuickControl =
+            canShowExtendButtons || allowEmergencyAndKeyboards || hasDeactivateAction || hasFloatingToggle
+
+          if (hasAnyQuickControl) {
             item(
               span = { GridItemSpan(maxLineSpan) },
-              key = "drawer_floating_toggle_card",
+              key = "drawer_quick_controls_card",
               contentType = "drawer_control_block",
             ) {
               Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().animateContentSize(),
               ) {
-                Row(
-                  modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                  horizontalArrangement = Arrangement.SpaceBetween,
-                  verticalAlignment = Alignment.CenterVertically,
+                Column(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                  Column(
-                    modifier = Modifier.weight(1f).padding(end = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                  Row(
+                    modifier =
+                      Modifier.fillMaxWidth()
+                        .clickable { controlsExpanded = !controlsExpanded }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("drawer_quick_controls_toggle"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                   ) {
                     Text(
-                      text = "Floating Button",
-                      style = MaterialTheme.typography.titleSmall,
-                      fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                      text = "Hide for this lock only — returns on next lock or schedule",
-                      style = MaterialTheme.typography.labelSmall,
+                      text = "Quick Controls",
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.SemiBold,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Icon(
+                      imageVector =
+                        if (controlsExpanded) Icons.Filled.KeyboardArrowUp
+                        else Icons.Filled.KeyboardArrowDown,
+                      contentDescription = if (controlsExpanded) "Collapse controls" else "Expand controls",
+                      tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                      modifier = Modifier.size(18.dp),
+                    )
                   }
-                  Switch(
-                    checked = !floatingButtonTempHidden,
-                    onCheckedChange = { visible ->
-                      ScreenLockController.setFloatingButtonTempHidden(!visible)
-                      VaultLockAccessibilityService.requestFloatingButtonSync()
-                    },
-                    modifier = Modifier.testTag("drawer_floating_button_toggle"),
-                  )
+
+                  if (controlsExpanded) {
+                    Column(
+                      modifier =
+                        Modifier.fillMaxWidth()
+                          .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                      verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                      if (canShowExtendButtons) {
+                        Row(
+                          modifier = Modifier.fillMaxWidth(),
+                          horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                          FilledTonalButton(
+                            onClick = {
+                              val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                              if (preferences.extendActiveLockRequireUnlocked && km?.isKeyguardLocked == true) {
+                                Toast.makeText(
+                                  app,
+                                  "Unlock your phone first before extending an active lock.",
+                                  Toast.LENGTH_SHORT,
+                                ).show()
+                                return@FilledTonalButton
+                              }
+                              scope.launch {
+                                val maxCap =
+                                  if (preferences.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
+                                  else STANDARD_MAX_DURATION_MINUTES
+                                val prevEnd = activeState.lockNowEndTimeMillis
+                                val updated =
+                                  app.repository.extendLockNowSession(
+                                    additionalMinutes = 15,
+                                    maxDurationMinutes = maxCap,
+                                  )
+                                refreshTrigger++
+                                VaultLockWidgetUpdater.refreshAllAsync(app)
+                                val msg =
+                                  if (updated != null && updated.endTimeMillis > prevEnd) {
+                                    "Extended active lock by +15m"
+                                  } else {
+                                    "Already at maximum lock duration"
+                                  }
+                                Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+                              }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f).testTag("drawer_extend_15m"),
+                          ) {
+                            Icon(Icons.Filled.AddAlert, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(4.dp))
+                            SingleLineFitText("+15m")
+                          }
+                          FilledTonalButton(
+                            onClick = {
+                              val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                              if (preferences.extendActiveLockRequireUnlocked && km?.isKeyguardLocked == true) {
+                                Toast.makeText(
+                                  app,
+                                  "Unlock your phone first before extending an active lock.",
+                                  Toast.LENGTH_SHORT,
+                                ).show()
+                                return@FilledTonalButton
+                              }
+                              scope.launch {
+                                val maxCap =
+                                  if (preferences.allowExtendedLockDuration) EXTENDED_MAX_DURATION_MINUTES
+                                  else STANDARD_MAX_DURATION_MINUTES
+                                val prevEnd = activeState.lockNowEndTimeMillis
+                                val updated =
+                                  app.repository.extendLockNowSession(
+                                    additionalMinutes = 60,
+                                    maxDurationMinutes = maxCap,
+                                  )
+                                refreshTrigger++
+                                VaultLockWidgetUpdater.refreshAllAsync(app)
+                                val msg =
+                                  if (updated != null && updated.endTimeMillis > prevEnd) {
+                                    "Extended active lock by +1h"
+                                  } else {
+                                    "Already at maximum lock duration"
+                                  }
+                                Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+                              }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f).testTag("drawer_extend_60m"),
+                          ) {
+                            Icon(Icons.Filled.AddAlert, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(4.dp))
+                            SingleLineFitText("+1h")
+                          }
+                        }
+                      }
+
+                      if (allowEmergencyAndKeyboards) {
+                        FilledTonalButton(
+                          onClick = onLaunchDialer,
+                          shape = RoundedCornerShape(10.dp),
+                          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                          modifier = Modifier.fillMaxWidth(),
+                        ) {
+                          Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(16.dp))
+                          Spacer(Modifier.size(6.dp))
+                          SingleLineFitText("Phone / Emergency")
+                        }
+                      }
+
+                      if (hasDeactivateAction) {
+                        OutlinedButton(
+                          onClick = {
+                            deactivateError = null
+                            showDeactivateDialog = true
+                          },
+                          colors =
+                            ButtonDefaults.outlinedButtonColors(
+                              contentColor = MaterialTheme.colorScheme.error
+                            ),
+                          border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
+                          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                          shape = RoundedCornerShape(10.dp),
+                          modifier = Modifier.fillMaxWidth().testTag("drawer_deactivate_all_button"),
+                        ) {
+                          Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                          Spacer(Modifier.size(6.dp))
+                          SingleLineFitText(
+                            if (requiredDeactivateKind == RequiredPasswordKind.ACCOUNTABILITY) {
+                              "Deactivate (Accountability)"
+                            } else {
+                              "Deactivate Active Locks"
+                            }
+                          )
+                        }
+                      }
+
+                      if (hasFloatingToggle) {
+                        Row(
+                          modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                          horizontalArrangement = Arrangement.SpaceBetween,
+                          verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                          Text(
+                            text = "Floating Button",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                          )
+                          Switch(
+                            checked = !floatingButtonTempHidden,
+                            onCheckedChange = { visible ->
+                              ScreenLockController.setFloatingButtonTempHidden(!visible)
+                              VaultLockAccessibilityService.requestFloatingButtonSync()
+                            },
+                            modifier = Modifier.testTag("drawer_floating_button_toggle"),
+                          )
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -1812,9 +1794,9 @@ private fun DrawerHudHeaderStrip(
     modifier = Modifier.fillMaxWidth().testTag("drawer_hud_strip"),
   ) {
     FlowRow(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
       if (showClockBattery && clockAndBattery.first.isNotEmpty()) {
         StatusPill(
@@ -1827,9 +1809,7 @@ private fun DrawerHudHeaderStrip(
       }
       if (showCountdownChip && liveRemainingMillis > 0L) {
         StatusPill(
-          text =
-            if (activeState.isStrictNoCancel) "${formatRemainingMillis(liveRemainingMillis)} • STRICT"
-            else "${formatRemainingMillis(liveRemainingMillis)} left",
+          text = "${formatRemainingMillis(liveRemainingMillis)} left",
           containerColor = MaterialTheme.colorScheme.primaryContainer,
           contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         )
